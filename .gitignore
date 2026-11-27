@@ -1,0 +1,14 @@
+.env
+.local/
+.next/
+node_modules/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+.venv/
+.tooling/
+dist/
+target/
+*.db
+*.log
+*.pid

@@ -1,0 +1,3 @@
+[workspace]
+members = ["programs/license-registry"]
+resolver = "2"
