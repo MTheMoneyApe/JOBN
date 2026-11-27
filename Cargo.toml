@@ -1,3 +1,6 @@
 [workspace]
 members = ["programs/license-registry"]
 resolver = "2"
+
+[profile.release]
+overflow-checks = true

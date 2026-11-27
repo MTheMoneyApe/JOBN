@@ -12,3 +12,4 @@ target/
 *.db
 *.log
 *.pid
+*.tsbuildinfo
