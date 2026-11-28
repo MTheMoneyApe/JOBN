@@ -1,5 +1,16 @@
 # MISSION-03 Handoff — Live Job Discovery & Firecrawl
 
+## Active continuation checkpoint (uncommitted)
+
+After commit `b50602d`, continuation added but has **not yet committed or integrated**:
+
+- optional settings and `.env.example` names for Firecrawl and Superteam credentials;
+- `apps/api/jobn_api/job_repository.py` with source CRUD, secret-key rejection in generic configuration, sync-run records, transactional ingestion, conservative source-ID/canonical-URL deduplication, disappearance-to-closed reconciliation, filters and job retrieval;
+- repository code has passed Ruff formatting/check;
+- focused migration/adapter regression currently reports `5 passed in 1.37s`.
+
+This repository layer still needs dedicated tests and its ingestion SQL must be exercised before being trusted. It is not connected to `main.py`; no Firecrawl/Superteam adapter, orchestration, API or UI has been added yet. Inspect `git diff` first and do not claim this active checkpoint as verified functionality.
+
 ## Resume here
 
 This is an intentional checkpoint for another implementation agent. Read, in order:
