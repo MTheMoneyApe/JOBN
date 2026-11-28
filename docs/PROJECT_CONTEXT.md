@@ -5,11 +5,11 @@
 - Project: JOBN
 - Repository: MTheMoneyApe/JOBN
 - Last updated: 2026-11-28
-- Current mission: MISSION-03 — Live Job Discovery & Firecrawl (CLOUD IMPLEMENTED)
-- Current branch: `feat/m03-live-job-discovery`
-- Current implementation commit: `d73c699` (`feat(discovery): add live job sources and Firecrawl`)
-- Context version: 3
-- Previous context version: 2.1
+- Current mission: MISSION-04 — Local AI Matching & Explainable Scoring (CLOUD PASS)
+- Current branch: `feat/m04-ai-matching`
+- Current implementation commit: `c96e933` (`feat(matching): integrate local matching workspace`)
+- Context version: 4
+- Previous context version: 3
 - Last updated by: Codex — GPT-5
 - Model/agent: Codex — GPT-5
 
@@ -21,20 +21,21 @@ Local-first AI career agent for conventional employment, Web3 and freelance work
 
 - IMPLEMENTED: accessible responsive Next.js App Router onboarding connected to the local API.
 - IMPLEMENTED: FastAPI/Pydantic API bound to `127.0.0.1`, restricted CORS, trusted local hosts and ephemeral session header.
-- IMPLEMENTED: SQLCipher database with scrypt-derived key, Alembic revisions `0001`/`0002`, foreign keys and transactional repositories.
+- IMPLEMENTED: SQLCipher database with scrypt-derived key, Alembic revisions through `0004`, foreign keys and transactional repositories.
 - IMPLEMENTED: encrypted professional profiles, preferences, original resumes, extracted text, skills and traceable facts with pending/confirmed/rejected review.
 - IMPLEMENTED: in-memory PDF/DOCX validation and parsing, SHA-256 duplicate detection, compressed-document defenses and upload body limits.
 - IMPLEMENTED: deterministic extraction plus optional local Ollama structured extraction, exclusive request sequencing and model unload.
 - IMPLEMENTED: encrypted BLOB vector fallback with NumPy cosine similarity.
 - IMPLEMENTED: existing Rust/Anchor localnet workspace; no new Solana functionality and no deployment.
 - IMPLEMENTED: encrypted M03 job repository, Greenhouse/Lever/Ashby/Superteam/Firecrawl adapters, bounded sync orchestration, authenticated discovery API and accessible Jobs workspace.
+- IMPLEMENTED: deterministic explainable M04 matching core, SQLCipher embedding/match persistence, loopback-only local-model clients, authenticated API routes and the `/matches` workspace.
 
 ## Repository Map
 
-- `apps/web`: local onboarding plus job discovery/filter/source-health workspace.
+- `apps/web`: local onboarding, job discovery/filter/source-health and explainable matching workspaces.
 - `apps/api/jobn_api`: API, schemas, repositories, public-source adapters/orchestration, parsing, extraction, storage and Ollama client.
 - `apps/api/migrations`: SQLCipher-compatible Alembic revisions.
-- `apps/api/tests`: backend, storage, security, parsing, extraction and real Ollama opt-in tests.
+- `apps/api/tests`: backend, storage, security, parsing, extraction, matching and real Ollama opt-in tests.
 - `programs/license-registry`: protected MISSION-01 Anchor program.
 - `packages/contracts`, `packages/solana-sdk`, `services/commerce`: existing mission boundaries; unchanged by MISSION-02.
 - `scripts`: protected start, stop and full verification lifecycle.
@@ -44,13 +45,14 @@ Local-first AI career agent for conventional employment, Web3 and freelance work
 
 - MISSION-01 — Foundation: PASS; branch `main`; final commit `ee74cc4`; PR not recorded. Monorepo, SQLCipher, local Ollama, frontend/API and Anchor foundation verified in Cloud. Windows behavior remains pending locally.
 - MISSION-02 — Profile, Resume & Encrypted Storage: implemented and Cloud-verified; implementation commit `dccb9ee`; PR [#1](https://github.com/MTheMoneyApe/JOBN/pull/1) was merged as `c6e0012`. Windows 11/WSL2 and target 8 GB hardware remain pending local verification.
-- MISSION-03 — Live Job Discovery & Firecrawl: Cloud-implemented and verified on `feat/m03-live-job-discovery`; real Greenhouse, Lever, Ashby and keyless Firecrawl requests passed. Superteam is `PENDING_CREDENTIAL_VERIFICATION`; PR [#2](https://github.com/MTheMoneyApe/JOBN/pull/2) is open and unmerged.
+- MISSION-03 — Live Job Discovery & Firecrawl: merged through PR [#2](https://github.com/MTheMoneyApe/JOBN/pull/2) as `ba1770e`; real Greenhouse, Lever, Ashby and keyless Firecrawl requests passed. Superteam remains `PENDING_CREDENTIAL_VERIFICATION`.
+- MISSION-04 — Local AI Matching & Explainable Scoring: Cloud implementation and integration pass on `feat/m04-ai-matching`; PR [#3](https://github.com/MTheMoneyApe/JOBN/pull/3) is open and unmerged. Full verifier and process smoke pass. Real local Ollama inference and target-laptop behavior remain `PENDING_LOCAL_VERIFICATION`.
 
 ## Working Components — PROTECTED
 
 - Encrypted storage and migrations
   - Files: `apps/api/jobn_api/storage.py`, `apps/api/migrations`, `apps/api/tests/test_storage.py`.
-  - Stable interface: SQLCipher only; scrypt-derived 256-bit key; manual lock/unlock; active foreign keys; Alembic head `0003` on the checkpoint branch; encrypted BLOB vectors.
+  - Stable interface: SQLCipher only; scrypt-derived 256-bit key; manual lock/unlock; active foreign keys; Alembic head `0004`; encrypted BLOB vectors.
   - Evidence: ordinary `sqlite3` rejects the file; migration/restart tests pass.
 - Professional identity repository
   - Files: `apps/api/jobn_api/models.py`, `repository.py`, revisions `0001`/`0002`.
@@ -76,6 +78,11 @@ Local-first AI career agent for conventional employment, Web3 and freelance work
   - Files: `job_models.py`, `job_adapters.py`, `job_repository.py`, `job_discovery.py`, Alembic `0003`, `/jobs`.
   - Stable interface: normalized encrypted jobs; deterministic source-ID/canonical-URL dedupe; active-reference freshness; orphan-free transactional source deletion; bounded concurrency/retries; explicit external search.
   - Evidence: real public ATS and Firecrawl requests, 20 focused adapter/service/repository tests, authenticated API tests and production UI build.
+- M04 additive matching modules
+  - Files: new `matching_*`, `embedding_client.py`, `local_ai_runtime.py`, `local_requirement_client.py`, Alembic `0004` and M04 tests/docs.
+  - Stable interface: deterministic 35/35/20/10 compatibility scoring; separate evidence coverage and hard constraints; confirmed facts only; PII-free canonical representations; encrypted caches; closed-job exclusion; shared sequential local-model lock.
+  - Evidence: 40 focused integration tests and the full 67-test Python suite pass, including SQLCipher migration, unchanged legacy vectors DDL, cache invalidation, scoring arithmetic, prompt isolation, authenticated/locked routing and OpenAPI contracts.
+  - Explicitly authorized protected integration edits: `main.py`, `test_storage.py`, `test_job_repository.py`, `app/page.tsx` and `app/jobs/page.tsx`; their previous behavior was regression-tested.
 - Service lifecycle and Anchor workspace
   - Files: `scripts`, `Anchor.toml`, root `Cargo.toml`, `programs/license-registry`.
   - Stable interface: JOBN-managed loopback processes; Anchor 0.32.1; localnet only; no Mainnet deployment.
@@ -96,13 +103,14 @@ Local-first AI career agent for conventional employment, Web3 and freelance work
 - Firecrawl discovery additionally requires `X-JOBN-Confirm: external-search` and accepts only explicit public discovery fields.
 - SQLCipher material and data live under ignored `.local/`; no plaintext database fallback exists.
 - Ollama defaults to `http://127.0.0.1:11434`; assisted model is `qwen3:1.7b`; requests are sequential and unloaded.
+- M04 routes are registered under `/api/v1/matching` and `/api/v1/profiles/{profile_id}/matches`; they reuse the existing local-session and unlocked-storage dependency.
 
 ## Database State
 
-- Current Alembic revision: `0003` on the M03 checkpoint branch.
-- Tables: existing M02 tables plus M03 `job_sources`, `jobs`, `job_source_refs`, `job_sync_runs`.
+- Current Alembic revision: `0004`; migration persistence and the complete schema expectation pass.
+- Tables: existing M02/M03 tables plus M04 `embedding_models`, `profile_embeddings`, `job_embeddings`, `job_requirement_analyses`, `job_matches`.
 - Encryption: SQLCipher using a 256-bit key derived by scrypt (`N=32768`, `r=8`, `p=1`) from local random key material and salt.
-- Invariants: foreign keys on; profile UUID unique; resume hash unique per profile; review-state check; dependent profile data cascades; deleted resume sources become null while source hash remains; deleting a job source removes only normalized jobs left with zero source references.
+- Invariants: foreign keys on; profile UUID unique; resume hash unique per profile; review-state check; dependent profile/match data cascades; deleted resume sources become null while source hash remains; deleting a job source removes only normalized jobs left with zero source references; legacy `vectors` remains unchanged.
 
 ## Security Invariants
 
@@ -133,9 +141,9 @@ curl http://127.0.0.1:11434/api/ps
 
 | Area | Status | Evidence |
 |---|---|---|
-| Frontend typecheck/lint/build | PASS | Next.js production build; `/jobs` 3.46 kB, 109 kB first load |
-| Python lint/tests | PASS | Ruff PASS; `41 passed, 2 skipped, 1 warning in 6.26s` |
-| SQLCipher/migrations/restart | PASS | Alembic `0003`; ordinary SQLite rejection; real job CRUD/reconciliation/source-deletion rollback |
+| Frontend typecheck/lint/build | PASS | Next.js production build; `/matches` 2.78 kB, 108 kB first load |
+| Python lint/tests | PASS | Ruff PASS; `67 passed, 2 skipped, 1 warning in 9.92s` |
+| SQLCipher/migrations/restart | PASS | Alembic `0004`; ordinary SQLite rejection; real M01–M04 migration/persistence/cascade coverage |
 | Live Greenhouse/Lever/Ashby | PASS | 500/4/500 normalized from public read-only endpoints |
 | Firecrawl v2 Search | PASS | keyless HTTP 200; 3 normalized; exact privacy-boundary test |
 | Superteam Agent API | PENDING_CREDENTIAL_VERIFICATION | authorized key absent; no fake request or registration |
@@ -148,6 +156,11 @@ curl http://127.0.0.1:11434/api/ps
 | Windows 11/WSL2 lifecycle and SQLCipher | PENDING_LOCAL_VERIFICATION | Cloud cannot establish Windows filesystem/runtime behavior |
 | Target 8 GB RAM Ollama memory release | PENDING_LOCAL_VERIFICATION | Cloud hardware differs from Intel i5/8 GB target |
 | Manual keyboard/screen-reader UI pass | PENDING_LOCAL_VERIFICATION | Interactive desktop control unavailable in this chat |
+| M04 focused integration tests | PASS | Ruff PASS; `40 passed, 1 warning in 7.42s` |
+| M04 SQLCipher `0003` → `0004` | PASS | M01/M02/M03 data and legacy vector BLOB survive; legacy DDL unchanged |
+| M04 real Ollama embeddings/Qwen | PENDING_LOCAL_VERIFICATION | Final smoke discovered local model tags, but no live M04 inference was executed or claimed |
+| Full M01–M04 verifier | PASS | `67 passed, 2 skipped, 1 warning in 9.92s`; frontend/Cargo/Anchor PASS |
+| M04 API/UI integration | PASS | Auth/423/OpenAPI regression tests and real-process HTTP smoke pass |
 
 ## Known Issues
 
@@ -161,11 +174,12 @@ curl http://127.0.0.1:11434/api/ps
 - Run start/stop, SQLCipher persistence/permissions and deletion flow in Windows 11 + WSL2.
 - Confirm Qwen3 inference speed, peak memory and empty `ollama ps` on the target 8 GB laptop.
 - Perform keyboard-only, mobile-device and screen-reader usability checks.
+- Run real `nomic-embed-text` and optional Qwen matching, unload/residency and performance checks on the target laptop.
 
 ## Current Mission Boundary
 
-MISSION-03 Cloud implementation is complete. Superteam and Windows items retain explicit pending statuses. Matching, embeddings, scores, tailoring and applications remain prohibited and were not implemented.
+MISSION-04 passes in Cloud: its local deterministic core, SQLCipher migration, secured API integration and explainable `/matches` workspace are implemented and verified. Real embedding/Qwen inference and Windows 11/8 GB behavior remain pending local verification. Tailoring and application behavior remain prohibited.
 
 ## Next Mission
 
-Review the unmerged MISSION-03 pull request and complete pending authorized/local verification. Do not begin MISSION-04 without a new validated mission.
+Complete target-laptop Ollama and Windows verification when available. Do not begin MISSION-05 without a separately validated mission.
