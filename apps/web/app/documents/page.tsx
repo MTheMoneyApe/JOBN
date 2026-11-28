@@ -144,6 +144,7 @@ export default function DocumentsPage() {
   const [selectedProfileId, setSelectedProfileId] = useState("");
   const [selectedJobId, setSelectedJobId] = useState("");
   const [contextMatchId, setContextMatchId] = useState<string | null>(null);
+  const [contextProfileId, setContextProfileId] = useState<string | null>(null);
   const [contextJobId, setContextJobId] = useState<string | null>(null);
 
   const [documentType, setDocumentType] = useState<DocumentType>("resume");
@@ -233,17 +234,28 @@ export default function DocumentsPage() {
         setProfiles(loadedProfiles);
         setJobs(loadedJobs);
 
-        const initialProfile =
-          loadedProfiles.find((item) => item.id === queryProfileId) ?? loadedProfiles[0] ?? null;
-        const initialJob =
-          loadedJobs.find((item) => item.id === queryJobId) ?? loadedJobs[0] ?? null;
+        const matchedQueryProfile = queryProfileId
+          ? (loadedProfiles.find((item) => item.id === queryProfileId) ?? null)
+          : null;
+        const matchedQueryJob = queryJobId
+          ? (loadedJobs.find((item) => item.id === queryJobId) ?? null)
+          : null;
+
+        const initialProfile = matchedQueryProfile ?? loadedProfiles[0] ?? null;
+        const initialJob = matchedQueryJob ?? loadedJobs[0] ?? null;
 
         if (initialJob) {
           setSelectedJobId(initialJob.id);
         }
-        if (queryMatchId && queryJobId && initialJob?.id === queryJobId) {
-          setContextMatchId(queryMatchId);
-          setContextJobId(queryJobId);
+        if (
+          queryMatchId &&
+          queryMatchId.trim().length > 0 &&
+          matchedQueryProfile &&
+          matchedQueryJob
+        ) {
+          setContextMatchId(queryMatchId.trim());
+          setContextProfileId(matchedQueryProfile.id);
+          setContextJobId(matchedQueryJob.id);
         }
         if (initialProfile) {
           setSelectedProfileId(initialProfile.id);
@@ -296,7 +308,11 @@ export default function DocumentsPage() {
         document_type: documentType,
         use_ai: useAi,
       };
-      if (contextMatchId && contextJobId === selectedJobId) {
+      if (
+        contextMatchId &&
+        contextProfileId === selectedProfileId &&
+        contextJobId === selectedJobId
+      ) {
         payload.match_id = contextMatchId;
       }
       if (supersedesDocumentId) {
@@ -553,7 +569,9 @@ export default function DocumentsPage() {
                   ))
                 )}
               </select>
-              {contextMatchId && contextJobId === selectedJobId && (
+              {contextMatchId &&
+                contextProfileId === selectedProfileId &&
+                contextJobId === selectedJobId && (
                 <span className="hint">Asociado automáticamente a la coincidencia seleccionada en /matches.</span>
               )}
             </div>

@@ -5,9 +5,9 @@
 - Project: JOBN
 - Repository: MTheMoneyApe/JOBN
 - Last updated: 2026-11-28
-- Current mission: MISSION-05 — ATS Documents & Tailoring (Checkpoint F.3: Frontend `/documents` Workspace & `/matches` Entry)
+- Current mission: MISSION-05 — ATS Documents & Tailoring (Checkpoint F.3: Frontend `/documents` Workspace & Pre-PR Cleanup)
 - Current branch: `feat/m05-ats-documents`
-- Current implementation commit: `feat(documents): add ATS documents web workspace` (base Checkpoint F.2: `9f2103facef3eaebf1338b7666a1bff40530d5f9`)
+- Current implementation commit: `e67175ed5fd1ad507ba00e61788c3052fd11dc86` + `fix(documents): bind match context to selected profile`
 - Context version: 5
 - Previous context version: 4
 - Last updated by: Antigravity
@@ -54,7 +54,7 @@ Local-first AI career agent for conventional employment, Web3 and freelance work
 
 - Encrypted storage and migrations
   - Files: `apps/api/jobn_api/storage.py`, `apps/api/migrations`, `apps/api/tests/test_storage.py`.
-  - Stable interface: SQLCipher only; scrypt-derived 256-bit key; manual lock/unlock; active foreign keys; Alembic head `0004`; encrypted BLOB vectors.
+  - Stable interface: SQLCipher only; scrypt-derived 256-bit key; manual lock/unlock; active foreign keys; protected M01–M04 baseline ended at Alembic `0004`, while current M05 branch Alembic head is `0005`; encrypted BLOB vectors.
   - Evidence: ordinary `sqlite3` rejects the file; migration/restart tests pass.
 - Professional identity repository
   - Files: `apps/api/jobn_api/models.py`, `repository.py`, revisions `0001`/`0002`.
