@@ -1,15 +1,20 @@
 # MISSION-03 Handoff — Live Job Discovery & Firecrawl
 
-## Active continuation checkpoint (uncommitted)
+## Active continuation checkpoint
 
-After commit `b50602d`, continuation added but has **not yet committed or integrated**:
+Commit `1e60c2e2b3a0b2a8e0d307e10c141641c91654d0` committed and published the
+repository/settings continuation that followed `b50602d`:
 
 - optional settings and `.env.example` names for Firecrawl and Superteam credentials;
 - `apps/api/jobn_api/job_repository.py` with source CRUD, secret-key rejection in generic configuration, sync-run records, transactional ingestion, conservative source-ID/canonical-URL deduplication, disappearance-to-closed reconciliation, filters and job retrieval;
-- repository code has passed Ruff formatting/check;
-- focused migration/adapter regression currently reports `5 passed in 1.37s`.
+- repository code had passed Ruff formatting/check at that checkpoint.
 
-This repository layer still needs dedicated tests and its ingestion SQL must be exercised before being trusted. It is not connected to `main.py`; no Firecrawl/Superteam adapter, orchestration, API or UI has been added yet. Inspect `git diff` first and do not claim this active checkpoint as verified functionality.
+The repository layer has now been exercised through dedicated tests against the real
+SQLCipher-backed Alembic `0003` schema. Source CRUD, sync runs, insertion/update SQL,
+deterministic URL deduplication, multi-source references, filters, disappearance and
+reappearance reconciliation, and transactional rollback report `8 passed`. Bugs in the
+initial insertion SQL and disappearance handling were fixed. It is not yet connected to
+`main.py`; no Firecrawl/Superteam adapter, orchestration, API or UI has been added yet.
 
 ## Resume here
 
@@ -27,7 +32,7 @@ Do not reconstruct M01/M02 from chat. Do not start M04.
 - Repository: `MTheMoneyApe/JOBN`
 - Branch: `feat/m03-live-job-discovery`
 - Base: `c6e001285d33eb2eec2a62f6184b2100badc38e8` (`origin/main`, merged M02)
-- Intended checkpoint commit: `chore(mission-03): checkpoint discovery foundation`
+- Published continuation checkpoint: `1e60c2e2b3a0b2a8e0d307e10c141641c91654d0`
 - M03 PR: not opened
 - M02 PR #1: merged into `main`
 
@@ -69,12 +74,12 @@ Python: 22 passed, 2 skipped, 1 warning in 3.77s
 
 ## Deliberately not implemented yet
 
-- No job repository/persistence or deterministic deduplication service.
+- No sync orchestration service connecting the verified repository to adapters.
 - No source CRUD, sync, discover, filter or sync-run API routes.
 - No Firecrawl client or real Firecrawl request.
 - No Superteam adapter or credential-state reporting.
 - No live Greenhouse, Lever or Ashby verification request.
-- No disappearance/closed-job freshness reconciliation.
+- No scheduled or API-triggered freshness reconciliation (repository reconciliation exists).
 - No Jobs frontend workspace.
 - No M03 report, final context version 3, implementation commit, push or PR.
 - No matching, embeddings, compatibility score, tailoring or M04 behavior.

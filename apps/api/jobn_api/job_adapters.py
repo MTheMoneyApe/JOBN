@@ -1,11 +1,13 @@
+import asyncio
 import hashlib
 import html
 import json
 import re
 from abc import ABC, abstractmethod
+from datetime import UTC, datetime
 from html.parser import HTMLParser
 from typing import Any
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import quote, urlsplit, urlunsplit
 
 import httpx
 
@@ -73,6 +75,14 @@ def workplace(location: str | None, explicit: str | None = None) -> str:
     return "onsite" if location else "unknown"
 
 
+def timestamp(value: Any) -> str | None:
+    if value is None:
+        return None
+    if isinstance(value, (int, float)):
+        return datetime.fromtimestamp(value / 1000, UTC).isoformat()
+    return str(value)
+
+
 class JobAdapter(ABC):
     source_type: str
 
@@ -82,18 +92,29 @@ class JobAdapter(ABC):
     @abstractmethod
     async def discover(self) -> list[NormalizedJob]: ...
 
+    async def _request(self, method: str, url: str, **kwargs) -> Any:
+        for attempt in range(3):
+            try:
+                response = await self.client.request(method, url, **kwargs)
+            except (httpx.TimeoutException, httpx.NetworkError) as exc:
+                if attempt == 2:
+                    raise AdapterError(f"{self.source_type} unavailable") from exc
+                await asyncio.sleep(0.25 * 2**attempt)
+                continue
+            if response.status_code == 429:
+                if attempt == 2:
+                    raise RateLimitedError(f"{self.source_type} rate limited the request")
+                await asyncio.sleep(0.25 * 2**attempt)
+                continue
+            try:
+                response.raise_for_status()
+                return response.json()
+            except (httpx.HTTPError, ValueError) as exc:
+                raise AdapterError(f"{self.source_type} returned an invalid response") from exc
+        raise AdapterError(f"{self.source_type} unavailable")
+
     async def _get(self, url: str) -> Any:
-        try:
-            response = await self.client.get(url)
-        except (httpx.TimeoutException, httpx.NetworkError) as exc:
-            raise AdapterError(f"{self.source_type} unavailable") from exc
-        if response.status_code == 429:
-            raise RateLimitedError(f"{self.source_type} rate limited the request")
-        try:
-            response.raise_for_status()
-            return response.json()
-        except (httpx.HTTPError, ValueError) as exc:
-            raise AdapterError(f"{self.source_type} returned an invalid response") from exc
+        return await self._request("GET", url)
 
 
 class GreenhouseAdapter(JobAdapter):
@@ -101,7 +122,7 @@ class GreenhouseAdapter(JobAdapter):
 
     async def discover(self) -> list[NormalizedJob]:
         data = await self._get(
-            f"https://boards-api.greenhouse.io/v1/boards/{self.identifier}/jobs?content=true"
+            f"https://boards-api.greenhouse.io/v1/boards/{quote(self.identifier, safe='')}/jobs?content=true"
         )
         jobs = data.get("jobs") if isinstance(data, dict) else None
         if not isinstance(jobs, list):
@@ -131,7 +152,11 @@ class LeverAdapter(JobAdapter):
     source_type = "lever"
 
     async def discover(self) -> list[NormalizedJob]:
-        data = await self._get(f"https://api.lever.co/v0/postings/{self.identifier}?mode=json")
+        domain = "api.eu.lever.co" if self.identifier.startswith("eu:") else "api.lever.co"
+        identifier = self.identifier.removeprefix("eu:")
+        data = await self._get(
+            f"https://{domain}/v0/postings/{quote(identifier, safe='')}?mode=json"
+        )
         if not isinstance(data, list):
             raise AdapterError("lever response is not a list")
         return [self._normalize(item) for item in data if isinstance(item, dict)][:500]
@@ -150,7 +175,7 @@ class LeverAdapter(JobAdapter):
             department=categories.get("team"),
             public_job_url=canonical_url(item.get("hostedUrl")),
             application_url=canonical_url(item.get("applyUrl")),
-            published_at=item.get("createdAt"),
+            published_at=timestamp(item.get("createdAt")),
             provenance_state="direct_ats_verified",
             payload_hash=payload_hash(item),
         )
@@ -161,7 +186,7 @@ class AshbyAdapter(JobAdapter):
 
     async def discover(self) -> list[NormalizedJob]:
         data = await self._get(
-            f"https://api.ashbyhq.com/posting-api/job-board/{self.identifier}?includeCompensation=true"
+            f"https://api.ashbyhq.com/posting-api/job-board/{quote(self.identifier, safe='')}?includeCompensation=true"
         )
         jobs = data.get("jobs") if isinstance(data, dict) else None
         if not isinstance(jobs, list):
@@ -189,6 +214,84 @@ class AshbyAdapter(JobAdapter):
         )
 
 
+class SuperteamAdapter(JobAdapter):
+    source_type = "superteam"
+
+    def __init__(self, identifier, label, client, api_key: str, base_url: str):
+        super().__init__(identifier, label, client)
+        self.api_key, self.base_url = api_key, base_url.rstrip("/")
+
+    async def discover(self) -> list[NormalizedJob]:
+        data = await self._request(
+            "GET",
+            f"{self.base_url}/api/agents/listings/live",
+            headers={"Authorization": f"Bearer {self.api_key}"},
+        )
+        records = data.get("data", data) if isinstance(data, (dict, list)) else None
+        if not isinstance(records, list):
+            raise AdapterError("superteam response is missing listings")
+        return [self._normalize(item) for item in records if isinstance(item, dict)][:500]
+
+    def _normalize(self, item: dict) -> NormalizedJob:
+        url = item.get("url") or item.get("listingUrl") or item.get("link")
+        return NormalizedJob(
+            external_id=str(item.get("id") or url),
+            title=item.get("title") or item.get("name"),
+            company=item.get("company") or item.get("organization") or self.label,
+            description=sanitize_html(item.get("description")),
+            location=item.get("location"),
+            workplace_type=workplace(item.get("location"), item.get("workplaceType")),
+            compensation_text=item.get("compensation") or item.get("reward"),
+            public_job_url=canonical_url(url),
+            application_url=canonical_url(item.get("applyUrl") or url),
+            deadline=item.get("deadline"),
+            provenance_state="superteam_agent_verified",
+            payload_hash=payload_hash(item),
+        )
+
+
+class FirecrawlAdapter(JobAdapter):
+    source_type = "firecrawl"
+
+    def __init__(self, client, api_key: str | None, base_url: str):
+        super().__init__("external-search", "External web search", client)
+        self.api_key, self.base_url = api_key, base_url.rstrip("/")
+
+    async def discover(self) -> list[NormalizedJob]:
+        raise AdapterError("firecrawl requires an explicit external search query")
+
+    async def discover_query(
+        self, query: str, location: str | None, remote: bool | None, limit: int
+    ) -> list[NormalizedJob]:
+        terms = [query, "jobs"]
+        if location:
+            terms.append(location)
+        if remote is True:
+            terms.append("remote")
+        elif remote is False:
+            terms.append("onsite")
+        payload = {"query": " ".join(terms), "limit": limit, "sources": [{"type": "web"}]}
+        headers = {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
+        data = await self._request("POST", f"{self.base_url}/search", json=payload, headers=headers)
+        results = data.get("data", {}).get("web") if isinstance(data, dict) else None
+        if results is None and isinstance(data, dict):
+            results = data.get("web") or data.get("data")
+        if not isinstance(results, list):
+            raise AdapterError("firecrawl response is missing web results")
+        return [self._normalize(item) for item in results if isinstance(item, dict)][:limit]
+
+    def _normalize(self, item: dict) -> NormalizedJob:
+        url = canonical_url(item.get("url"))
+        return NormalizedJob(
+            external_id=payload_hash({"url": url}),
+            title=item.get("title") or "Untitled public job result",
+            company=item.get("siteName") or urlsplit(url or "").netloc or "Unknown",
+            description=sanitize_html(item.get("description") or item.get("markdown")),
+            public_job_url=url,
+            application_url=url,
+            provenance_state="firecrawl_web_discovered",
+            payload_hash=payload_hash(item),
+        )
 def build_adapter(source_type: str, identifier: str, label: str, client: httpx.AsyncClient):
     adapters = {"greenhouse": GreenhouseAdapter, "lever": LeverAdapter, "ashby": AshbyAdapter}
     if source_type not in adapters:

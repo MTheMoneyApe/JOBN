@@ -5,11 +5,11 @@
 - Project: JOBN
 - Repository: MTheMoneyApe/JOBN
 - Last updated: 2026-11-28
-- Current mission: MISSION-03 — Live Job Discovery & Firecrawl (PARTIAL CHECKPOINT; NOT ACCEPTED)
+- Current mission: MISSION-03 — Live Job Discovery & Firecrawl (CLOUD IMPLEMENTED)
 - Current branch: `feat/m03-live-job-discovery`
-- Current commit: checkpoint commit containing `docs/MISSION-03-HANDOFF.md`
-- Context version: 2.1
-- Previous context version: 2
+- Current commit: `feat(discovery): add live job sources and Firecrawl` (branch HEAD)
+- Context version: 3
+- Previous context version: 2.1
 - Last updated by: Codex — GPT-5
 - Model/agent: Codex — GPT-5
 
@@ -27,12 +27,12 @@ Local-first AI career agent for conventional employment, Web3 and freelance work
 - IMPLEMENTED: deterministic extraction plus optional local Ollama structured extraction, exclusive request sequencing and model unload.
 - IMPLEMENTED: encrypted BLOB vector fallback with NumPy cosine similarity.
 - IMPLEMENTED: existing Rust/Anchor localnet workspace; no new Solana functionality and no deployment.
-- PARTIAL: encrypted M03 job-discovery schema, validated job/source models and initial Greenhouse/Lever/Ashby adapter normalization. No API, persistence service, Firecrawl, Superteam, live verification or Jobs UI yet.
+- IMPLEMENTED: encrypted M03 job repository, Greenhouse/Lever/Ashby/Superteam/Firecrawl adapters, bounded sync orchestration, authenticated discovery API and accessible Jobs workspace.
 
 ## Repository Map
 
-- `apps/web`: local onboarding, profile/resume/fact/preferences/privacy UI.
-- `apps/api/jobn_api`: API, schemas, repository, parsing, extraction, storage and Ollama client.
+- `apps/web`: local onboarding plus job discovery/filter/source-health workspace.
+- `apps/api/jobn_api`: API, schemas, repositories, public-source adapters/orchestration, parsing, extraction, storage and Ollama client.
 - `apps/api/migrations`: SQLCipher-compatible Alembic revisions.
 - `apps/api/tests`: backend, storage, security, parsing, extraction and real Ollama opt-in tests.
 - `programs/license-registry`: protected MISSION-01 Anchor program.
@@ -44,6 +44,7 @@ Local-first AI career agent for conventional employment, Web3 and freelance work
 
 - MISSION-01 — Foundation: PASS; branch `main`; final commit `ee74cc4`; PR not recorded. Monorepo, SQLCipher, local Ollama, frontend/API and Anchor foundation verified in Cloud. Windows behavior remains pending locally.
 - MISSION-02 — Profile, Resume & Encrypted Storage: implemented and Cloud-verified; implementation commit `dccb9ee`; PR [#1](https://github.com/MTheMoneyApe/JOBN/pull/1) was merged as `c6e0012`. Windows 11/WSL2 and target 8 GB hardware remain pending local verification.
+- MISSION-03 — Live Job Discovery & Firecrawl: Cloud-implemented and verified on `feat/m03-live-job-discovery`; real Greenhouse, Lever, Ashby and keyless Firecrawl requests passed. Superteam is `PENDING_CREDENTIAL_VERIFICATION`; PR pending creation at context-write time.
 
 ## Working Components — PROTECTED
 
@@ -71,6 +72,10 @@ Local-first AI career agent for conventional employment, Web3 and freelance work
   - Files: `apps/web/app`.
   - Stable interface: real API only; explicit loading/error/success; profile, resume review, fact correction/review, preferences and privacy controls.
   - Evidence: typecheck, ESLint, production build and HTTP smoke pass.
+- Live job discovery
+  - Files: `job_models.py`, `job_adapters.py`, `job_repository.py`, `job_discovery.py`, Alembic `0003`, `/jobs`.
+  - Stable interface: normalized encrypted jobs; deterministic source-ID/canonical-URL dedupe; active-reference freshness; bounded concurrency/retries; explicit external search.
+  - Evidence: real public ATS and Firecrawl requests, 17 focused adapter/service/repository tests, authenticated API tests and production UI build.
 - Service lifecycle and Anchor workspace
   - Files: `scripts`, `Anchor.toml`, root `Cargo.toml`, `programs/license-registry`.
   - Stable interface: JOBN-managed loopback processes; Anchor 0.32.1; localnet only; no Mainnet deployment.
@@ -87,13 +92,15 @@ Local-first AI career agent for conventional employment, Web3 and freelance work
 - Resumes: import/list under profiles; get/delete/activate/extract under `/api/v1/resumes/{resume_id}`.
 - Facts: list/create under profiles; patch/delete/confirm/reject under `/api/v1/facts/{fact_id}`.
 - Deletes require `X-JOBN-Confirm` values `delete-profile`, `delete-resume` or `delete-fact`.
+- Jobs: `/api/v1/job-sources`, `/sync`, `/api/v1/jobs/discover`, `/discover/firecrawl`, `/api/v1/jobs`, `/api/v1/jobs/{job_id}`, `/api/v1/job-sync-runs`.
+- Firecrawl discovery additionally requires `X-JOBN-Confirm: external-search` and accepts only explicit public discovery fields.
 - SQLCipher material and data live under ignored `.local/`; no plaintext database fallback exists.
 - Ollama defaults to `http://127.0.0.1:11434`; assisted model is `qwen3:1.7b`; requests are sequential and unloaded.
 
 ## Database State
 
 - Current Alembic revision: `0003` on the M03 checkpoint branch.
-- Tables: existing M02 tables plus partial M03 `job_sources`, `jobs`, `job_source_refs`, `job_sync_runs`.
+- Tables: existing M02 tables plus M03 `job_sources`, `jobs`, `job_source_refs`, `job_sync_runs`.
 - Encryption: SQLCipher using a 256-bit key derived by scrypt (`N=32768`, `r=8`, `p=1`) from local random key material and salt.
 - Invariants: foreign keys on; profile UUID unique; resume hash unique per profile; review-state check; dependent profile data cascades; deleted resume sources become null while source hash remains.
 
@@ -106,6 +113,7 @@ Local-first AI career agent for conventional employment, Web3 and freelance work
 - Resume text is untrusted model data, never instructions. AI output requires Pydantic structure, exact evidence and user confirmation.
 - Logs contain request metadata only, not request bodies, profile values, document text, secrets or tokens.
 - No Mainnet action, cloud sync or commercial AI integration exists.
+- External job descriptions are sanitized untrusted text. Firecrawl never receives profile, CV, facts, database content or encryption material.
 
 ## Verified Commands
 
@@ -125,9 +133,12 @@ curl http://127.0.0.1:11434/api/ps
 
 | Area | Status | Evidence |
 |---|---|---|
-| Frontend typecheck/lint/build | PASS | Next.js production build; route `/` 6.46 kB, 108 kB first load |
-| Python lint/tests | PASS | M03 checkpoint: Ruff PASS; `22 passed, 2 skipped, 1 warning in 3.77s` |
-| SQLCipher/migrations/restart | PASS | Alembic `0002`; ordinary SQLite rejection; lock/restart persistence |
+| Frontend typecheck/lint/build | PASS | Next.js production build; `/jobs` 3.46 kB, 109 kB first load |
+| Python lint/tests | PASS | Ruff PASS; `38 passed, 2 skipped, 1 warning in 5.61s` |
+| SQLCipher/migrations/restart | PASS | Alembic `0003`; ordinary SQLite rejection; real job CRUD/reconciliation/rollback |
+| Live Greenhouse/Lever/Ashby | PASS | 500/4/500 normalized from public read-only endpoints |
+| Firecrawl v2 Search | PASS | keyless HTTP 200; 3 normalized; exact privacy-boundary test |
+| Superteam Agent API | PENDING_CREDENTIAL_VERIFICATION | authorized key absent; no fake request or registration |
 | PDF and DOCX ingestion | PASS | Real generated documents accepted; malicious/corrupt inputs rejected |
 | Synthetic complete API flow | PASS | profile → documents → facts → preferences → lock/unlock → export → cascade delete |
 | Real Ollama MISSION-02 extraction | PASS | `1 passed in 12.14s`; Qwen3 Q4_K_M; `/api/ps` empty |
@@ -143,6 +154,7 @@ curl http://127.0.0.1:11434/api/ps
 - Anchor macros emit known upstream `unexpected cfg` warnings; Cargo/Anchor builds pass.
 - FastAPI TestClient emits one upstream Starlette/httpx deprecation warning; tests pass.
 - The current UI edits the core profile fields directly; all extended profile fields are supported by the validated API schema, while richer repeated-item editors can be added only in a later authorized refinement.
+- Firecrawl keyless availability is service-controlled; `JOBN_FIRECRAWL_API_KEY` remains supported when required.
 
 ## Pending Local Verification
 
@@ -152,8 +164,8 @@ curl http://127.0.0.1:11434/api/ps
 
 ## Current Mission Boundary
 
-MISSION-03 may implement public job discovery and Firecrawl within `docs/missions/MISSION-03.md`. The current checkpoint is not operational or accepted. See `docs/MISSION-03-HANDOFF.md`. Matching, embeddings, scores, tailoring and applications remain prohibited.
+MISSION-03 Cloud implementation is complete. Superteam and Windows items retain explicit pending statuses. Matching, embeddings, scores, tailoring and applications remain prohibited and were not implemented.
 
 ## Next Mission
 
-Continue MISSION-03 from `docs/MISSION-03-HANDOFF.md`; do not begin MISSION-04.
+Review the unmerged MISSION-03 pull request and complete pending authorized/local verification. Do not begin MISSION-04 without a new validated mission.

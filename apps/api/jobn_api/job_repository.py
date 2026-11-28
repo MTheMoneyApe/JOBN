@@ -123,7 +123,7 @@ class JobRepository:
         error_message=None,
     ) -> None:
         with self.storage.transaction() as connection:
-            connection.execute(
+            result = connection.execute(
                 "UPDATE job_sync_runs SET ended_at=?,fetched=?,inserted=?,updated=?,deduplicated=?,rejected=?,errors=?,status=?,error_message=? WHERE id=?",
                 (
                     now(),
@@ -138,6 +138,8 @@ class JobRepository:
                     run_id,
                 ),
             )
+            if result.rowcount != 1:
+                raise NotFoundError("Sync run not found")
 
     def ingest(self, source_id: str, jobs: list[NormalizedJob]) -> dict[str, int]:
         timestamp = now()
@@ -164,16 +166,16 @@ class JobRepository:
                 if candidate:
                     connection.execute(
                         "UPDATE jobs SET title=?,company=?,description=?,location=?,country=?,workplace_type=?,employment_type=?,department=?,compensation_min=?,compensation_max=?,currency=?,compensation_text=?,public_job_url=?,application_url=?,published_at=?,source_updated_at=?,deadline=?,last_seen=?,last_verified=?,status='open',content_hash=?,provenance_state=?,deduplication_reason=?,updated_at=? WHERE id=?",
-                        self._job_values(item, timestamp, reason) + (candidate,),
+                        self._update_job_values(item, timestamp, reason) + (candidate,),
                     )
                     counts["updated" if ref else "deduplicated"] += 1
                     job_id = candidate
                 else:
                     job_id = str(uuid.uuid4())
                     connection.execute(
-                        "INSERT INTO jobs(id,title,company,description,location,country,workplace_type,employment_type,department,compensation_min,compensation_max,currency,compensation_text,public_job_url,application_url,published_at,source_updated_at,deadline,first_seen,last_seen,last_verified,status,content_hash,provenance_state,deduplication_reason,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'open',?,?,?,?,?,?)",
+                        "INSERT INTO jobs(id,title,company,description,location,country,workplace_type,employment_type,department,compensation_min,compensation_max,currency,compensation_text,public_job_url,application_url,published_at,source_updated_at,deadline,first_seen,last_seen,last_verified,status,content_hash,provenance_state,deduplication_reason,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'open',?,?,?,?,?)",
                         (job_id,)
-                        + self._job_values(item, timestamp, None)[:18]
+                        + self._insert_job_values(item, timestamp)
                         + (
                             timestamp,
                             timestamp,
@@ -188,7 +190,7 @@ class JobRepository:
                     counts["inserted"] += 1
                 if ref:
                     connection.execute(
-                        "UPDATE job_source_refs SET external_url=?,payload_hash=?,last_observed=?,verified_at=? WHERE source_id=? AND external_job_id=?",
+                        "UPDATE job_source_refs SET external_url=?,payload_hash=?,last_observed=?,verified_at=?,is_active=1 WHERE source_id=? AND external_job_id=?",
                         (
                             item.public_job_url,
                             item.payload_hash,
@@ -200,7 +202,7 @@ class JobRepository:
                     )
                 else:
                     connection.execute(
-                        "INSERT INTO job_source_refs(id,job_id,source_id,external_job_id,external_url,payload_hash,first_observed,last_observed,verified_at) VALUES(?,?,?,?,?,?,?,?,?)",
+                        "INSERT INTO job_source_refs(id,job_id,source_id,external_job_id,external_url,payload_hash,first_observed,last_observed,verified_at,is_active) VALUES(?,?,?,?,?,?,?,?,?,1)",
                         (
                             str(uuid.uuid4()),
                             job_id,
@@ -216,9 +218,20 @@ class JobRepository:
             if observed:
                 placeholders = ",".join("?" for _ in observed)
                 connection.execute(
-                    f"UPDATE jobs SET status='closed',updated_at=? WHERE id IN (SELECT job_id FROM job_source_refs WHERE source_id=? AND external_job_id NOT IN ({placeholders}))",
+                    f"UPDATE job_source_refs SET is_active=0,verified_at=? WHERE source_id=? AND external_job_id NOT IN ({placeholders})",
                     (timestamp, source_id, *observed),
                 )
+            else:
+                connection.execute(
+                    "UPDATE job_source_refs SET is_active=0,verified_at=? WHERE source_id=?",
+                    (timestamp, source_id),
+                )
+            connection.execute(
+                "UPDATE jobs SET status='closed',updated_at=? WHERE status!='closed' "
+                "AND EXISTS(SELECT 1 FROM job_source_refs r WHERE r.job_id=jobs.id) "
+                "AND NOT EXISTS(SELECT 1 FROM job_source_refs r WHERE r.job_id=jobs.id AND r.is_active=1)",
+                (timestamp,),
+            )
             connection.execute(
                 "UPDATE job_sources SET last_sync_at=?,last_success_at=?,last_error=NULL,updated_at=? WHERE id=?",
                 (timestamp, timestamp, timestamp, source_id),
@@ -231,6 +244,10 @@ class JobRepository:
         company=None,
         location=None,
         workplace_type=None,
+        country=None,
+        employment_type=None,
+        min_compensation=None,
+        status=None,
         source=None,
         freshness_days=None,
     ) -> list[JobResponse]:
@@ -247,6 +264,18 @@ class JobRepository:
         if workplace_type:
             clauses.append("j.workplace_type=?")
             params.append(workplace_type)
+        if country:
+            clauses.append("j.country LIKE ?")
+            params.append(f"%{country}%")
+        if employment_type:
+            clauses.append("j.employment_type LIKE ?")
+            params.append(f"%{employment_type}%")
+        if min_compensation is not None:
+            clauses.append("j.compensation_max>=?")
+            params.append(min_compensation)
+        if status:
+            clauses.append("j.status=?")
+            params.append(status)
         if source:
             clauses.append(
                 "EXISTS(SELECT 1 FROM job_source_refs r JOIN job_sources s ON s.id=r.source_id WHERE r.job_id=j.id AND s.source_type=?)"
@@ -278,8 +307,17 @@ class JobRepository:
             ).fetchall()
         return [SyncRunResponse(**dict(row)) for row in rows]
 
+    def record_source_failure(self, source_id: str, message: str) -> None:
+        with self.storage.transaction() as connection:
+            result = connection.execute(
+                "UPDATE job_sources SET last_sync_at=?,last_error=?,updated_at=? WHERE id=?",
+                (now(), message[:500], now(), source_id),
+            )
+            if result.rowcount != 1:
+                raise NotFoundError("Job source not found")
+
     @staticmethod
-    def _job_values(item, timestamp, reason):
+    def _update_job_values(item, timestamp, reason):
         return (
             item.title,
             item.company,
@@ -304,6 +342,28 @@ class JobRepository:
             item.provenance_state,
             reason,
             timestamp,
+        )
+
+    @staticmethod
+    def _insert_job_values(item, timestamp):
+        return (
+            item.title,
+            item.company,
+            item.description,
+            item.location,
+            item.country,
+            item.workplace_type,
+            item.employment_type,
+            item.department,
+            item.compensation_min,
+            item.compensation_max,
+            item.currency,
+            item.compensation_text,
+            canonical_url(item.public_job_url),
+            canonical_url(item.application_url),
+            item.published_at,
+            item.source_updated_at,
+            item.deadline,
         )
 
     @staticmethod

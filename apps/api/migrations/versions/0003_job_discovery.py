@@ -29,7 +29,8 @@ def upgrade() -> None:
         "CREATE TABLE job_source_refs("
         "id TEXT PRIMARY KEY, job_id TEXT NOT NULL, source_id TEXT NOT NULL, external_job_id TEXT NOT NULL, "
         "external_url TEXT, payload_hash TEXT NOT NULL, first_observed TEXT NOT NULL, last_observed TEXT NOT NULL, "
-        "verified_at TEXT NOT NULL, FOREIGN KEY(job_id) REFERENCES jobs(id) ON DELETE CASCADE, "
+        "verified_at TEXT NOT NULL, is_active INTEGER NOT NULL DEFAULT 1, "
+        "FOREIGN KEY(job_id) REFERENCES jobs(id) ON DELETE CASCADE, "
         "FOREIGN KEY(source_id) REFERENCES job_sources(id) ON DELETE CASCADE, UNIQUE(source_id, external_job_id))"
     )
     op.execute(
