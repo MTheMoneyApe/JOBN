@@ -5,11 +5,11 @@
 - Project: JOBN
 - Repository: MTheMoneyApe/JOBN
 - Last updated: 2026-11-28
-- Current mission: MISSION-02 — Profile, Resume & Encrypted Storage (IMPLEMENTED; CLOUD VERIFIED; LOCAL WINDOWS VERIFICATION PENDING)
-- Current branch: `feat/m02-profile-resume`
-- Current commit: implementation `dccb9ee`; documentation closure is the commit containing this context
-- Context version: 2
-- Previous context version: 1
+- Current mission: MISSION-03 — Live Job Discovery & Firecrawl (PARTIAL CHECKPOINT; NOT ACCEPTED)
+- Current branch: `feat/m03-live-job-discovery`
+- Current commit: checkpoint commit containing `docs/MISSION-03-HANDOFF.md`
+- Context version: 2.1
+- Previous context version: 2
 - Last updated by: Codex — GPT-5
 - Model/agent: Codex — GPT-5
 
@@ -27,6 +27,7 @@ Local-first AI career agent for conventional employment, Web3 and freelance work
 - IMPLEMENTED: deterministic extraction plus optional local Ollama structured extraction, exclusive request sequencing and model unload.
 - IMPLEMENTED: encrypted BLOB vector fallback with NumPy cosine similarity.
 - IMPLEMENTED: existing Rust/Anchor localnet workspace; no new Solana functionality and no deployment.
+- PARTIAL: encrypted M03 job-discovery schema, validated job/source models and initial Greenhouse/Lever/Ashby adapter normalization. No API, persistence service, Firecrawl, Superteam, live verification or Jobs UI yet.
 
 ## Repository Map
 
@@ -42,13 +43,13 @@ Local-first AI career agent for conventional employment, Web3 and freelance work
 ## Implemented Missions
 
 - MISSION-01 — Foundation: PASS; branch `main`; final commit `ee74cc4`; PR not recorded. Monorepo, SQLCipher, local Ollama, frontend/API and Anchor foundation verified in Cloud. Windows behavior remains pending locally.
-- MISSION-02 — Profile, Resume & Encrypted Storage: implemented and Cloud-verified on `feat/m02-profile-resume`; implementation commit `dccb9ee`; PR [#1](https://github.com/MTheMoneyApe/JOBN/pull/1) is open and not merged. Windows 11/WSL2 and target 8 GB hardware remain pending local verification.
+- MISSION-02 — Profile, Resume & Encrypted Storage: implemented and Cloud-verified; implementation commit `dccb9ee`; PR [#1](https://github.com/MTheMoneyApe/JOBN/pull/1) was merged as `c6e0012`. Windows 11/WSL2 and target 8 GB hardware remain pending local verification.
 
 ## Working Components — PROTECTED
 
 - Encrypted storage and migrations
   - Files: `apps/api/jobn_api/storage.py`, `apps/api/migrations`, `apps/api/tests/test_storage.py`.
-  - Stable interface: SQLCipher only; scrypt-derived 256-bit key; manual lock/unlock; active foreign keys; Alembic head `0002`; encrypted BLOB vectors.
+  - Stable interface: SQLCipher only; scrypt-derived 256-bit key; manual lock/unlock; active foreign keys; Alembic head `0003` on the checkpoint branch; encrypted BLOB vectors.
   - Evidence: ordinary `sqlite3` rejects the file; migration/restart tests pass.
 - Professional identity repository
   - Files: `apps/api/jobn_api/models.py`, `repository.py`, revisions `0001`/`0002`.
@@ -91,8 +92,8 @@ Local-first AI career agent for conventional employment, Web3 and freelance work
 
 ## Database State
 
-- Current Alembic revision: `0002`.
-- Tables: `alembic_version`, `schema_migrations`, `profiles`, `preferences`, `master_resumes`, `resume_facts`, `profile_skills`, `vectors`.
+- Current Alembic revision: `0003` on the M03 checkpoint branch.
+- Tables: existing M02 tables plus partial M03 `job_sources`, `jobs`, `job_source_refs`, `job_sync_runs`.
 - Encryption: SQLCipher using a 256-bit key derived by scrypt (`N=32768`, `r=8`, `p=1`) from local random key material and salt.
 - Invariants: foreign keys on; profile UUID unique; resume hash unique per profile; review-state check; dependent profile data cascades; deleted resume sources become null while source hash remains.
 
@@ -125,7 +126,7 @@ curl http://127.0.0.1:11434/api/ps
 | Area | Status | Evidence |
 |---|---|---|
 | Frontend typecheck/lint/build | PASS | Next.js production build; route `/` 6.46 kB, 108 kB first load |
-| Python lint/tests | PASS | Ruff PASS; `20 passed, 2 skipped, 1 warning in 3.06s` |
+| Python lint/tests | PASS | M03 checkpoint: Ruff PASS; `22 passed, 2 skipped, 1 warning in 3.77s` |
 | SQLCipher/migrations/restart | PASS | Alembic `0002`; ordinary SQLite rejection; lock/restart persistence |
 | PDF and DOCX ingestion | PASS | Real generated documents accepted; malicious/corrupt inputs rejected |
 | Synthetic complete API flow | PASS | profile → documents → facts → preferences → lock/unlock → export → cascade delete |
@@ -151,8 +152,8 @@ curl http://127.0.0.1:11434/api/ps
 
 ## Current Mission Boundary
 
-MISSION-02 implementation stops at professional identity, resumes, reviewed facts, preferences and privacy controls. No job discovery, matching, tailoring, applications, browser automation, payments, cloud PII sync, Tauri, advanced OCR or new Solana behavior was added.
+MISSION-03 may implement public job discovery and Firecrawl within `docs/missions/MISSION-03.md`. The current checkpoint is not operational or accepted. See `docs/MISSION-03-HANDOFF.md`. Matching, embeddings, scores, tailoring and applications remain prohibited.
 
 ## Next Mission
 
-Not specified. Do not infer or begin MISSION-03.
+Continue MISSION-03 from `docs/MISSION-03-HANDOFF.md`; do not begin MISSION-04.
