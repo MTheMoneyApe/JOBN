@@ -5,9 +5,9 @@
 - Project: JOBN
 - Repository: MTheMoneyApe/JOBN
 - Last updated: 2026-11-28
-- Current mission: MISSION-05 — ATS Documents & Tailoring (Checkpoint F.3: Frontend `/documents` Workspace & Pre-PR Cleanup)
-- Current branch: `feat/m05-ats-documents`
-- Current implementation commit: `ed01a7b9a3d62027730af934a4658f56d3aca0ed` (`fix(documents): bind match context to selected profile`)
+- Current mission: No active implementation mission — MISSION-05 merged; MISSION-06 specification pending
+- Current branch: `main`
+- Current implementation commit: `517458460c5fdf08b2870b53b11d75445e7bee6e` (`MISSION-05 — ATS Documents & Tailoring`)
 - Context version: 5
 - Previous context version: 4
 - Last updated by: Antigravity
@@ -21,7 +21,7 @@ Local-first AI career agent for conventional employment, Web3 and freelance work
 
 - IMPLEMENTED: accessible responsive Next.js App Router onboarding connected to the local API.
 - IMPLEMENTED: FastAPI/Pydantic API bound to `127.0.0.1`, restricted CORS, trusted local hosts and ephemeral session header.
-- IMPLEMENTED: SQLCipher database with scrypt-derived key, Alembic revisions through `0005` on branch `feat/m05-ats-documents`, foreign keys and transactional repositories.
+- IMPLEMENTED: SQLCipher database with scrypt-derived key, Alembic revisions through `0005` on `main`, foreign keys and transactional repositories.
 - IMPLEMENTED: encrypted professional profiles, preferences, original resumes, extracted text, skills and traceable facts with pending/confirmed/rejected review.
 - IMPLEMENTED: in-memory PDF/DOCX validation and parsing, SHA-256 duplicate detection, compressed-document defenses and upload body limits.
 - IMPLEMENTED: deterministic extraction plus optional local Ollama structured extraction, exclusive request sequencing and model unload.
@@ -48,13 +48,13 @@ Local-first AI career agent for conventional employment, Web3 and freelance work
 - MISSION-02 — Profile, Resume & Encrypted Storage: implemented and Cloud-verified; implementation commit `dccb9ee`; PR [#1](https://github.com/MTheMoneyApe/JOBN/pull/1) was merged as `c6e0012`. Windows 11/WSL2 and target 8 GB hardware remain pending local verification.
 - MISSION-03 — Live Job Discovery & Firecrawl: merged through PR [#2](https://github.com/MTheMoneyApe/JOBN/pull/2) as `ba1770e`; real Greenhouse, Lever, Ashby and keyless Firecrawl requests passed. Superteam remains `PENDING_CREDENTIAL_VERIFICATION`.
 - MISSION-04 — Local AI Matching & Explainable Scoring: merged through PR [#3](https://github.com/MTheMoneyApe/JOBN/pull/3) as `3cdd2a8`; Cloud implementation and integration pass. Full verifier and process smoke pass. Real local Ollama inference and target-laptop behavior remain `PENDING_LOCAL_VERIFICATION`.
-- MISSION-05 — ATS Documents & Tailoring: Cloud-verified on branch `feat/m05-ats-documents` (Checkpoints B–F.3, unmerged); persistence (`0005`), deterministic generation/validation, approval-gated TXT/DOCX export, optional local Qwen assistance with shared lock & deterministic fallback, `main.py` router registration, `/matches` entry, and `/documents` UI pass typecheck/lint/build, 210 Python tests, real OpenAPI, and live web+API E2E smoke. Live local Ollama `qwen3:1.7b` inference, Windows 11/WSL2, 8 GB RAM residency, and manual accessibility checks remain `PENDING_LOCAL_VERIFICATION`.
+- MISSION-05 — ATS Documents & Tailoring: merged through PR [#4](https://github.com/MTheMoneyApe/JOBN/pull/4) into `main` as squash commit `517458460c5fdf08b2870b53b11d75445e7bee6e`; persistence (`0005`), deterministic generation/validation, approval-gated TXT/DOCX export, optional local Qwen assistance with shared lock & deterministic fallback, `main.py` router registration, `/matches` entry, and `/documents` UI pass typecheck/lint/build, 210 Python tests, real OpenAPI, and live web+API E2E smoke. Live local Ollama `qwen3:1.7b` inference, Windows 11/WSL2, 8 GB RAM residency, and manual accessibility checks remain `PENDING_LOCAL_VERIFICATION`.
 
 ## Working Components — PROTECTED
 
 - Encrypted storage and migrations
   - Files: `apps/api/jobn_api/storage.py`, `apps/api/migrations`, `apps/api/tests/test_storage.py`.
-  - Stable interface: SQLCipher only; scrypt-derived 256-bit key; manual lock/unlock; active foreign keys; protected M01–M04 baseline ended at Alembic `0004`, while current M05 branch Alembic head is `0005`; encrypted BLOB vectors.
+  - Stable interface: SQLCipher only; scrypt-derived 256-bit key; manual lock/unlock; active foreign keys; protected M01–M04 baseline ended at Alembic `0004`, while current `main` Alembic head after M05 is `0005`; encrypted BLOB vectors.
   - Evidence: ordinary `sqlite3` rejects the file; migration/restart tests pass.
 - Professional identity repository
   - Files: `apps/api/jobn_api/models.py`, `repository.py`, revisions `0001`/`0002`.
@@ -190,8 +190,8 @@ curl http://127.0.0.1:11434/api/ps
 
 ## Current Mission Boundary
 
-MISSION-04 is merged into `main` (`3cdd2a8c6a3124c28c7f61a45d7a5b04aa318622`). MISSION-05 Cloud implementation (Checkpoints B–F.3) is complete and verified on branch `feat/m05-ats-documents` (ready for PR review/merge; live local Ollama `qwen3:1.7b` inference, Windows 11/WSL2, 8 GB RAM residency, and manual accessibility remain `PENDING_LOCAL_VERIFICATION`). Document deletion route, PDF export, external AI, automated application submission, and M06 remain strictly excluded.
+MISSION-04 is merged into `main` (`3cdd2a8c6a3124c28c7f61a45d7a5b04aa318622`). MISSION-05 is also merged into `main` through PR #4 as squash commit `517458460c5fdf08b2870b53b11d75445e7bee6e`. Its Cloud implementation is complete and verified; live local Ollama `qwen3:1.7b` inference, Windows 11/WSL2, 8 GB RAM residency, and manual accessibility remain `PENDING_LOCAL_VERIFICATION`. Document deletion route, PDF export, external AI, and automated application submission remain excluded from M05. MISSION-06 has not started.
 
 ## Next Mission
 
-Review and merge `feat/m05-ats-documents` when ready, and await explicit specification before starting MISSION-06.
+MISSION-06 — Application Assistant (Human-in-the-loop) is the proposed next mission. Specification is pending explicit approval before any implementation begins.
