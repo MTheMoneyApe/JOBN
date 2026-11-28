@@ -5,11 +5,11 @@
 - Project: JOBN
 - Repository: MTheMoneyApe/JOBN
 - Last updated: 2026-11-28
-- Current mission: MISSION-03 — Live Job Discovery & Firecrawl (CLOUD IMPLEMENTED)
-- Current branch: `feat/m03-live-job-discovery`
-- Current implementation commit: `d73c699` (`feat(discovery): add live job sources and Firecrawl`)
-- Context version: 3
-- Previous context version: 2.1
+- Current mission: MISSION-04 — Local AI Matching & Explainable Scoring (PARTIAL / BLOCKED)
+- Current branch: `feat/m04-ai-matching`
+- Current implementation commit: `2c923f2` (`feat(matching): add local explainable job matching`)
+- Context version: 4
+- Previous context version: 3
 - Last updated by: Codex — GPT-5
 - Model/agent: Codex — GPT-5
 
@@ -28,13 +28,15 @@ Local-first AI career agent for conventional employment, Web3 and freelance work
 - IMPLEMENTED: encrypted BLOB vector fallback with NumPy cosine similarity.
 - IMPLEMENTED: existing Rust/Anchor localnet workspace; no new Solana functionality and no deployment.
 - IMPLEMENTED: encrypted M03 job repository, Greenhouse/Lever/Ashby/Superteam/Firecrawl adapters, bounded sync orchestration, authenticated discovery API and accessible Jobs workspace.
+- IMPLEMENTED ADDITIVELY: deterministic explainable M04 matching core, SQLCipher embedding/match persistence, loopback-only local-model clients and an unregistered API router.
+- BLOCKED: registering the M04 router and adding its frontend require changes to protected M01/M02/M03 assembly/UI files.
 
 ## Repository Map
 
 - `apps/web`: local onboarding plus job discovery/filter/source-health workspace.
 - `apps/api/jobn_api`: API, schemas, repositories, public-source adapters/orchestration, parsing, extraction, storage and Ollama client.
 - `apps/api/migrations`: SQLCipher-compatible Alembic revisions.
-- `apps/api/tests`: backend, storage, security, parsing, extraction and real Ollama opt-in tests.
+- `apps/api/tests`: backend, storage, security, parsing, extraction, matching and real Ollama opt-in tests.
 - `programs/license-registry`: protected MISSION-01 Anchor program.
 - `packages/contracts`, `packages/solana-sdk`, `services/commerce`: existing mission boundaries; unchanged by MISSION-02.
 - `scripts`: protected start, stop and full verification lifecycle.
@@ -44,7 +46,8 @@ Local-first AI career agent for conventional employment, Web3 and freelance work
 
 - MISSION-01 — Foundation: PASS; branch `main`; final commit `ee74cc4`; PR not recorded. Monorepo, SQLCipher, local Ollama, frontend/API and Anchor foundation verified in Cloud. Windows behavior remains pending locally.
 - MISSION-02 — Profile, Resume & Encrypted Storage: implemented and Cloud-verified; implementation commit `dccb9ee`; PR [#1](https://github.com/MTheMoneyApe/JOBN/pull/1) was merged as `c6e0012`. Windows 11/WSL2 and target 8 GB hardware remain pending local verification.
-- MISSION-03 — Live Job Discovery & Firecrawl: Cloud-implemented and verified on `feat/m03-live-job-discovery`; real Greenhouse, Lever, Ashby and keyless Firecrawl requests passed. Superteam is `PENDING_CREDENTIAL_VERIFICATION`; PR [#2](https://github.com/MTheMoneyApe/JOBN/pull/2) is open and unmerged.
+- MISSION-03 — Live Job Discovery & Firecrawl: merged through PR [#2](https://github.com/MTheMoneyApe/JOBN/pull/2) as `ba1770e`; real Greenhouse, Lever, Ashby and keyless Firecrawl requests passed. Superteam remains `PENDING_CREDENTIAL_VERIFICATION`.
+- MISSION-04 — Local AI Matching & Explainable Scoring: additive core implemented on `feat/m04-ai-matching`; focused tests pass. Protected test expectations, API registration and UI integration are blocked pending exact-file authorization. Real local Ollama matching remains `PENDING_LOCAL_VERIFICATION`.
 
 ## Working Components — PROTECTED
 
@@ -76,6 +79,10 @@ Local-first AI career agent for conventional employment, Web3 and freelance work
   - Files: `job_models.py`, `job_adapters.py`, `job_repository.py`, `job_discovery.py`, Alembic `0003`, `/jobs`.
   - Stable interface: normalized encrypted jobs; deterministic source-ID/canonical-URL dedupe; active-reference freshness; orphan-free transactional source deletion; bounded concurrency/retries; explicit external search.
   - Evidence: real public ATS and Firecrawl requests, 20 focused adapter/service/repository tests, authenticated API tests and production UI build.
+- M04 additive matching modules
+  - Files: new `matching_*`, `embedding_client.py`, `local_ai_runtime.py`, `local_requirement_client.py`, Alembic `0004` and M04 tests/docs.
+  - Stable interface: deterministic 35/35/20/10 compatibility scoring; separate evidence coverage and hard constraints; confirmed facts only; PII-free canonical representations; encrypted caches; closed-job exclusion; shared sequential local-model lock.
+  - Evidence: 25 focused tests pass, including real SQLCipher migration from `0003` to `0004`, unchanged legacy vectors DDL, cache invalidation, scoring arithmetic, prompt isolation and router contracts.
 - Service lifecycle and Anchor workspace
   - Files: `scripts`, `Anchor.toml`, root `Cargo.toml`, `programs/license-registry`.
   - Stable interface: JOBN-managed loopback processes; Anchor 0.32.1; localnet only; no Mainnet deployment.
@@ -96,13 +103,14 @@ Local-first AI career agent for conventional employment, Web3 and freelance work
 - Firecrawl discovery additionally requires `X-JOBN-Confirm: external-search` and accepts only explicit public discovery fields.
 - SQLCipher material and data live under ignored `.local/`; no plaintext database fallback exists.
 - Ollama defaults to `http://127.0.0.1:11434`; assisted model is `qwen3:1.7b`; requests are sequential and unloaded.
+- M04 matching routes are intentionally not registered while `apps/api/jobn_api/main.py` remains protected.
 
 ## Database State
 
-- Current Alembic revision: `0003` on the M03 checkpoint branch.
-- Tables: existing M02 tables plus M03 `job_sources`, `jobs`, `job_source_refs`, `job_sync_runs`.
+- Additive M04 target revision: `0004`; merged protected tests still hard-code `0003` and therefore block the full suite until authorized.
+- Tables: existing M02/M03 tables plus M04 `embedding_models`, `profile_embeddings`, `job_embeddings`, `job_requirement_analyses`, `job_matches`.
 - Encryption: SQLCipher using a 256-bit key derived by scrypt (`N=32768`, `r=8`, `p=1`) from local random key material and salt.
-- Invariants: foreign keys on; profile UUID unique; resume hash unique per profile; review-state check; dependent profile data cascades; deleted resume sources become null while source hash remains; deleting a job source removes only normalized jobs left with zero source references.
+- Invariants: foreign keys on; profile UUID unique; resume hash unique per profile; review-state check; dependent profile/match data cascades; deleted resume sources become null while source hash remains; deleting a job source removes only normalized jobs left with zero source references; legacy `vectors` remains unchanged.
 
 ## Security Invariants
 
@@ -148,6 +156,11 @@ curl http://127.0.0.1:11434/api/ps
 | Windows 11/WSL2 lifecycle and SQLCipher | PENDING_LOCAL_VERIFICATION | Cloud cannot establish Windows filesystem/runtime behavior |
 | Target 8 GB RAM Ollama memory release | PENDING_LOCAL_VERIFICATION | Cloud hardware differs from Intel i5/8 GB target |
 | Manual keyboard/screen-reader UI pass | PENDING_LOCAL_VERIFICATION | Interactive desktop control unavailable in this chat |
+| M04 focused lint/tests | PASS | Ruff PASS; `25 passed, 1 warning in 2.47s` |
+| M04 SQLCipher `0003` → `0004` | PASS | M01/M02/M03 data and legacy vector BLOB survive; legacy DDL unchanged |
+| M04 real Ollama embeddings/Qwen | PENDING_LOCAL_VERIFICATION | Ollama CLI absent and loopback API unavailable in Cloud |
+| Full suite with M04 migration | BLOCKED | Protected tests assert Alembic head `0003`; exact final output recorded in M04 report |
+| M04 API/UI integration | BLOCKED | Router registration and frontend require protected-file authorization |
 
 ## Known Issues
 
@@ -155,17 +168,19 @@ curl http://127.0.0.1:11434/api/ps
 - FastAPI TestClient emits one upstream Starlette/httpx deprecation warning; tests pass.
 - The current UI edits the core profile fields directly; all extended profile fields are supported by the validated API schema, while richer repeated-item editors can be added only in a later authorized refinement.
 - Firecrawl keyless availability is service-controlled; `JOBN_FIRECRAWL_API_KEY` remains supported when required.
+- Protected tests `test_storage.py` and `test_job_repository.py` encode the former `0003` head and cannot be updated without exact-file authorization.
 
 ## Pending Local Verification
 
 - Run start/stop, SQLCipher persistence/permissions and deletion flow in Windows 11 + WSL2.
 - Confirm Qwen3 inference speed, peak memory and empty `ollama ps` on the target 8 GB laptop.
 - Perform keyboard-only, mobile-device and screen-reader usability checks.
+- Run real `nomic-embed-text` and optional Qwen matching, unload/residency and performance checks on the target laptop.
 
 ## Current Mission Boundary
 
-MISSION-03 Cloud implementation is complete. Superteam and Windows items retain explicit pending statuses. Matching, embeddings, scores, tailoring and applications remain prohibited and were not implemented.
+MISSION-04 is partial. Its additive matching core and migration are implemented and focused-tested. Registration in the protected API assembly, the matching frontend, protected migration test updates and real local-model verification remain blocked or pending. Tailoring and application behavior remain prohibited.
 
 ## Next Mission
 
-Review the unmerged MISSION-03 pull request and complete pending authorized/local verification. Do not begin MISSION-04 without a new validated mission.
+Obtain exact-file authorization for the listed M04 integration/test changes, then rerun the complete verification and target-laptop Ollama checks. Do not begin MISSION-05.
