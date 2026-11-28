@@ -318,6 +318,20 @@ def validate_packet_readiness(
 
         if (
             ans is not None
+            and ans.status == AnswerStatus.suggested
+            and q.sensitivity
+            in (
+                QuestionSensitivity.manual_only,
+                QuestionSensitivity.requires_user_confirmation,
+            )
+        ):
+            issues.append(
+                f"Sensitive question '{q.id}' ({q.sensitivity.value}) has an unconfirmed "
+                "suggested answer and must be explicitly user_confirmed or cleared."
+            )
+
+        if (
+            ans is not None
             and ans.status in (AnswerStatus.suggested, AnswerStatus.user_confirmed)
             and ans.generation_mode != AnswerGenerationMode.manual
             and not ans.evidence

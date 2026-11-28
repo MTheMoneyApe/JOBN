@@ -252,3 +252,39 @@ class ApplicationStalenessResult(BaseModel):
     current_profile_hash: str | None = None
     source_job_hash: str
     current_job_hash: str | None = None
+
+
+class ImportQuestionsRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    raw_text: str = Field(min_length=1, max_length=25000)
+    required_default: bool = True
+
+
+class ApplicationReadinessReport(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    application_id: str
+    state: ApplicationState
+    is_ready: bool
+    is_stale: bool
+    has_approved_resume: bool
+    has_approved_cover_letter: bool
+    job_is_open: bool
+    missing_required_question_ids: list[str] = Field(default_factory=list)
+    unconfirmed_sensitive_question_ids: list[str] = Field(default_factory=list)
+    blocking_issues: list[str] = Field(default_factory=list)
+    staleness: ApplicationStalenessResult
+
+
+class SuggestAnswersResult(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    application_id: str
+    generation_mode: AnswerGenerationMode = AnswerGenerationMode.deterministic
+    updated_count: int
+    skipped_confirmed_count: int
+    needs_input_count: int
+    manual_only_count: int
+    suggested_count: int
+    application: ApplicationPacket

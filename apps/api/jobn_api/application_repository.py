@@ -33,6 +33,7 @@ from .application_models import (
     ApplicationEventType,
     ApplicationPacket,
     ApplicationQuestion,
+    ApplicationReadinessReport,
     ApplicationStalenessResult,
     ApplicationState,
     ApplicationTransitionRequest,
@@ -53,6 +54,7 @@ from .application_validation import (
     classify_question_sensitivity,
     validate_answer_upsert,
     validate_application_url,
+    validate_packet_readiness,
     validate_state_transition,
 )
 from .document_models import DocumentState, DocumentType
@@ -1411,6 +1413,294 @@ class ApplicationRepository:
             )
 
         return self.get_application(application_id)
+
+    def bulk_add_questions(
+        self,
+        application_id: str,
+        requests: list[CreateApplicationQuestionRequest],
+    ) -> list[ApplicationQuestion]:
+        """Atomically insert multiple questions inside a single SQLCipher transaction."""
+        if not requests:
+            raise ApplicationValidationError("At least one question is required.")
+
+        timestamp = _now()
+        inserted_ids: list[str] = []
+        with self.storage.transaction() as conn:
+            row = conn.execute(
+                "SELECT id, state FROM applications WHERE id=?", (application_id,)
+            ).fetchone()
+            if not row:
+                raise ApplicationNotFoundError(f"Application {application_id} not found")
+            current_state = ApplicationState(row["state"])
+            if current_state in TERMINAL_STATES or current_state == ApplicationState.opened_external:
+                raise ApplicationStateTransitionError(
+                    f"Cannot add questions to application in state '{current_state.value}'."
+                )
+
+            max_ord_row = conn.execute(
+                "SELECT COALESCE(MAX(ordinal), -1) AS max_ord FROM application_questions WHERE application_id=?",
+                (application_id,),
+            ).fetchone()
+            next_ordinal = int(max_ord_row["max_ord"]) + 1
+            any_required = False
+
+            for idx, q_req in enumerate(requests):
+                sensitivity = classify_question_sensitivity(
+                    q_req.prompt, q_req.question_type, q_req.sensitivity
+                )
+                q_id = str(uuid.uuid4())
+                ordinal = q_req.ordinal if q_req.ordinal else (next_ordinal + idx)
+                conn.execute(
+                    "INSERT INTO application_questions("
+                    "id, application_id, prompt, question_type, required, options_json, "
+                    "source, sensitivity, ordinal, created_at, updated_at"
+                    ") VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                    (
+                        q_id,
+                        application_id,
+                        q_req.prompt,
+                        q_req.question_type.value,
+                        1 if q_req.required else 0,
+                        _canonical_json(q_req.options),
+                        q_req.source.value,
+                        sensitivity.value,
+                        ordinal,
+                        timestamp,
+                        timestamp,
+                    ),
+                )
+                inserted_ids.append(q_id)
+                if q_req.required:
+                    any_required = True
+
+            new_state = current_state
+            if any_required and current_state in (
+                ApplicationState.ready_for_review,
+                ApplicationState.approved,
+            ):
+                new_state = ApplicationState.needs_input
+                conn.execute(
+                    "UPDATE applications SET state=?, approved_at=NULL, updated_at=? WHERE id=?",
+                    (new_state.value, timestamp, application_id),
+                )
+            else:
+                conn.execute(
+                    "UPDATE applications SET updated_at=? WHERE id=?",
+                    (timestamp, application_id),
+                )
+
+            self._record_event_with_conn(
+                conn,
+                application_id=application_id,
+                event_type=ApplicationEventType.question_added,
+                from_state=current_state if new_state != current_state else None,
+                to_state=new_state if new_state != current_state else None,
+                metadata={
+                    "imported_count": len(inserted_ids),
+                    "any_required": any_required,
+                },
+                timestamp=timestamp,
+            )
+
+        all_questions = self.get_application(application_id).questions
+        inserted_set = set(inserted_ids)
+        return [q for q in all_questions if q.id in inserted_set]
+
+    def bulk_upsert_answers(
+        self,
+        application_id: str,
+        updates: list[tuple[str, UpsertApplicationAnswerRequest]],
+    ) -> ApplicationPacket:
+        """
+        Atomically upsert multiple question answers inside one SQLCipher transaction.
+        If any validation or provenance check fails, zero partial answers are persisted.
+        """
+        timestamp = _now()
+        with self.storage.transaction() as conn:
+            app_row = conn.execute(
+                "SELECT id, profile_id, job_id, state FROM applications WHERE id=?",
+                (application_id,),
+            ).fetchone()
+            if not app_row:
+                raise ApplicationNotFoundError(f"Application {application_id} not found")
+            current_state = ApplicationState(app_row["state"])
+            if current_state in TERMINAL_STATES or current_state == ApplicationState.opened_external:
+                raise ApplicationStateTransitionError(
+                    f"Cannot modify answers on application in state '{current_state.value}'."
+                )
+
+            for question_id, req in updates:
+                q_row = conn.execute(
+                    "SELECT * FROM application_questions WHERE id=?", (question_id,)
+                ).fetchone()
+                if not q_row:
+                    raise ApplicationQuestionNotFoundError(f"Question {question_id} not found")
+                if q_row["application_id"] != application_id:
+                    raise ApplicationValidationError(
+                        f"Question '{question_id}' does not belong to application '{application_id}'."
+                    )
+
+                question = ApplicationQuestion(
+                    id=q_row["id"],
+                    application_id=q_row["application_id"],
+                    prompt=q_row["prompt"],
+                    question_type=QuestionType(q_row["question_type"]),
+                    required=bool(q_row["required"]),
+                    options=json.loads(q_row["options_json"]),
+                    source=QuestionSource(q_row["source"]),
+                    sensitivity=QuestionSensitivity(q_row["sensitivity"]),
+                    ordinal=q_row["ordinal"],
+                    created_at=q_row["created_at"],
+                    updated_at=q_row["updated_at"],
+                )
+                validate_answer_upsert(question=question, request=req)
+
+                require_auth = req.status in (
+                    AnswerStatus.suggested,
+                    AnswerStatus.user_confirmed,
+                )
+                validated_ev = self._validate_answer_evidence_with_conn(
+                    conn,
+                    profile_id=app_row["profile_id"],
+                    job_id=app_row["job_id"],
+                    evidence=req.evidence,
+                    require_authoritative=require_auth,
+                )
+                ev_json = _canonical_json([r.model_dump(mode="json") for r in validated_ev])
+                confirmed_at = (
+                    timestamp if req.status == AnswerStatus.user_confirmed else None
+                )
+
+                existing = conn.execute(
+                    "SELECT id FROM application_answers WHERE question_id=?",
+                    (question_id,),
+                ).fetchone()
+                if existing:
+                    conn.execute(
+                        "UPDATE application_answers SET "
+                        "status=?, generation_mode=?, answer_text=?, evidence_json=?, "
+                        "user_confirmed_at=?, updated_at=? WHERE id=?",
+                        (
+                            req.status.value,
+                            req.generation_mode.value,
+                            req.answer_text,
+                            ev_json,
+                            confirmed_at,
+                            timestamp,
+                            existing["id"],
+                        ),
+                    )
+                else:
+                    conn.execute(
+                        "INSERT INTO application_answers("
+                        "id, question_id, status, generation_mode, answer_text, "
+                        "evidence_json, user_confirmed_at, created_at, updated_at"
+                        ") VALUES(?,?,?,?,?,?,?,?,?)",
+                        (
+                            str(uuid.uuid4()),
+                            question_id,
+                            req.status.value,
+                            req.generation_mode.value,
+                            req.answer_text,
+                            ev_json,
+                            confirmed_at,
+                            timestamp,
+                            timestamp,
+                        ),
+                    )
+
+            if updates:
+                new_state = current_state
+                if current_state == ApplicationState.approved:
+                    new_state = ApplicationState.ready_for_review
+                    conn.execute(
+                        "UPDATE applications SET state=?, approved_at=NULL, updated_at=? WHERE id=?",
+                        (new_state.value, timestamp, application_id),
+                    )
+                else:
+                    conn.execute(
+                        "UPDATE applications SET updated_at=? WHERE id=?",
+                        (timestamp, application_id),
+                    )
+                self._record_event_with_conn(
+                    conn,
+                    application_id=application_id,
+                    event_type=ApplicationEventType.answer_updated,
+                    from_state=current_state if new_state != current_state else None,
+                    to_state=new_state if new_state != current_state else None,
+                    metadata={"bulk_updated_count": len(updates)},
+                    timestamp=timestamp,
+                )
+
+        return self.get_application(application_id)
+
+    def evaluate_readiness(
+        self,
+        application_id: str,
+        *,
+        current_profile_hash: str | None = None,
+        current_job_hash: str | None = None,
+    ) -> ApplicationReadinessReport:
+        with self.storage.transaction() as conn:
+            row = conn.execute(
+                "SELECT * FROM applications WHERE id=?", (application_id,)
+            ).fetchone()
+            if not row:
+                raise ApplicationNotFoundError(f"Application {application_id} not found")
+            questions = self._load_questions_with_conn(conn, application_id)
+            staleness, has_approved_resume, has_approved_cover_letter, job_is_open = (
+                self._evaluate_staleness_with_conn(
+                    conn,
+                    row,
+                    current_profile_hash=current_profile_hash,
+                    current_job_hash=current_job_hash,
+                )
+            )
+            current_state = ApplicationState(row["state"])
+            issues = validate_packet_readiness(
+                questions=questions,
+                has_approved_resume=has_approved_resume,
+                cover_letter_attached=bool(row["cover_letter_document_id"]),
+                cover_letter_approved=has_approved_cover_letter,
+                is_stale=staleness.is_stale,
+                job_is_open=job_is_open,
+            )
+
+            missing_required: list[str] = []
+            unconfirmed_sensitive: list[str] = []
+            for q in questions:
+                ans = q.answer
+                if q.required and (
+                    ans is None
+                    or ans.status in (AnswerStatus.needs_input, AnswerStatus.manual_only)
+                    or (
+                        ans.status != AnswerStatus.not_applicable
+                        and not (ans.answer_text and ans.answer_text.strip())
+                    )
+                ):
+                    missing_required.append(q.id)
+                if q.sensitivity in (
+                    QuestionSensitivity.manual_only,
+                    QuestionSensitivity.requires_user_confirmation,
+                ) and (
+                    (q.required and (ans is None or ans.status != AnswerStatus.user_confirmed))
+                    or (ans is not None and ans.status == AnswerStatus.suggested)
+                ):
+                    unconfirmed_sensitive.append(q.id)
+
+        return ApplicationReadinessReport(
+            application_id=application_id,
+            state=current_state,
+            is_ready=len(issues) == 0,
+            is_stale=staleness.is_stale,
+            has_approved_resume=has_approved_resume,
+            has_approved_cover_letter=has_approved_cover_letter,
+            job_is_open=job_is_open,
+            missing_required_question_ids=missing_required,
+            unconfirmed_sensitive_question_ids=unconfirmed_sensitive,
+            blocking_issues=issues,
+            staleness=staleness,
+        )
 
     def delete_application(self, application_id: str) -> bool:
         """
