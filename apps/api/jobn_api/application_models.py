@@ -282,9 +282,15 @@ class SuggestAnswersResult(BaseModel):
 
     application_id: str
     generation_mode: AnswerGenerationMode = AnswerGenerationMode.deterministic
+    requested_assisted: bool = False
+    assisted_status: str = "deterministic_only"
+    model_name: str | None = None
     updated_count: int
     skipped_confirmed_count: int
     needs_input_count: int
     manual_only_count: int
     suggested_count: int
+    assisted_count: int = 0
+    fallback_count: int = 0
+    fallback_reasons: list[str] = Field(default_factory=list)
     application: ApplicationPacket

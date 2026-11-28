@@ -1,23 +1,30 @@
 """
-Deterministic Application Assistant service for MISSION-06 (Checkpoint B).
+Application Assistant service for MISSION-06 (Checkpoints B & C).
 
 Orchestrates:
 - application packet creation with cross-entity integrity & open-job enforcement;
 - untrusted pasted-question import and question editing;
 - strictly evidence-backed deterministic answer suggestions preserving confirmed answers;
+- optional loopback-only local Qwen (`qwen3:1.7b`) wording assistance sharing
+  `LOCAL_MODEL_LOCK`, with strict anti-hallucination validation and deterministic fallback;
 - explicit human answer confirmation/editing (including optional EEO `prefer_not_to_answer`);
 - readiness evaluation, staleness checking/invalidation, and explicit source refresh;
 - 7-step local approval gate, external-open marker, manual submission marker, and withdrawal.
 
-Hard boundaries (MISSION-06 Sections 2, 8, 19-23, 31):
+Hard boundaries (MISSION-06 Sections 2, 8, 14, 19-23, 28-32):
 - `SubmissionMode.manual_only` is invariant; JOBN never submits applications.
-- No LLM/Qwen calls, no external network, no browser automation, no file uploads.
+- No cloud/external LLM, no browser automation, no file uploads, no auto-confirmation.
 - M04 match score is advisory context only and never gates packet creation.
 - Never silently regenerates M05 documents when stale.
 """
 
 from datetime import date
 
+from .application_assisted import (
+    is_motivation_question,
+    is_question_eligible_for_qwen,
+    validate_and_resolve_assisted_proposal,
+)
 from .application_evidence import (
     ApplicationDocumentContext,
     collect_application_candidate_evidence,
@@ -53,13 +60,49 @@ from .application_validation import (
     validate_application_url,
 )
 from .document_models import DocumentState, DocumentType
+from .local_application_client import (
+    MAX_QUESTIONS_PER_CALL,
+    LocalApplicationClient,
+    LocalApplicationClientError,
+    PromptApplicationQuestionEntry,
+    build_assisted_application_prompt,
+    build_minimized_application_evidence,
+)
 from .storage import EncryptedStorage
 
 
+def _match_baseline_evidence_ids(
+    baseline_refs: list[AnswerEvidenceRef],
+    evidence_map: dict[str, AnswerEvidenceRef],
+) -> list[str]:
+    matched: list[str] = []
+    for bref in baseline_refs:
+        for ev_id, mref in evidence_map.items():
+            if (
+                bref.kind == mref.kind
+                and bref.source_id == mref.source_id
+                and bref.field_path == mref.field_path
+                and (
+                    bref.excerpt == mref.excerpt
+                    or not bref.excerpt
+                    or not mref.excerpt
+                )
+            ):
+                if ev_id not in matched:
+                    matched.append(ev_id)
+                break
+    return matched
+
+
 class ApplicationService:
-    def __init__(self, storage: EncryptedStorage):
+    def __init__(
+        self,
+        storage: EncryptedStorage,
+        local_client: LocalApplicationClient | None = None,
+    ):
         self.storage = storage
         self.repository = ApplicationRepository(storage)
+        self.local_client = local_client
 
     def create_application_packet(
         self,
@@ -287,11 +330,269 @@ class ApplicationService:
         return SuggestAnswersResult(
             application_id=application_id,
             generation_mode=AnswerGenerationMode.deterministic,
+            requested_assisted=False,
+            assisted_status="deterministic_only",
+            model_name=None,
             updated_count=len(updates),
             skipped_confirmed_count=skipped_confirmed,
             needs_input_count=needs_input_count,
             manual_only_count=manual_only_count,
             suggested_count=suggested_count,
+            assisted_count=0,
+            fallback_count=0,
+            fallback_reasons=[],
+            application=updated_app,
+        )
+
+    async def suggest_answers(
+        self,
+        application_id: str,
+        *,
+        use_ai: bool = False,
+        overwrite_confirmed: bool = False,
+        as_of_date: date | None = None,
+    ) -> SuggestAnswersResult:
+        """
+        Suggest answers deterministically first, and when `use_ai=True`, optionally
+        refine eligible standard questions via local loopback Qwen (`qwen3:1.7b`)
+        sharing `LOCAL_MODEL_LOCK`.
+
+        Guarantees:
+        - Deterministic baseline always runs first and remains the fallback.
+        - `user_confirmed`, `manual_only`, `requires_user_confirmation`, prompt-injection,
+          contact-PII, and missing-skill questions are NEVER sent to Qwen.
+        - Ollama unavailability, timeout, malformed JSON, schema violations, unknown IDs,
+          hallucinations, or policy violations never crash the call and fall back cleanly
+          to deterministic (`deterministic` / `needs_input`), never labeled `assisted`.
+        - All final updates persist atomically in one SQLCipher transaction.
+        """
+        if not use_ai:
+            return self.suggest_answers_deterministic(
+                application_id,
+                overwrite_confirmed=overwrite_confirmed,
+                as_of_date=as_of_date,
+            )
+
+        staleness = self.repository.detect_staleness(application_id)
+        if staleness.is_stale:
+            raise ApplicationStateTransitionError(
+                "Application packet is stale; refresh sources and documents before suggesting answers."
+            )
+
+        app = self.repository.get_application(application_id)
+        candidate = collect_application_candidate_evidence(
+            self.storage, app.profile_id, as_of_date=as_of_date
+        )
+        job_ctx = collect_application_job_context(
+            self.storage, app.profile_id, app.job_id, match_id=app.match_id
+        )
+
+        resume_doc: ApplicationDocumentContext | None = None
+        if app.resume_document_id:
+            resume_doc = collect_application_document_context(
+                self.storage,
+                app.resume_document_id,
+                profile_id=app.profile_id,
+                job_id=app.job_id,
+                expected_type=DocumentType.resume,
+            )
+            if resume_doc.state != DocumentState.approved:
+                raise ApplicationStateTransitionError(
+                    "Attached resume document is no longer approved."
+                )
+
+        cover_doc: ApplicationDocumentContext | None = None
+        if app.cover_letter_document_id:
+            cover_doc = collect_application_document_context(
+                self.storage,
+                app.cover_letter_document_id,
+                profile_id=app.profile_id,
+                job_id=app.job_id,
+                expected_type=DocumentType.cover_letter,
+            )
+            if cover_doc.state != DocumentState.approved:
+                raise ApplicationStateTransitionError(
+                    "Attached cover letter document is no longer approved."
+                )
+
+        # 1. Deterministic baseline first for every eligible non-confirmed question
+        baseline_map: dict[str, UpsertApplicationAnswerRequest] = {}
+        question_by_id: dict[str, ApplicationQuestion] = {}
+        skipped_confirmed = 0
+
+        for question in app.questions:
+            question_by_id[question.id] = question
+            if (
+                not overwrite_confirmed
+                and question.answer is not None
+                and question.answer.status == AnswerStatus.user_confirmed
+            ):
+                skipped_confirmed += 1
+                continue
+            baseline_map[question.id] = draft_deterministic_answer(
+                question,
+                candidate,
+                job_ctx,
+                resume_doc=resume_doc,
+                cover_letter_doc=cover_doc,
+            )
+
+        # 2. Build PII-minimized opaque evidence pool and select Qwen-eligible questions
+        evidence_entries, evidence_map = build_minimized_application_evidence(candidate)
+        has_minimized_evidence = len(evidence_entries) > 0
+
+        eligible_questions: list[ApplicationQuestion] = []
+        prompt_questions: list[PromptApplicationQuestionEntry] = []
+        baseline_ev_ids_by_q: dict[str, list[str]] = {}
+
+        for question in app.questions:
+            if question.id not in baseline_map:
+                continue
+            baseline = baseline_map[question.id]
+            if not is_question_eligible_for_qwen(
+                question, baseline, candidate, has_minimized_evidence
+            ):
+                continue
+            if len(eligible_questions) >= MAX_QUESTIONS_PER_CALL:
+                break
+            b_ev_ids = _match_baseline_evidence_ids(baseline.evidence, evidence_map)
+            baseline_ev_ids_by_q[question.id] = b_ev_ids
+            eligible_questions.append(question)
+            prompt_questions.append(
+                PromptApplicationQuestionEntry(
+                    question_id=question.id,
+                    question_type=question.question_type.value,
+                    is_motivation=is_motivation_question(question.prompt),
+                    untrusted_prompt=question.prompt,
+                    baseline_answer_text=baseline.answer_text,
+                    baseline_evidence_ids=b_ev_ids,
+                )
+            )
+
+        eligible_q_ids = {q.id for q in eligible_questions}
+        final_map = dict(baseline_map)
+        assisted_count = 0
+        fallback_count = 0
+        fallback_reasons: list[str] = []
+        model_name = self.local_client.model if self.local_client else None
+
+        # 3. Optional local Qwen assistance with full validation & deterministic fallback
+        if not eligible_questions:
+            fallback_reasons.append("no_eligible_questions")
+        elif self.local_client is None:
+            fallback_count = len(eligible_questions)
+            fallback_reasons.append("local_client_not_configured")
+        elif not await self.local_client.is_model_available():
+            fallback_count = len(eligible_questions)
+            fallback_reasons.append("model_unavailable")
+        else:
+            try:
+                prompt = build_assisted_application_prompt(
+                    evidence_entries=evidence_entries,
+                    questions=prompt_questions,
+                    job_title=job_ctx.title,
+                    job_company=job_ctx.company,
+                )
+                proposal_batch = await self.local_client.propose_answers(prompt=prompt)
+            except LocalApplicationClientError as exc:
+                fallback_count = len(eligible_questions)
+                fallback_reasons.append(exc.reason_code)
+            else:
+                if not proposal_batch.proposals:
+                    fallback_count = len(eligible_questions)
+                    fallback_reasons.append("empty_proposals")
+                else:
+                    seen_q_ids: set[str] = set()
+                    duplicate_q_ids: set[str] = set()
+                    for item in proposal_batch.proposals:
+                        if item.question_id in seen_q_ids:
+                            duplicate_q_ids.add(item.question_id)
+                        seen_q_ids.add(item.question_id)
+
+                    handled_eligible: set[str] = set()
+                    for item in proposal_batch.proposals:
+                        if item.question_id not in eligible_q_ids:
+                            fallback_reasons.append("unknown_question_id")
+                            continue
+                        if item.question_id in duplicate_q_ids:
+                            if item.question_id not in handled_eligible:
+                                handled_eligible.add(item.question_id)
+                                fallback_count += 1
+                                fallback_reasons.append("duplicate_question_id")
+                            continue
+
+                        handled_eligible.add(item.question_id)
+                        audit = validate_and_resolve_assisted_proposal(
+                            proposal=item,
+                            question=question_by_id[item.question_id],
+                            baseline=baseline_map[item.question_id],
+                            candidate=candidate,
+                            job_context=job_ctx,
+                            evidence_entries=evidence_entries,
+                            evidence_map=evidence_map,
+                            eligible_question_ids=eligible_q_ids,
+                            baseline_evidence_ids=baseline_ev_ids_by_q.get(item.question_id, []),
+                        )
+                        if audit.accepted and audit.answer_request is not None:
+                            final_map[item.question_id] = audit.answer_request
+                            assisted_count += 1
+                        else:
+                            fallback_count += 1
+                            if audit.reason_code:
+                                fallback_reasons.append(audit.reason_code)
+
+                    # Any eligible question omitted by Qwen keeps deterministic baseline
+                    omitted = eligible_q_ids - handled_eligible
+                    if omitted:
+                        fallback_count += len(omitted)
+                        fallback_reasons.append("omitted_question")
+
+        # 4. Persist all final answers atomically in one SQLCipher transaction
+        updates = [
+            (q.id, final_map[q.id])
+            for q in app.questions
+            if q.id in final_map
+        ]
+        updated_app = (
+            self.repository.bulk_upsert_answers(application_id, updates)
+            if updates
+            else app
+        )
+
+        needs_input_count = sum(
+            1 for _, req in updates if req.status == AnswerStatus.needs_input
+        )
+        manual_only_count = sum(
+            1 for _, req in updates if req.status == AnswerStatus.manual_only
+        )
+        suggested_count = sum(
+            1 for _, req in updates if req.status == AnswerStatus.suggested
+        )
+
+        unique_reasons = list(dict.fromkeys(fallback_reasons))
+        overall_mode = (
+            AnswerGenerationMode.assisted
+            if assisted_count > 0
+            else AnswerGenerationMode.deterministic
+        )
+        assisted_status = (
+            "assisted_success" if assisted_count > 0 else "deterministic_fallback"
+        )
+
+        return SuggestAnswersResult(
+            application_id=application_id,
+            generation_mode=overall_mode,
+            requested_assisted=True,
+            assisted_status=assisted_status,
+            model_name=model_name,
+            updated_count=len(updates),
+            skipped_confirmed_count=skipped_confirmed,
+            needs_input_count=needs_input_count,
+            manual_only_count=manual_only_count,
+            suggested_count=suggested_count,
+            assisted_count=assisted_count,
+            fallback_count=fallback_count,
+            fallback_reasons=unique_reasons,
             application=updated_app,
         )
 
