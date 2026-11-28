@@ -113,7 +113,7 @@ export default function JobsPage() {
 
   return <>
     <a className="skip-link" href="#jobs-heading">Saltar a empleos</a>
-    <header className="site-header"><Link className="brand" href="/"><span className="brand-mark" aria-hidden="true">J</span> JOBN</Link><nav aria-label="Principal"><Link aria-current="page" href="/jobs">Empleos</Link><Link href="/">Perfil</Link></nav><div className="privacy-pill"><span aria-hidden="true">●</span> SQLCipher local</div></header>
+    <header className="site-header"><Link className="brand" href="/"><span className="brand-mark" aria-hidden="true">J</span> JOBN</Link><nav aria-label="Principal"><Link aria-current="page" href="/jobs">Empleos</Link><Link href="/matches">Coincidencias</Link><Link href="/">Perfil</Link></nav><div className="privacy-pill"><span aria-hidden="true">●</span> SQLCipher local</div></header>
     <main className="jobs-shell">
       <header className="jobs-intro"><p className="eyebrow">Descubrimiento verificable</p><h1 id="jobs-heading" tabIndex={-1}>Empleos reales, evidencia clara.</h1><p className="lede">Consulta fuentes públicas configuradas y conserva cada resultado en el almacenamiento cifrado local.</p><button className="primary" type="button" onClick={refreshSources} disabled={busy}>Actualizar fuentes directas</button></header>
       <div className="announcer" role="status" aria-live="polite">{notice}</div>

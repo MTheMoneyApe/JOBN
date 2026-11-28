@@ -1,0 +1,172 @@
+"use client";
+
+import Link from "next/link";
+import { useEffect, useState } from "react";
+
+const API = "http://127.0.0.1:8000";
+
+type Profile = { id: string; name: string };
+type MatchingStatus = {
+  mode: "deterministic" | "local_embedding";
+  semantic_available: boolean;
+  model?: string;
+};
+type Constraint = { state: "pass" | "fail" | "unknown"; evidence?: string | null };
+type Match = {
+  id: string;
+  job_id: string;
+  title: string;
+  company: string;
+  score: number;
+  semantic_score?: number | null;
+  skills_score?: number | null;
+  experience_score?: number | null;
+  preferences_score?: number | null;
+  evidence_coverage: number;
+  eligibility_state: string;
+  provenance_state: string;
+  public_job_url?: string | null;
+  hard_constraints_json: string;
+  matched_skills_json: string;
+  skill_gaps_json: string;
+  unknowns_json: string;
+};
+
+function messageFrom(value: unknown): string {
+  if (typeof value === "object" && value) {
+    const payload = value as { detail?: unknown; error?: { message?: unknown } };
+    if (typeof payload.error?.message === "string") return payload.error.message;
+    if (typeof payload.detail === "string") return payload.detail;
+  }
+  return "La operación no pudo completarse.";
+}
+
+function parseList(value: string): string[] {
+  try {
+    const parsed: unknown = JSON.parse(value);
+    return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+function parseConstraints(value: string): Array<[string, Constraint]> {
+  try {
+    const parsed: unknown = JSON.parse(value);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return [];
+    return Object.entries(parsed).filter((entry): entry is [string, Constraint] => {
+      const constraint = entry[1] as Constraint;
+      return typeof constraint === "object" && constraint !== null &&
+        ["pass", "fail", "unknown"].includes(constraint.state);
+    });
+  } catch {
+    return [];
+  }
+}
+
+function score(value?: number | null): string {
+  return value == null ? "Sin evidencia" : `${value.toFixed(1)} / 100`;
+}
+
+export default function MatchesPage() {
+  const [token, setToken] = useState("");
+  const [profile, setProfile] = useState<Profile | null>(null);
+  const [status, setStatus] = useState<MatchingStatus | null>(null);
+  const [matches, setMatches] = useState<Match[]>([]);
+  const [busy, setBusy] = useState(true);
+  const [notice, setNotice] = useState("");
+  const [error, setError] = useState("");
+
+  async function request<T>(path: string, init: RequestInit = {}, session = token): Promise<T> {
+    const headers = new Headers(init.headers);
+    if (session) headers.set("X-JOBN-Session", session);
+    const response = await fetch(`${API}${path}`, { ...init, headers });
+    if (!response.ok) {
+      let payload: unknown = null;
+      try { payload = await response.json(); } catch { /* HTTP status remains explicit. */ }
+      throw new Error(`${messageFrom(payload)} (HTTP ${response.status})`);
+    }
+    return response.json() as Promise<T>;
+  }
+
+  async function loadMatches(profileId: string, session = token): Promise<number> {
+    const loaded = await request<Match[]>(
+      `/api/v1/profiles/${profileId}/matches?minimum_score=0&minimum_evidence_coverage=0`,
+      {},
+      session,
+    );
+    setMatches(loaded);
+    return loaded.length;
+  }
+
+  useEffect(() => {
+    void (async () => {
+      try {
+        const sessionResponse = await fetch(`${API}/api/session`);
+        if (!sessionResponse.ok) throw new Error(`Backend local no disponible (HTTP ${sessionResponse.status}).`);
+        const session = await sessionResponse.json() as { token: string };
+        setToken(session.token);
+        const [matchingStatus, profiles] = await Promise.all([
+          request<MatchingStatus>("/api/v1/matching/status", {}, session.token),
+          request<Profile[]>("/api/v1/profiles", {}, session.token),
+        ]);
+        setStatus(matchingStatus);
+        if (profiles[0]) {
+          setProfile(profiles[0]);
+          await loadMatches(profiles[0].id, session.token);
+        }
+      } catch (reason) {
+        setError(reason instanceof Error ? reason.message : "Backend local no disponible.");
+      } finally {
+        setBusy(false);
+      }
+    })();
+    // Initial local session bootstrap only.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  async function refresh() {
+    if (!profile) return;
+    setBusy(true); setError(""); setNotice("");
+    try {
+      await request(`/api/v1/profiles/${profile.id}/matches/refresh`, { method: "POST" });
+      const matchCount = await loadMatches(profile.id);
+      const currentStatus = await request<MatchingStatus>("/api/v1/matching/status");
+      setStatus(currentStatus);
+      setNotice(`Análisis local completado: ${matchCount} coincidencia(s).`);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "No se pudo actualizar el análisis.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <>
+    <a className="skip-link" href="#matches-heading">Saltar a coincidencias</a>
+    <header className="site-header"><Link className="brand" href="/"><span className="brand-mark" aria-hidden="true">J</span> JOBN</Link><nav aria-label="Principal"><Link href="/jobs">Empleos</Link><Link aria-current="page" href="/matches">Coincidencias</Link><Link href="/">Perfil</Link></nav><div className="privacy-pill"><span aria-hidden="true">●</span> Análisis local</div></header>
+    <main className="jobs-shell">
+      <header className="jobs-intro"><p className="eyebrow">Matching explicable</p><h1 id="matches-heading" tabIndex={-1}>Compatibilidad con evidencia.</h1><p className="lede">El score mide compatibilidad con tu perfil confirmado. No es una probabilidad de contratación, una garantía ni una decisión de solicitud.</p><button className="primary" type="button" onClick={() => void refresh()} disabled={busy || !profile}>Actualizar análisis local</button></header>
+
+      <div className="announcer" role="status" aria-live="polite">{notice}</div>
+      {error && <div className="error-banner" role="alert"><strong>No se pudo cargar el matching.</strong> {error}</div>}
+      {busy && <progress aria-label="Calculando compatibilidad local" />}
+
+      <section className="source-grid" aria-labelledby="matching-state-title">
+        <h2 id="matching-state-title">Estado del análisis</h2>
+        {!profile && !busy ? <p className="empty">Crea primero un perfil profesional para calcular coincidencias.</p> : <dl className="status-list"><div><dt>Perfil</dt><dd>{profile?.name ?? "Cargando"}</dd></div><div><dt>Modo</dt><dd>{status?.semantic_available ? `Embeddings locales${status.model ? ` · ${status.model}` : ""}` : "Determinista"}</dd></div><div><dt>Privacidad</dt><dd>SQLCipher local</dd></div></dl>}
+        {status && !status.semantic_available && <p className="privacy-note"><strong>Modo reducido activo.</strong> Ollama no está disponible; skills, experiencia, preferencias y restricciones siguen calculándose de forma determinista. La relevancia semántica permanece como evidencia desconocida.</p>}
+      </section>
+
+      <section aria-labelledby="matches-results-title">
+        <h2 id="matches-results-title">Coincidencias ({matches.length})</h2>
+        {!busy && matches.length === 0 ? <p className="empty">Todavía no hay resultados. Añade empleos abiertos y ejecuta el análisis local.</p> : <ul className="job-grid" role="list">{matches.map((match) => {
+          const matchedSkills = parseList(match.matched_skills_json);
+          const skillGaps = parseList(match.skill_gaps_json);
+          const unknowns = parseList(match.unknowns_json);
+          const conflicts = parseConstraints(match.hard_constraints_json).filter(([, item]) => item.state === "fail");
+          return <li key={match.id}><article className="job-card"><header><span className="badge">{match.provenance_state.replaceAll("_", " ")}</span><h3>{match.title}</h3><p>{match.company}</p></header><div><p><strong>{match.score.toFixed(1)} / 100</strong> de compatibilidad · cobertura de evidencia {match.evidence_coverage.toFixed(0)}%</p><p><strong>Elegibilidad:</strong> {match.eligibility_state.replaceAll("_", " ")}</p><dl><div><dt>Semántica</dt><dd>{score(match.semantic_score)}</dd></div><div><dt>Skills</dt><dd>{score(match.skills_score)}</dd></div><div><dt>Experiencia</dt><dd>{score(match.experience_score)}</dd></div><div><dt>Preferencias</dt><dd>{score(match.preferences_score)}</dd></div></dl><h4>Skills coincidentes</h4><p>{matchedSkills.length ? matchedSkills.join(", ") : "Ninguna confirmada"}</p><h4>Brechas de skills</h4><p>{skillGaps.length ? skillGaps.join(", ") : "Ninguna explícita"}</p><h4>Conflictos obligatorios</h4><p>{conflicts.length ? conflicts.map(([name, item]) => `${name}: ${item.evidence ?? "conflicto explícito"}`).join("; ") : "Ninguno explícito"}</p><h4>Evidencia desconocida</h4><p>{unknowns.length ? unknowns.join(", ") : "Ninguna"}</p></div><footer>{match.public_job_url ? <a className="button-link" href={match.public_job_url} target="_blank" rel="noreferrer">Abrir publicación original de {match.company}</a> : <p>La fuente no proporcionó un enlace público.</p>}</footer></article></li>;
+        })}</ul>}
+      </section>
+    </main>
+  </>;
+}
