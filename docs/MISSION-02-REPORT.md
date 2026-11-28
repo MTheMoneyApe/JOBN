@@ -5,8 +5,8 @@
 - Mission state: **IMPLEMENTED / CLOUD PASS / PENDING LOCAL WINDOWS VERIFICATION**
 - Branch: `feat/m02-profile-resume`
 - Base commit: `ee74cc49b9e1d65002b40fa151a780a6da523529`
-- Final implementation commit: the commit containing this report (`git rev-parse HEAD` after commit)
-- Pull Request: prepared after branch push; not merged
+- Final implementation commit: `dccb9ee` (`feat(profile): implement encrypted profiles and resume ingestion`)
+- Pull Request: [#1 — MISSION-02 — Professional Profile, Resume Ingestion & Encrypted Storage](https://github.com/MTheMoneyApe/JOBN/pull/1), open and not merged
 - Agent/model: Codex — GPT-5
 - Context: `docs/PROJECT_CONTEXT.md` version 2
 - MISSION-03 functionality: **none implemented**
@@ -240,4 +240,4 @@ Additional platform verification: **3 PENDING_LOCAL_VERIFICATION** (Windows/WSL2
 
 ## Pull Request and mission boundary
 
-The branch is to be pushed and a PR titled **MISSION-02 — Professional Profile, Resume Ingestion & Encrypted Storage** opened or prepared. It must not be merged automatically. MISSION-03 was not started.
+The branch is pushed and PR [#1](https://github.com/MTheMoneyApe/JOBN/pull/1), titled **MISSION-02 — Professional Profile, Resume Ingestion & Encrypted Storage**, is open. It was not merged automatically. MISSION-03 was not started.

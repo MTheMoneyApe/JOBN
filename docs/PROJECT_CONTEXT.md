@@ -7,7 +7,7 @@
 - Last updated: 2026-11-28
 - Current mission: MISSION-02 — Profile, Resume & Encrypted Storage (IMPLEMENTED; CLOUD VERIFIED; LOCAL WINDOWS VERIFICATION PENDING)
 - Current branch: `feat/m02-profile-resume`
-- Current commit: mission commit containing this context; resolve with `git rev-parse HEAD`
+- Current commit: implementation `dccb9ee`; documentation closure is the commit containing this context
 - Context version: 2
 - Previous context version: 1
 - Last updated by: Codex — GPT-5
@@ -42,7 +42,7 @@ Local-first AI career agent for conventional employment, Web3 and freelance work
 ## Implemented Missions
 
 - MISSION-01 — Foundation: PASS; branch `main`; final commit `ee74cc4`; PR not recorded. Monorepo, SQLCipher, local Ollama, frontend/API and Anchor foundation verified in Cloud. Windows behavior remains pending locally.
-- MISSION-02 — Profile, Resume & Encrypted Storage: implemented and Cloud-verified on `feat/m02-profile-resume`; mission commit contains this file; PR is prepared after push, not merged. Windows 11/WSL2 and target 8 GB hardware remain pending local verification.
+- MISSION-02 — Profile, Resume & Encrypted Storage: implemented and Cloud-verified on `feat/m02-profile-resume`; implementation commit `dccb9ee`; PR [#1](https://github.com/MTheMoneyApe/JOBN/pull/1) is open and not merged. Windows 11/WSL2 and target 8 GB hardware remain pending local verification.
 
 ## Working Components — PROTECTED
 
