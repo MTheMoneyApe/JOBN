@@ -27,7 +27,7 @@ ROOT = Path(__file__).resolve().parents[3]
 def matching_store(tmp_path):
     storage = EncryptedStorage(tmp_path)
     connection = storage.unlock()
-    assert connection.execute("SELECT version_num FROM alembic_version").fetchone()[0] == "0005"
+    assert connection.execute("SELECT version_num FROM alembic_version").fetchone()[0] == "0006"
     timestamp = "2026-11-28T00:00:00+00:00"
     profile_id = "profile-uuid"
     profile_data = {
@@ -110,7 +110,7 @@ def matching_store(tmp_path):
 def test_migration_is_additive_and_legacy_vectors_unchanged(matching_store):
     storage, _repository, profile_id, _job_id = matching_store
     connection = storage.connection
-    assert connection.execute("SELECT version_num FROM alembic_version").fetchone()[0] == "0005"
+    assert connection.execute("SELECT version_num FROM alembic_version").fetchone()[0] == "0006"
     assert [row[1] for row in connection.execute("PRAGMA table_info(vectors)")] == [
         "id",
         "profile_id",
@@ -189,7 +189,7 @@ def test_existing_m01_m02_m03_data_survives_upgrade_to_0004(tmp_path):
     assert raw.execute(
         "SELECT sql FROM sqlite_master WHERE name='vectors'"
     ).fetchone()[0] == legacy_vectors_sql
-    assert raw.execute("SELECT version_num FROM alembic_version").fetchone()[0] == "0005"
+    assert raw.execute("SELECT version_num FROM alembic_version").fetchone()[0] == "0006"
     connection.close()
     engine.dispose(close=False)
     raw.close()

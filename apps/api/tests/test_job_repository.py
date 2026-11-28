@@ -11,7 +11,7 @@ from jobn_api.storage import EncryptedStorage
 def repository(tmp_path):
     storage = EncryptedStorage(tmp_path)
     connection = storage.unlock()
-    assert connection.execute("SELECT version_num FROM alembic_version").fetchone()[0] == "0005"
+    assert connection.execute("SELECT version_num FROM alembic_version").fetchone()[0] == "0006"
     yield JobRepository(storage)
     storage.lock()
 
