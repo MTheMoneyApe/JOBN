@@ -9,7 +9,6 @@ from typing import Any
 import httpx
 import pytest
 
-from jobn_api.application_evidence import collect_application_candidate_evidence
 from jobn_api.application_models import (
     AnswerGenerationMode,
     AnswerStatus,
@@ -17,6 +16,10 @@ from jobn_api.application_models import (
     QuestionType,
 )
 from jobn_api.application_service import ApplicationService
+from jobn_api.document_evidence import (
+    collect_candidate_evidence,
+    collect_job_requirements,
+)
 from jobn_api.document_models import (
     CreateDocumentDraftRequest,
     DocumentType,
@@ -281,15 +284,16 @@ def assisted_app_env(tmp_path: Path):
     )
     conn.commit()
 
-    cand = collect_application_candidate_evidence(storage, profile_id, as_of_date=FIXED_DATE)
+    m05_cand = collect_candidate_evidence(storage, profile_id)
+    m05_job = collect_job_requirements(storage, job_id, m05_cand)
     doc_repo = DocumentRepository(storage)
     resume_id = _create_approved_resume(
         doc_repo,
         profile_id=profile_id,
         job_id=job_id,
         match_id=None,
-        profile_hash=cand.source_profile_hash,
-        job_hash=job_hash,
+        profile_hash=m05_cand.source_profile_hash,
+        job_hash=m05_job.source_job_hash,
     )
 
     yield {

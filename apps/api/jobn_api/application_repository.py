@@ -110,6 +110,99 @@ class ApplicationRepository:
         payload = {**data, "confirmed_facts": confirmed_facts}
         return hashlib.sha256(_canonical_json(payload).encode("utf-8")).hexdigest()
 
+    def _compute_m05_document_profile_hash(self, conn: Any, profile_id: str) -> str | None:
+        """
+        Compatibility bridge for protected M05 (`document_evidence.collect_candidate_evidence`).
+
+        Deliberately replicates M05's exact canonical profile hash persisted in
+        `document_drafts.source_profile_hash`. This is NOT the M06 application-packet
+        profile hash (`applications.source_profile_hash`, computed by
+        `_compute_current_profile_hash`). Its sole purpose is verifying whether an
+        attached M05 `document_drafts` row is still current relative to its source
+        profile. Any future change to M05 canonicalization must preserve the parity
+        tests in `test_application_main_integration.py`.
+        """
+        prof_row = conn.execute(
+            "SELECT data_json FROM profiles WHERE profile_uuid=?",
+            (profile_id,),
+        ).fetchone()
+        if not prof_row:
+            return None
+        fact_rows = conn.execute(
+            "SELECT fact_type, value_json FROM resume_facts "
+            "WHERE profile_id=? AND review_state='confirmed' ORDER BY id",
+            (profile_id,),
+        ).fetchall()
+        data = json.loads(prof_row["data_json"])
+        name_val = data.get("name")
+        email_val = data.get("email")
+        phone_val = data.get("phone")
+        loc_val = data.get("location")
+        identity = {
+            "name": name_val.strip() if isinstance(name_val, str) and name_val.strip() else None,
+            "email": email_val.strip() if isinstance(email_val, str) and email_val.strip() else None,
+            "phone": phone_val.strip() if isinstance(phone_val, str) and phone_val.strip() else None,
+            "location": loc_val.strip() if isinstance(loc_val, str) and loc_val.strip() else None,
+        }
+        tech_skills = data.get("technical_skills") or []
+        nontech_skills = data.get("nontechnical_skills") or []
+        confirmed_facts = [
+            {
+                "fact_type": item["fact_type"],
+                "value": json.loads(item["value_json"]),
+            }
+            for item in fact_rows
+        ]
+        authoritative_payload = {
+            "identity": identity,
+            "headline": data.get("headline"),
+            "summary": data.get("summary"),
+            "technical_skills": sorted([s.strip().casefold() for s in tech_skills]),
+            "nontechnical_skills": sorted([s.strip().casefold() for s in nontech_skills]),
+            "work_experience": data.get("work_experience") or [],
+            "education": data.get("education") or [],
+            "certifications": data.get("certifications") or [],
+            "languages": data.get("languages") or [],
+            "projects": data.get("projects") or [],
+            "freelance_experience": data.get("freelance_experience"),
+            "web3_experience": data.get("web3_experience"),
+            "confirmed_facts": sorted(
+                confirmed_facts,
+                key=lambda x: _canonical_json(x),
+            ),
+        }
+        return _text_hash(_canonical_json(authoritative_payload))
+
+    def _compute_m05_document_job_hash(self, conn: Any, job_id: str) -> str | None:
+        """
+        Compatibility bridge for protected M05 (`document_evidence.collect_job_requirements`).
+
+        Deliberately replicates M05's exact canonical job hash persisted in
+        `document_drafts.source_job_hash`. This is NOT the M06 application-packet
+        job hash (`applications.source_job_hash`, which tracks `jobs.content_hash`).
+        Its sole purpose is verifying whether an attached M05 `document_drafts` row
+        is still current relative to its source job. Any future change to M05
+        canonicalization must preserve the parity tests in
+        `test_application_main_integration.py`.
+        """
+        job_row = conn.execute(
+            "SELECT title, company, description, location, workplace_type, "
+            "employment_type, department FROM jobs WHERE id=?",
+            (job_id,),
+        ).fetchone()
+        if not job_row:
+            return None
+        job_hash_payload = {
+            "title": job_row["title"],
+            "company": job_row["company"],
+            "description": job_row["description"] or "",
+            "location": job_row["location"],
+            "workplace_type": job_row["workplace_type"] or "unknown",
+            "employment_type": job_row["employment_type"],
+            "department": job_row["department"],
+        }
+        return _text_hash(_canonical_json(job_hash_payload))
+
     def _validate_document_attachment(
         self,
         conn: Any,
@@ -118,13 +211,13 @@ class ApplicationRepository:
         profile_id: str,
         job_id: str,
         expected_type: DocumentType,
-        expected_profile_hash: str | None = None,
-        expected_job_hash: str | None = None,
+        expected_m05_profile_hash: str | None = None,
+        expected_m05_job_hash: str | None = None,
     ) -> str:
         """
         Verify a document exists, belongs to `(profile_id, job_id)`, matches
         `expected_type`, is currently `approved`, and is not stale relative to
-        the expected profile/job source hashes. Returns SHA-256 of `plain_text`.
+        M05's canonical profile/job source hashes. Returns SHA-256 of `plain_text`.
         """
         doc_row = conn.execute(
             "SELECT id, profile_id, job_id, document_type, state, "
@@ -148,11 +241,21 @@ class ApplicationRepository:
                 f"Document '{document_id}' is in state '{doc_row['state']}'; "
                 "only approved and current documents may be attached."
             )
-        if expected_profile_hash and doc_row["source_profile_hash"] != expected_profile_hash:
+        m05_profile_hash = (
+            expected_m05_profile_hash
+            if expected_m05_profile_hash is not None
+            else self._compute_m05_document_profile_hash(conn, profile_id)
+        )
+        m05_job_hash = (
+            expected_m05_job_hash
+            if expected_m05_job_hash is not None
+            else self._compute_m05_document_job_hash(conn, job_id)
+        )
+        if m05_profile_hash is not None and doc_row["source_profile_hash"] != m05_profile_hash:
             raise ApplicationValidationError(
                 f"Document '{document_id}' is stale relative to current profile source hash."
             )
-        if expected_job_hash and doc_row["source_job_hash"] != expected_job_hash:
+        if m05_job_hash is not None and doc_row["source_job_hash"] != m05_job_hash:
             raise ApplicationValidationError(
                 f"Document '{document_id}' is stale relative to current job source hash."
             )
@@ -390,6 +493,13 @@ class ApplicationRepository:
         if job_closed:
             reasons.append("target_job_closed")
 
+        current_m05_doc_profile_hash = self._compute_m05_document_profile_hash(
+            conn, app_row["profile_id"]
+        )
+        current_m05_doc_job_hash = self._compute_m05_document_job_hash(
+            conn, app_row["job_id"]
+        )
+
         resume_stale = False
         has_approved_resume = False
         if app_row["resume_document_id"]:
@@ -411,11 +521,11 @@ class ApplicationRepository:
                 resume_stale = True
                 reasons.append("resume_content_changed")
             elif (
-                current_profile_hash
-                and res_row["source_profile_hash"] != current_profile_hash
+                current_m05_doc_profile_hash is not None
+                and res_row["source_profile_hash"] != current_m05_doc_profile_hash
             ) or (
-                current_job_hash
-                and res_row["source_job_hash"] != current_job_hash
+                current_m05_doc_job_hash is not None
+                and res_row["source_job_hash"] != current_m05_doc_job_hash
             ):
                 resume_stale = True
                 reasons.append("resume_source_hashes_stale")
@@ -446,11 +556,11 @@ class ApplicationRepository:
                 cover_letter_stale = True
                 reasons.append("cover_letter_content_changed")
             elif (
-                current_profile_hash
-                and cl_row["source_profile_hash"] != current_profile_hash
+                current_m05_doc_profile_hash is not None
+                and cl_row["source_profile_hash"] != current_m05_doc_profile_hash
             ) or (
-                current_job_hash
-                and cl_row["source_job_hash"] != current_job_hash
+                current_m05_doc_job_hash is not None
+                and cl_row["source_job_hash"] != current_m05_doc_job_hash
             ):
                 cover_letter_stale = True
                 reasons.append("cover_letter_source_hashes_stale")
@@ -598,8 +708,6 @@ class ApplicationRepository:
                 profile_id=request.profile_id,
                 job_id=request.job_id,
                 expected_type=DocumentType.resume,
-                expected_profile_hash=request.source_profile_hash,
-                expected_job_hash=request.source_job_hash,
             )
 
             cover_letter_hash: str | None = None
@@ -610,8 +718,6 @@ class ApplicationRepository:
                     profile_id=request.profile_id,
                     job_id=request.job_id,
                     expected_type=DocumentType.cover_letter,
-                    expected_profile_hash=request.source_profile_hash,
-                    expected_job_hash=request.source_job_hash,
                 )
 
             conn.execute(
@@ -785,8 +891,6 @@ class ApplicationRepository:
                     profile_id=row["profile_id"],
                     job_id=row["job_id"],
                     expected_type=DocumentType.resume,
-                    expected_profile_hash=row["source_profile_hash"],
-                    expected_job_hash=row["source_job_hash"],
                 )
                 new_resume_id = resume_document_id
 
@@ -799,8 +903,6 @@ class ApplicationRepository:
                     profile_id=row["profile_id"],
                     job_id=row["job_id"],
                     expected_type=DocumentType.cover_letter,
-                    expected_profile_hash=row["source_profile_hash"],
-                    expected_job_hash=row["source_job_hash"],
                 )
                 new_cl_id = cover_letter_document_id
 
@@ -1257,8 +1359,6 @@ class ApplicationRepository:
                 profile_id=row["profile_id"],
                 job_id=row["job_id"],
                 expected_type=DocumentType.resume,
-                expected_profile_hash=new_profile_hash,
-                expected_job_hash=new_job_hash,
             )
 
             eff_cl_id = (
@@ -1274,8 +1374,6 @@ class ApplicationRepository:
                     profile_id=row["profile_id"],
                     job_id=row["job_id"],
                     expected_type=DocumentType.cover_letter,
-                    expected_profile_hash=new_profile_hash,
-                    expected_job_hash=new_job_hash,
                 )
 
             conn.execute(

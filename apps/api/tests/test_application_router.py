@@ -18,6 +18,10 @@ from jobn_api.application_models import (
 )
 from jobn_api.application_router import create_application_router
 from jobn_api.application_service import ApplicationService
+from jobn_api.document_evidence import (
+    collect_candidate_evidence,
+    collect_job_requirements,
+)
 from jobn_api.document_models import (
     CreateDocumentDraftRequest,
     DocumentType,
@@ -254,14 +258,19 @@ def _seed_storage(storage: EncryptedStorage) -> dict[str, str]:
     conn.commit()
 
     doc_repo = DocumentRepository(storage)
+    m05_a = collect_candidate_evidence(storage, profile_a)
+    m05_b = collect_candidate_evidence(storage, profile_b)
+    m05_j1_hash = collect_job_requirements(storage, job_1, m05_a).source_job_hash
+    m05_j2_hash = collect_job_requirements(storage, job_2, m05_a).source_job_hash
+
     resume_a1 = _create_doc(
         doc_repo,
         profile_id=profile_a,
         job_id=job_1,
         match_id=match_a1,
         document_type=DocumentType.resume,
-        profile_hash=hash_a,
-        job_hash=job_1_hash,
+        profile_hash=m05_a.source_profile_hash,
+        job_hash=m05_j1_hash,
         plain_text="Alice Approved Resume for Job 1",
         approve=True,
     )
@@ -271,8 +280,8 @@ def _seed_storage(storage: EncryptedStorage) -> dict[str, str]:
         job_id=job_1,
         match_id=match_a1,
         document_type=DocumentType.cover_letter,
-        profile_hash=hash_a,
-        job_hash=job_1_hash,
+        profile_hash=m05_a.source_profile_hash,
+        job_hash=m05_j1_hash,
         plain_text="Alice Approved Cover Letter for Job 1",
         approve=True,
     )
@@ -282,8 +291,8 @@ def _seed_storage(storage: EncryptedStorage) -> dict[str, str]:
         job_id=job_1,
         match_id=match_a1,
         document_type=DocumentType.resume,
-        profile_hash=hash_a,
-        job_hash=job_1_hash,
+        profile_hash=m05_a.source_profile_hash,
+        job_hash=m05_j1_hash,
         plain_text="Draft Resume",
         approve=False,
     )
@@ -294,7 +303,7 @@ def _seed_storage(storage: EncryptedStorage) -> dict[str, str]:
         match_id=match_a1,
         document_type=DocumentType.resume,
         profile_hash="outdated-profile-hash",
-        job_hash=job_1_hash,
+        job_hash=m05_j1_hash,
         plain_text="Stale Resume",
         approve=True,
     )
@@ -304,8 +313,8 @@ def _seed_storage(storage: EncryptedStorage) -> dict[str, str]:
         job_id=job_2,
         match_id=match_a2,
         document_type=DocumentType.resume,
-        profile_hash=hash_a,
-        job_hash=job_2_hash,
+        profile_hash=m05_a.source_profile_hash,
+        job_hash=m05_j2_hash,
         plain_text="Alice Approved Resume for Job 2",
         approve=True,
     )
@@ -315,8 +324,8 @@ def _seed_storage(storage: EncryptedStorage) -> dict[str, str]:
         job_id=job_1,
         match_id=match_b1,
         document_type=DocumentType.resume,
-        profile_hash=hash_b,
-        job_hash=job_1_hash,
+        profile_hash=m05_b.source_profile_hash,
+        job_hash=m05_j1_hash,
         plain_text="Bob Approved Resume for Job 1",
         approve=True,
     )

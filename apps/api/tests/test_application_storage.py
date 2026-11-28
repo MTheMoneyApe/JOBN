@@ -37,6 +37,10 @@ from jobn_api.application_validation import (
     classify_question_sensitivity,
     validate_application_url,
 )
+from jobn_api.document_evidence import (
+    collect_candidate_evidence,
+    collect_job_requirements,
+)
 from jobn_api.document_models import (
     CreateDocumentDraftRequest,
     DocumentType,
@@ -221,14 +225,20 @@ def m06_env(tmp_path):
     doc_repo = DocumentRepository(storage)
     app_repo = ApplicationRepository(storage)
 
+    m05_p1 = collect_candidate_evidence(storage, profile_1)
+    m05_p2 = collect_candidate_evidence(storage, profile_2)
+    m05_j1_hash = collect_job_requirements(storage, job_1, m05_p1).source_job_hash
+    m05_j2_hash = collect_job_requirements(storage, job_2, m05_p1).source_job_hash
+    m05_jclosed_hash = collect_job_requirements(storage, job_closed, m05_p1).source_job_hash
+
     resume_doc_1 = _create_doc(
         doc_repo,
         profile_id=profile_1,
         job_id=job_1,
         match_id=match_1,
         document_type=DocumentType.resume,
-        profile_hash=p1_hash,
-        job_hash=job_1_hash,
+        profile_hash=m05_p1.source_profile_hash,
+        job_hash=m05_j1_hash,
         plain_text="Elena Systems - Approved ATS Resume for Staff Rust Engineer",
         approve=True,
     )
@@ -238,8 +248,8 @@ def m06_env(tmp_path):
         job_id=job_1,
         match_id=match_1,
         document_type=DocumentType.cover_letter,
-        profile_hash=p1_hash,
-        job_hash=job_1_hash,
+        profile_hash=m05_p1.source_profile_hash,
+        job_hash=m05_j1_hash,
         plain_text="Approved Cover Letter for Staff Rust Engineer.",
         approve=True,
     )
@@ -249,8 +259,8 @@ def m06_env(tmp_path):
         job_id=job_1,
         match_id=match_1,
         document_type=DocumentType.resume,
-        profile_hash=p1_hash,
-        job_hash=job_1_hash,
+        profile_hash=m05_p1.source_profile_hash,
+        job_hash=m05_j1_hash,
         plain_text="Draft Resume",
         approve=False,
     )
@@ -261,7 +271,7 @@ def m06_env(tmp_path):
         match_id=match_1,
         document_type=DocumentType.resume,
         profile_hash="outdated-profile-hash",
-        job_hash=job_1_hash,
+        job_hash=m05_j1_hash,
         plain_text="Resume with outdated profile hash",
         approve=True,
     )
@@ -271,8 +281,8 @@ def m06_env(tmp_path):
         job_id=job_2,
         match_id=match_other_job,
         document_type=DocumentType.resume,
-        profile_hash=p1_hash,
-        job_hash=job_2_hash,
+        profile_hash=m05_p1.source_profile_hash,
+        job_hash=m05_j2_hash,
         plain_text="Approved Resume for Job 2",
         approve=True,
     )
@@ -282,8 +292,8 @@ def m06_env(tmp_path):
         job_id=job_1,
         match_id=match_other_profile,
         document_type=DocumentType.resume,
-        profile_hash=p2_hash,
-        job_hash=job_1_hash,
+        profile_hash=m05_p2.source_profile_hash,
+        job_hash=m05_j1_hash,
         plain_text="Approved Resume for Profile 2",
         approve=True,
     )
@@ -293,8 +303,8 @@ def m06_env(tmp_path):
         job_id=job_closed,
         match_id=None,
         document_type=DocumentType.resume,
-        profile_hash=p1_hash,
-        job_hash=job_closed_hash,
+        profile_hash=m05_p1.source_profile_hash,
+        job_hash=m05_jclosed_hash,
         plain_text="Approved Resume for Closed Job",
         approve=True,
     )
@@ -1289,14 +1299,16 @@ def test_staleness_invalidates_approval_and_recovers_via_refresh(m06_env):
     with env["storage"].transaction() as conn:
         conn.execute("UPDATE resume_facts SET review_state='confirmed' WHERE id=?", (env["fact_confirmed"],))
         fresh_p_hash = _compute_profile_hash(conn, env["profile_1"])
+    fresh_m05_cand = collect_candidate_evidence(env["storage"], env["profile_1"])
+    fresh_m05_job = collect_job_requirements(env["storage"], env["job_1"], fresh_m05_cand)
     fresh_resume_id = _create_doc(
         doc_repo,
         profile_id=env["profile_1"],
         job_id=env["job_1"],
         match_id=env["match_1"],
         document_type=DocumentType.resume,
-        profile_hash=fresh_p_hash,
-        job_hash=new_job_hash,
+        profile_hash=fresh_m05_cand.source_profile_hash,
+        job_hash=fresh_m05_job.source_job_hash,
         plain_text="Fresh Resume v2",
         approve=True,
     )

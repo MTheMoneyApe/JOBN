@@ -24,6 +24,10 @@ from jobn_api.application_validation import (
     ApplicationStateTransitionError,
     ApplicationValidationError,
 )
+from jobn_api.document_evidence import (
+    collect_candidate_evidence,
+    collect_job_requirements,
+)
 from jobn_api.document_models import (
     CreateDocumentDraftRequest,
     DocumentType,
@@ -214,9 +218,6 @@ def service_env(tmp_path):
     cand_ev = collect_application_candidate_evidence(
         storage, profile_id, as_of_date=date(2026, 11, 28)
     )
-    min_ev = collect_application_candidate_evidence(
-        storage, minimal_profile_id, as_of_date=date(2026, 11, 28)
-    )
 
     # Deliberately low match score (12.0) to prove score NEVER gates applications (Section 20)
     low_score_match_id = "match-b-low-score"
@@ -249,14 +250,18 @@ def service_env(tmp_path):
     doc_repo = DocumentRepository(storage)
     service = ApplicationService(storage)
 
+    m05_cand = collect_candidate_evidence(storage, profile_id)
+    m05_min = collect_candidate_evidence(storage, minimal_profile_id)
+    m05_job = collect_job_requirements(storage, job_id, m05_cand)
+
     resume_id = _create_approved_doc(
         doc_repo,
         profile_id=profile_id,
         job_id=job_id,
         match_id=low_score_match_id,
         document_type=DocumentType.resume,
-        profile_hash=cand_ev.source_profile_hash,
-        job_hash=job_hash,
+        profile_hash=m05_cand.source_profile_hash,
+        job_hash=m05_job.source_job_hash,
         title="Elena Systems — Staff Rust Resume",
         plain_text="Elena Systems - Staff Distributed Systems Engineer (Rust, Python, PostgreSQL)",
         approve=True,
@@ -267,8 +272,8 @@ def service_env(tmp_path):
         job_id=job_id,
         match_id=low_score_match_id,
         document_type=DocumentType.cover_letter,
-        profile_hash=cand_ev.source_profile_hash,
-        job_hash=job_hash,
+        profile_hash=m05_cand.source_profile_hash,
+        job_hash=m05_job.source_job_hash,
         title="Elena Systems — Acme Cover Letter",
         plain_text="Dear Hiring Team, I am applying for Staff Rust Engineer at Acme Systems.",
         approve=True,
@@ -279,8 +284,8 @@ def service_env(tmp_path):
         job_id=job_id,
         match_id=None,
         document_type=DocumentType.resume,
-        profile_hash=min_ev.source_profile_hash,
-        job_hash=job_hash,
+        profile_hash=m05_min.source_profile_hash,
+        job_hash=m05_job.source_job_hash,
         title="Min User Resume",
         plain_text="Min User",
         approve=True,
@@ -735,15 +740,16 @@ def test_confirmed_answers_preserved_across_resuggestion_and_full_human_gate_flo
     assert next(q for q in stale_after.questions if q.id == q_auth.id).answer.status == AnswerStatus.user_confirmed
 
     # M06 NEVER silently regenerates M05 docs; user creates a fresh approved M05 doc and calls refresh_sources
-    cand_fresh = collect_application_candidate_evidence(env["storage"], env["profile_id"])
+    m05_cand_fresh = collect_candidate_evidence(env["storage"], env["profile_id"])
+    m05_job_fresh = collect_job_requirements(env["storage"], env["job_id"], m05_cand_fresh)
     fresh_resume_id = _create_approved_doc(
         doc_repo,
         profile_id=env["profile_id"],
         job_id=env["job_id"],
         match_id=env["match_id"],
         document_type=DocumentType.resume,
-        profile_hash=cand_fresh.source_profile_hash,
-        job_hash=new_job_hash,
+        profile_hash=m05_cand_fresh.source_profile_hash,
+        job_hash=m05_job_fresh.source_job_hash,
         title="Elena Systems — Staff Rust Resume v2",
         plain_text="Fresh approved resume v2",
         approve=True,
