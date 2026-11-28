@@ -13,6 +13,7 @@ from .document_models import (
     DocumentClaim,
     DocumentDiff,
     EvidenceKind,
+    EvidenceReference,
 )
 
 
@@ -77,6 +78,106 @@ CURRENCY_PATTERN = re.compile(r"\$\s*\d+(?:,\d{3})*(?:\.\d+)?(?:\s*[kKmMbB])?")
 MULTIPLIER_PATTERN = re.compile(r"\b\d+x\b")
 
 
+def resolve_evidence_reference(
+    ref: EvidenceReference, snapshot: CandidateEvidenceSnapshot
+) -> tuple[bool, str | None, str | None]:
+    """
+    Deterministically resolves an evidence reference against the authoritative CandidateEvidenceSnapshot.
+    Returns (is_valid, error_code, error_message).
+    """
+    if ref.kind == EvidenceKind.profile_field:
+        ev_id = ref.metadata.get("evidence_id")
+        if not ev_id or not str(ev_id).strip():
+            return (
+                False,
+                ValidationErrorCode.MISSING_EVIDENCE,
+                "Profile evidence reference missing required metadata.evidence_id",
+            )
+        clean_ev_id = str(ev_id).strip()
+        ev_item = snapshot.evidence_items.get(clean_ev_id)
+        if not ev_item:
+            return (
+                False,
+                ValidationErrorCode.INVALID_EVIDENCE,
+                f"Profile evidence ID '{clean_ev_id}' not found in candidate snapshot",
+            )
+        if ev_item.kind != EvidenceKind.profile_field:
+            return (
+                False,
+                ValidationErrorCode.INVALID_EVIDENCE,
+                f"Evidence kind mismatch for '{clean_ev_id}': expected profile_field, found {ev_item.kind}",
+            )
+        if ref.field_name and ev_item.field_name and ref.field_name != ev_item.field_name:
+            return (
+                False,
+                ValidationErrorCode.INVALID_EVIDENCE,
+                f"Evidence field mismatch for '{clean_ev_id}': {ref.field_name} != {ev_item.field_name}",
+            )
+        return True, None, None
+
+    elif ref.kind == EvidenceKind.confirmed_fact:
+        if not ref.source_id or not str(ref.source_id).strip():
+            return (
+                False,
+                ValidationErrorCode.MISSING_EVIDENCE,
+                "Confirmed fact evidence missing source_id",
+            )
+        fact_id = str(ref.source_id).strip()
+        found_fact = any(f.get("id") == fact_id for f in snapshot.confirmed_facts)
+        if not found_fact:
+            return (
+                False,
+                ValidationErrorCode.INVALID_EVIDENCE,
+                f"Referenced fact '{fact_id}' does not exist or is not confirmed in candidate snapshot",
+            )
+        ev_id = f"fact:{fact_id}"
+        ev_item = snapshot.evidence_items.get(ev_id)
+        if not ev_item or ev_item.kind != EvidenceKind.confirmed_fact:
+            return (
+                False,
+                ValidationErrorCode.INVALID_EVIDENCE,
+                f"Evidence item for fact '{fact_id}' not resolvable in snapshot",
+            )
+        return True, None, None
+
+    elif ref.kind == EvidenceKind.master_resume:
+        ev_id = ref.metadata.get("evidence_id") or (f"resume:{ref.source_id}:text" if ref.source_id else None)
+        if not ev_id:
+            return (
+                False,
+                ValidationErrorCode.MISSING_EVIDENCE,
+                "Master resume evidence missing source_id or evidence_id",
+            )
+        ev_item = snapshot.evidence_items.get(ev_id)
+        if not ev_item:
+            matching = [
+                item for item in snapshot.evidence_items.values()
+                if item.kind == EvidenceKind.master_resume and item.source_id == ref.source_id
+            ]
+            if not matching:
+                return (
+                    False,
+                    ValidationErrorCode.INVALID_EVIDENCE,
+                    f"Master resume evidence '{ref.source_id}' not found in candidate snapshot",
+                )
+            ev_item = matching[0]
+
+        if ev_item.kind != EvidenceKind.master_resume:
+            return (
+                False,
+                ValidationErrorCode.INVALID_EVIDENCE,
+                f"Evidence kind mismatch: expected master_resume, found {ev_item.kind}",
+            )
+        return True, None, None
+
+    else:
+        return (
+            False,
+            ValidationErrorCode.INVALID_EVIDENCE,
+            f"Unsupported evidence kind '{ref.kind}'",
+        )
+
+
 class DocumentValidator:
     """
     Deterministic validator that verifies all claims, diffs, and content against
@@ -98,7 +199,7 @@ class DocumentValidator:
         errors: list[str] = []
         warnings: list[str] = []
 
-        # 1. Validate diff operations
+        # 1. Validate diff operations and diff evidence
         for diff in diffs:
             if diff.operation not in DiffOperation:
                 errors.append(
@@ -111,6 +212,12 @@ class DocumentValidator:
                 errors.append(
                     f"Diff operation '{diff.operation}' in section '{diff.section}' requires evidence"
                 )
+            for ref in diff.evidence:
+                is_ok, err_code, err_msg = resolve_evidence_reference(ref, snapshot)
+                if not is_ok:
+                    errors.append(
+                        f"Diff [{diff.section}] invalid evidence [{err_code}]: {err_msg}"
+                    )
 
         # 2. Validate individual claims
         for claim in claims:
@@ -177,37 +284,17 @@ class DocumentValidator:
                 message="Claim has no supporting evidence references",
             )
 
-        # Validate each evidence reference
+        # Validate each evidence reference using shared deterministic resolver
         for ref in claim.evidence:
-            if ref.kind == EvidenceKind.confirmed_fact:
-                if not ref.source_id:
-                    return ClaimValidationResult(
-                        claim_id=claim.id,
-                        is_valid=False,
-                        validation_state=ClaimValidationState.rejected,
-                        error_code=ValidationErrorCode.INVALID_EVIDENCE,
-                        message="Confirmed fact evidence missing source_id",
-                    )
-                # Must be in snapshot.confirmed_facts
-                found = any(f["id"] == ref.source_id for f in snapshot.confirmed_facts)
-                if not found:
-                    return ClaimValidationResult(
-                        claim_id=claim.id,
-                        is_valid=False,
-                        validation_state=ClaimValidationState.rejected,
-                        error_code=ValidationErrorCode.INVALID_EVIDENCE,
-                        message="Claim references non-existent or unconfirmed fact",
-                    )
-            elif ref.kind == EvidenceKind.profile_field:
-                ev_id = ref.metadata.get("evidence_id")
-                if ev_id and ev_id not in snapshot.evidence_items:
-                    return ClaimValidationResult(
-                        claim_id=claim.id,
-                        is_valid=False,
-                        validation_state=ClaimValidationState.rejected,
-                        error_code=ValidationErrorCode.INVALID_EVIDENCE,
-                        message="Claim references non-existent profile evidence",
-                    )
+            is_ok, err_code, err_msg = resolve_evidence_reference(ref, snapshot)
+            if not is_ok:
+                return ClaimValidationResult(
+                    claim_id=claim.id,
+                    is_valid=False,
+                    validation_state=ClaimValidationState.rejected,
+                    error_code=err_code,
+                    message=err_msg,
+                )
 
         # Inspect claim text and metadata for specific domain entities
         metadata = getattr(claim, "metadata", {}) if hasattr(claim, "metadata") else {}

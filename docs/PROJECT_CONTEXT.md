@@ -5,9 +5,9 @@
 - Project: JOBN
 - Repository: MTheMoneyApe/JOBN
 - Last updated: 2026-11-28
-- Current mission: MISSION-05 — ATS Documents & Tailoring (Checkpoint C: Deterministic Generation & Validation Core)
+- Current mission: MISSION-05 — ATS Documents & Tailoring (Checkpoint C: Deterministic Generation & Validation Hardening)
 - Current branch: `feat/m05-ats-documents`
-- Current implementation commit: `128e31c` (`fix(documents): enforce document provenance integrity`)
+- Current implementation commit: `fix(documents): harden deterministic claim provenance`
 - Context version: 5
 - Previous context version: 4
 - Last updated by: Antigravity
@@ -142,7 +142,7 @@ curl http://127.0.0.1:11434/api/ps
 | Area | Status | Evidence |
 |---|---|---|
 | Frontend typecheck/lint/build | PASS | Next.js production build; `/matches` 2.78 kB, 108 kB first load |
-| Python lint/tests | PASS | Ruff PASS; `94 passed, 2 skipped, 1 warning in 70.34s` |
+| Python lint/tests | PASS | Ruff PASS; `101 passed, 2 skipped, 1 warning in 71.73s` |
 | SQLCipher/migrations/restart | PASS | Alembic `0005`; ordinary SQLite rejection; real M01–M05 migration/persistence/cascade coverage |
 | Live Greenhouse/Lever/Ashby | PASS | 500/4/500 normalized from public read-only endpoints |
 | Firecrawl v2 Search | PASS | keyless HTTP 200; 3 normalized; exact privacy-boundary test |
@@ -159,10 +159,10 @@ curl http://127.0.0.1:11434/api/ps
 | M04 focused integration tests | PASS | Ruff PASS; `40 passed, 1 warning in 7.42s` |
 | M04 SQLCipher `0003` → `0004` | PASS | M01/M02/M03 data and legacy vector BLOB survive; legacy DDL unchanged |
 | M04 real Ollama embeddings/Qwen | PENDING_LOCAL_VERIFICATION | Final smoke discovered local model tags, but no live M04 inference was executed or claimed |
-| Full Python verifier suite | PASS | `94 passed, 2 skipped, 1 warning in 70.34s`; frontend/Cargo/Anchor PASS |
+| Full Python verifier suite | PASS | `101 passed, 2 skipped, 1 warning in 71.73s`; frontend/Cargo/Anchor PASS |
 | M04 API/UI integration | PASS | Auth/423/OpenAPI regression tests and real-process HTTP smoke pass |
-| M05 persistence & integrity tests | PASS | `test_document_storage.py`: 15 passed in 18.25s (lineage, fact integrity, rollback, whitelist) |
-| M05 generation & validation tests | PASS | `test_document_generation.py`: 12 passed in 14.07s (determinism, validator, gaps, stability, atomicity) |
+| M05 persistence & integrity tests | PASS | `test_document_storage.py`: 15 passed in 16.59s (lineage, fact integrity, rollback, whitelist) |
+| M05 generation & validation tests | PASS | `test_document_generation.py`: 19 passed in 19.84s (determinism, validator, gaps, stability, atomicity, identity safety, wall-clock independence, strict evidence resolution) |
 
 ## Known Issues
 

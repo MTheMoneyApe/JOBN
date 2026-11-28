@@ -66,7 +66,9 @@ class DeterministicResumeGenerator:
 
         # 1. Header / Contact info
         identity = candidate.identity
-        contact_parts = [identity.name]
+        contact_parts = []
+        if identity.name:
+            contact_parts.append(identity.name)
         sub_contacts = []
         if identity.email:
             sub_contacts.append(identity.email)
@@ -79,9 +81,10 @@ class DeterministicResumeGenerator:
         header_text = "\n".join(contact_parts)
 
         # 2. Headline / Target Title
-        # Safe title: use verified headline if present, or job title with candidate's verified field
-        headline_text = candidate.headline or f"Professional {job.title}"
-        if candidate.headline:
+        # Only preserve verified candidate headline if present; otherwise omit candidate headline.
+        # Never convert the target job title into a candidate qualification.
+        headline_text = candidate.headline
+        if headline_text:
             ev_item = candidate.evidence_items.get("profile:headline")
             ev_refs = [ev_item.to_reference()] if ev_item else []
             diffs.append(
@@ -99,7 +102,8 @@ class DeterministicResumeGenerator:
             )
 
         # 3. Summary
-        # Construct summary strictly from verified facts or profile summary
+        # Construct summary strictly from verified facts or profile summary.
+        # Do not synthesize dynamic years-of-experience or unsupported adjectives.
         summary_lines: list[str] = []
         summary_ev_refs: list[EvidenceReference] = []
 
@@ -109,16 +113,10 @@ class DeterministicResumeGenerator:
             if ev_item:
                 summary_ev_refs.append(ev_item.to_reference())
         else:
-            exp_yrs = candidate.total_experience_years
-            exp_prefix = (
-                f"Experienced professional with over {int(exp_yrs)} years of experience"
-                if exp_yrs and exp_yrs >= 1
-                else "Dedicated professional"
-            )
-            matched_names = job.matched_skills[:4]
+            matched_names = [s for s in job.matched_skills[:4] if s.casefold() in allowed_claims.skills]
             if matched_names:
                 summary_lines.append(
-                    f"{exp_prefix} specializing in {', '.join(matched_names)}."
+                    f"Software engineer with verified skills in {', '.join(matched_names)}."
                 )
                 for ms in matched_names:
                     ev_id = allowed_claims.skills.get(ms.casefold())
@@ -126,11 +124,21 @@ class DeterministicResumeGenerator:
                         summary_ev_refs.append(
                             candidate.evidence_items[ev_id].to_reference()
                         )
-            else:
-                summary_lines.append(f"{exp_prefix}.")
+            elif candidate.technical_skills:
+                subset = [s for s in candidate.technical_skills[:4] if s.casefold() in allowed_claims.skills]
+                if subset:
+                    summary_lines.append(
+                        f"Software engineer with verified skills in {', '.join(subset)}."
+                    )
+                    for ts in subset:
+                        ev_id = allowed_claims.skills.get(ts.casefold())
+                        if ev_id and ev_id in candidate.evidence_items:
+                            summary_ev_refs.append(
+                                candidate.evidence_items[ev_id].to_reference()
+                            )
 
-        summary_text = " ".join(summary_lines)
-        if summary_text:
+        summary_text = " ".join(summary_lines) if summary_lines else None
+        if summary_text and summary_ev_refs:
             c_id = deterministic_id(doc_id, "claim:summary")
             claims.append(
                 DocumentClaim(
@@ -432,7 +440,8 @@ class DeterministicResumeGenerator:
         plain_sections: list[str] = []
 
         # Header
-        plain_sections.append(header_text)
+        if header_text:
+            plain_sections.append(header_text)
         if headline_text:
             plain_sections.append(headline_text.upper())
 
@@ -498,7 +507,10 @@ class DeterministicResumeGenerator:
             "languages": candidate.languages,
         }
 
-        title = f"Resume - {identity.name} for {job.title} at {job.company}"
+        if identity.name:
+            title = f"Resume - {identity.name} for {job.title} at {job.company}"
+        else:
+            title = f"Resume for {job.title} at {job.company}"
 
         return GeneratedDocumentOutput(
             document_type=DocumentType.resume,
@@ -533,27 +545,39 @@ class DeterministicCoverLetterGenerator:
         diffs: list[DocumentDiff] = []
 
         identity = candidate.identity
-        contact_header = f"{identity.name}\n{identity.email}"
+        contact_parts = []
+        if identity.name:
+            contact_parts.append(identity.name)
+        sub_contacts = []
+        if identity.email:
+            sub_contacts.append(identity.email)
         if identity.phone:
-            contact_header += f" | {identity.phone}"
+            sub_contacts.append(identity.phone)
         if identity.location:
-            contact_header += f" | {identity.location}"
+            sub_contacts.append(identity.location)
+        if sub_contacts:
+            contact_parts.append(" | ".join(sub_contacts))
+        contact_header = "\n".join(contact_parts)
 
         salutation = f"Dear Hiring Team at {job.company},"
 
         # Paragraph 1: Opening
-        exp_yrs = candidate.total_experience_years
-        if exp_yrs and exp_yrs >= 1:
-            opening_body = (
-                f"I am writing to express my strong interest in the {job.title} position at {job.company}. "
-                f"With over {int(exp_yrs)} years of proven professional experience, "
-                f"I am confident in my ability to deliver meaningful results for your team."
-            )
-        else:
-            opening_body = (
-                f"I am writing to express my strong interest in the {job.title} position at {job.company}. "
-                f"I am eager to contribute my skills and background to help your team achieve its goals."
-            )
+        # State interest and enthusiasm without dynamic experience-year synthesis or unsupported adjectives.
+        opening_body = (
+            f"I am writing to express my interest in the {job.title} position at {job.company}. "
+            f"I am eager to contribute my background and technical capabilities to your team."
+        )
+
+        opening_ev_refs: list[EvidenceReference] = []
+        if candidate.headline and "profile:headline" in candidate.evidence_items:
+            opening_ev_refs.append(candidate.evidence_items["profile:headline"].to_reference())
+        elif candidate.work_experience and "profile:work_experience:0" in candidate.evidence_items:
+            opening_ev_refs.append(candidate.evidence_items["profile:work_experience:0"].to_reference())
+        elif candidate.technical_skills:
+            first_s = candidate.technical_skills[0].casefold()
+            ev_id = allowed_claims.skills.get(first_s)
+            if ev_id and ev_id in candidate.evidence_items:
+                opening_ev_refs.append(candidate.evidence_items[ev_id].to_reference())
 
         c1_id = deterministic_id(doc_id, "claim:opening")
         claims.append(
@@ -562,18 +586,14 @@ class DeterministicCoverLetterGenerator:
                 document_id=doc_id,
                 generated_text=opening_body,
                 transformation_type="rephrase",
-                evidence=[
-                    candidate.evidence_items[allowed_claims.titles[t]].to_reference()
-                    for t in list(allowed_claims.titles.keys())[:1]
-                    if t in allowed_claims.titles
-                    and allowed_claims.titles[t] in candidate.evidence_items
-                ],
+                evidence=opening_ev_refs,
                 validation_state=ClaimValidationState.verified,
                 created_at=self.timestamp,
             )
         )
 
         # Paragraph 2: Experience / Background
+        # Use conservative phrasing that avoids asserting unevidenced responsibility or inflation.
         exp_lines: list[str] = []
         exp_ev_refs: list[EvidenceReference] = []
 
@@ -582,11 +602,12 @@ class DeterministicCoverLetterGenerator:
             top_title = top_exp.get("title", "")
             top_emp = top_exp.get("employer", "")
             top_desc = top_exp.get("description", "")
-            exp_lines.append(f"Most recently, as {top_title} at {top_emp},")
+            if top_title and top_emp:
+                exp_lines.append(f"Most recently, as {top_title} at {top_emp},")
+            elif top_emp:
+                exp_lines.append(f"Most recently, at {top_emp},")
             if top_desc:
-                exp_lines.append(f"I was responsible for {top_desc.strip()}.")
-            else:
-                exp_lines.append("I contributed to key projects and collaborative initiatives.")
+                exp_lines.append(f"in that role: {top_desc.strip()}")
 
             top_ev_id = "profile:work_experience:0"
             if top_ev_id in candidate.evidence_items:
@@ -599,7 +620,7 @@ class DeterministicCoverLetterGenerator:
                 exp_ev_refs.append(sum_ev.to_reference())
 
         experience_body = " ".join(exp_lines)
-        if experience_body:
+        if experience_body and exp_ev_refs:
             c2_id = deterministic_id(doc_id, "claim:experience")
             claims.append(
                 DocumentClaim(
@@ -614,34 +635,37 @@ class DeterministicCoverLetterGenerator:
             )
 
         # Paragraph 3: Skills & Alignment (Strictly matched skills only)
+        # Use conservative wording ("My verified skills include X") rather than "practical experience in X".
         skills_lines: list[str] = []
         skills_ev_refs: list[EvidenceReference] = []
 
         if job.matched_skills:
-            matched_subset = job.matched_skills[:5]
-            skills_lines.append(
-                f"My core competencies directly align with your requirements, particularly in {', '.join(matched_subset)}."
-            )
-            for ms in matched_subset:
-                ev_id = allowed_claims.skills.get(ms.casefold())
-                if ev_id and ev_id in candidate.evidence_items:
-                    skills_ev_refs.append(
-                        candidate.evidence_items[ev_id].to_reference()
-                    )
+            matched_subset = [s for s in job.matched_skills[:5] if s.casefold() in allowed_claims.skills]
+            if matched_subset:
+                skills_lines.append(
+                    f"My verified skills include {', '.join(matched_subset)}."
+                )
+                for ms in matched_subset:
+                    ev_id = allowed_claims.skills.get(ms.casefold())
+                    if ev_id and ev_id in candidate.evidence_items:
+                        skills_ev_refs.append(
+                            candidate.evidence_items[ev_id].to_reference()
+                        )
         elif candidate.technical_skills:
-            cand_subset = candidate.technical_skills[:4]
-            skills_lines.append(
-                f"My technical background includes practical experience in {', '.join(cand_subset)}."
-            )
-            for cs in cand_subset:
-                ev_id = allowed_claims.skills.get(cs.casefold())
-                if ev_id and ev_id in candidate.evidence_items:
-                    skills_ev_refs.append(
-                        candidate.evidence_items[ev_id].to_reference()
-                    )
+            cand_subset = [s for s in candidate.technical_skills[:4] if s.casefold() in allowed_claims.skills]
+            if cand_subset:
+                skills_lines.append(
+                    f"My verified technical skills include {', '.join(cand_subset)}."
+                )
+                for cs in cand_subset:
+                    ev_id = allowed_claims.skills.get(cs.casefold())
+                    if ev_id and ev_id in candidate.evidence_items:
+                        skills_ev_refs.append(
+                            candidate.evidence_items[ev_id].to_reference()
+                        )
 
         skills_body = " ".join(skills_lines)
-        if skills_body:
+        if skills_body and skills_ev_refs:
             c3_id = deterministic_id(doc_id, "claim:skills")
             claims.append(
                 DocumentClaim(
@@ -661,32 +685,43 @@ class DeterministicCoverLetterGenerator:
             f"align with the needs of {job.company}. Thank you for your time and consideration."
         )
 
-        signoff = f"Sincerely,\n{identity.name}"
+        if identity.name:
+            signoff = f"Sincerely,\n{identity.name}"
+            title = f"Cover Letter - {identity.name} for {job.title} at {job.company}"
+        else:
+            signoff = "Sincerely,"
+            title = f"Cover Letter for {job.title} at {job.company}"
 
-        # Combine diffs
-        diffs.append(
-            DocumentDiff(
-                id=deterministic_id(doc_id, "diff:cover_letter"),
-                document_id=doc_id,
-                section="cover_letter_body",
-                operation=DiffOperation.ADD_FROM_VERIFIED_SOURCE,
-                before_text=None,
-                after_text=f"{opening_body}\n\n{experience_body}\n\n{skills_body}\n\n{closing_body}",
-                reason="Generated tailored cover letter grounded in verified candidate profile",
-                evidence=exp_ev_refs + skills_ev_refs,
-                created_at=self.timestamp,
+        diff_body_parts = [p for p in (opening_body, experience_body, skills_body, closing_body) if p]
+        diff_evidence = [ref for ref in (opening_ev_refs + exp_ev_refs + skills_ev_refs) if ref]
+        if diff_body_parts and diff_evidence:
+            diffs.append(
+                DocumentDiff(
+                    id=deterministic_id(doc_id, "diff:cover_letter"),
+                    document_id=doc_id,
+                    section="cover_letter_body",
+                    operation=DiffOperation.ADD_FROM_VERIFIED_SOURCE,
+                    before_text=None,
+                    after_text="\n\n".join(diff_body_parts),
+                    reason="Generated tailored cover letter grounded in verified candidate profile",
+                    evidence=diff_evidence,
+                    created_at=self.timestamp,
+                )
             )
-        )
 
-        plain_text = (
-            f"{contact_header}\n\n"
-            f"{salutation}\n\n"
-            f"{opening_body}\n\n"
-            f"{experience_body}\n\n"
-            f"{skills_body}\n\n"
-            f"{closing_body}\n\n"
-            f"{signoff}"
-        )
+        body_blocks = []
+        if contact_header:
+            body_blocks.append(contact_header)
+        body_blocks.append(salutation)
+        if opening_body:
+            body_blocks.append(opening_body)
+        if experience_body:
+            body_blocks.append(experience_body)
+        if skills_body:
+            body_blocks.append(skills_body)
+        body_blocks.append(closing_body)
+        body_blocks.append(signoff)
+        plain_text = "\n\n".join(body_blocks)
 
         content_json = {
             "contact_header": contact_header,
@@ -699,8 +734,6 @@ class DeterministicCoverLetterGenerator:
             "matched_skills": job.matched_skills,
             "skill_gaps": job.skill_gaps,
         }
-
-        title = f"Cover Letter - {identity.name} for {job.title} at {job.company}"
 
         return GeneratedDocumentOutput(
             document_type=DocumentType.cover_letter,

@@ -55,8 +55,8 @@ class EvidenceItem(BaseModel):
 
 
 class CandidateIdentity(BaseModel):
-    name: str
-    email: str
+    name: str | None = None
+    email: str | None = None
     phone: str | None = None
     location: str | None = None
 
@@ -173,11 +173,15 @@ def collect_candidate_evidence(
         ).fetchone()
 
     data = json.loads(prof_row["data_json"])
+    name_val = data.get("name")
+    email_val = data.get("email")
+    phone_val = data.get("phone")
+    loc_val = data.get("location")
     identity = CandidateIdentity(
-        name=data.get("name") or "Candidate",
-        email=data.get("email") or "candidate@example.local",
-        phone=data.get("phone"),
-        location=data.get("location"),
+        name=name_val.strip() if isinstance(name_val, str) and name_val.strip() else None,
+        email=email_val.strip() if isinstance(email_val, str) and email_val.strip() else None,
+        phone=phone_val.strip() if isinstance(phone_val, str) and phone_val.strip() else None,
+        location=loc_val.strip() if isinstance(loc_val, str) and loc_val.strip() else None,
     )
 
     evidence_items: dict[str, EvidenceItem] = {}
@@ -522,13 +526,8 @@ def build_allowed_claims(snapshot: CandidateEvidenceSnapshot) -> AllowedClaimSet
             verified_statements.append(excerpt.strip())
             metrics.update(extract_metrics(excerpt))
 
-    # Also add years of experience metric if calculable
-    tot_years = snapshot.total_experience_years
-    if tot_years is not None:
-        metrics.add(str(int(tot_years)))
-        metrics.add(f"{int(tot_years)}+")
-        metrics.add(f"{tot_years}")
-
+    # Note: Dynamic experience years calculated from date.today() are NOT added to metrics,
+    # avoiding date-dependent metric synthesis without explicit authoritative claims.
     return AllowedClaimSet(
         skills=skills,
         employers=employers,

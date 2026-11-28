@@ -27,6 +27,7 @@ from jobn_api.document_validation import (
     DocumentValidationError,
     DocumentValidator,
     ValidationErrorCode,
+    resolve_evidence_reference,
 )
 from jobn_api.storage import EncryptedStorage
 
@@ -648,3 +649,247 @@ def test_validation_failure_persists_nothing(gen_env):
     with storage.transaction() as conn:
         drafts_count = conn.execute("SELECT COUNT(*) FROM document_drafts WHERE profile_id=?", (profile_id,)).fetchone()[0]
         assert drafts_count == 0
+
+
+def test_missing_identity_fields_omitted_without_synthetic_fallbacks(gen_env):
+    storage = gen_env["storage"]
+    conn = storage.unlock()
+    empty_id_profile = "test-prof-empty-id"
+    conn.execute(
+        "INSERT INTO profiles(id,payload,profile_uuid,data_json,created_at,updated_at) VALUES(?,?,?,?,?,?)",
+        (2, b"enc", empty_id_profile, json.dumps({"technical_skills": ["Rust"]}), "2026-11-28T00:00:00Z", "2026-11-28T00:00:00Z"),
+    )
+    snapshot = collect_candidate_evidence(storage, empty_id_profile)
+    assert snapshot.identity.name is None
+    assert snapshot.identity.email is None
+    assert snapshot.identity.phone is None
+    assert snapshot.identity.location is None
+
+    generator = DeterministicResumeGenerator()
+    job_req = collect_job_requirements(storage, gen_env["job_id"], snapshot)
+    allowed = build_allowed_claims(snapshot)
+    res = generator.generate(snapshot, job_req, allowed)
+
+    assert "Candidate" not in res.plain_text
+    assert "candidate@example.local" not in res.plain_text
+    assert res.content_json["header"]["name"] is None
+    assert res.content_json["header"]["email"] is None
+
+    cl_gen = DeterministicCoverLetterGenerator()
+    cl_res = cl_gen.generate(snapshot, job_req, allowed)
+    assert "Candidate" not in cl_res.plain_text
+    assert "candidate@example.local" not in cl_res.plain_text
+
+
+def test_target_job_headline_not_claimed_as_candidate_qualification(gen_env):
+    storage = gen_env["storage"]
+    conn = storage.unlock()
+    no_headline_profile = "test-prof-no-headline"
+    conn.execute(
+        "INSERT INTO profiles(id,payload,profile_uuid,data_json,created_at,updated_at) VALUES(?,?,?,?,?,?)",
+        (3, b"enc", no_headline_profile, json.dumps({"name": "Bob", "technical_skills": ["Rust"]}), "2026-11-28T00:00:00Z", "2026-11-28T00:00:00Z"),
+    )
+    target_job_id = "job-target-arch"
+    conn.execute(
+        "INSERT INTO jobs(id,title,company,description,status,content_hash,provenance_state,"
+        "first_seen,last_seen,last_verified,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+        (
+            target_job_id,
+            "Principal Kubernetes Architect",
+            "TargetCorp",
+            "Seeking Principal Kubernetes Architect with Rust experience",
+            "open",
+            "hash-target-arch",
+            "verified",
+            "2026-11-28T00:00:00Z",
+            "2026-11-28T00:00:00Z",
+            "2026-11-28T00:00:00Z",
+            "2026-11-28T00:00:00Z",
+            "2026-11-28T00:00:00Z",
+        ),
+    )
+    snapshot = collect_candidate_evidence(storage, no_headline_profile)
+    job_req = collect_job_requirements(storage, target_job_id, snapshot)
+    allowed = build_allowed_claims(snapshot)
+    res = DeterministicResumeGenerator().generate(snapshot, job_req, allowed)
+
+    assert res.content_json["headline"] is None
+    assert "Principal" not in res.plain_text
+    assert "Kubernetes Architect" not in res.plain_text
+    assert "Professional Principal Kubernetes Architect" not in res.plain_text
+
+
+def test_no_inferred_experience_year_count_without_explicit_claim(gen_env):
+    storage = gen_env["storage"]
+    conn = storage.unlock()
+    no_summary_profile = "test-prof-no-sum"
+    conn.execute(
+        "INSERT INTO profiles(id,payload,profile_uuid,data_json,created_at,updated_at) VALUES(?,?,?,?,?,?)",
+        (
+            4,
+            b"enc",
+            no_summary_profile,
+            json.dumps({
+                "name": "Carol",
+                "technical_skills": ["Rust", "Python"],
+                "work_experience": [{
+                    "employer": "OldCo",
+                    "title": "Engineer",
+                    "start_date": "2020-01-01",
+                    "end_date": "2023-01-01",
+                    "description": "Built backend services."
+                }]
+            }),
+            "2026-11-28T00:00:00Z",
+            "2026-11-28T00:00:00Z",
+        ),
+    )
+    snapshot = collect_candidate_evidence(storage, no_summary_profile)
+    allowed = build_allowed_claims(snapshot)
+    job_req = collect_job_requirements(storage, gen_env["job_id"], snapshot)
+
+    res = DeterministicResumeGenerator().generate(snapshot, job_req, allowed)
+    cl = DeterministicCoverLetterGenerator().generate(snapshot, job_req, allowed)
+
+    assert "years of experience" not in res.plain_text.lower()
+    assert "years of proven" not in cl.plain_text.lower()
+    assert "experienced professional with over" not in res.plain_text.lower()
+    assert not any("years of experience" in s.lower() for s in allowed.verified_statements)
+
+
+def test_conservative_cover_letter_wording(gen_env):
+    storage = gen_env["storage"]
+    profile_id = gen_env["profile_id"]
+    job_id = gen_env["job_id"]
+    snapshot = collect_candidate_evidence(storage, profile_id)
+    allowed = build_allowed_claims(snapshot)
+    job_req = collect_job_requirements(storage, job_id, snapshot)
+
+    cl = DeterministicCoverLetterGenerator().generate(snapshot, job_req, allowed)
+
+    # Must use conservative wording
+    assert "in that role:" in cl.plain_text.lower()
+    assert "i was responsible for" not in cl.plain_text.lower()
+    assert "my verified skills include" in cl.plain_text.lower()
+    assert "practical experience in" not in cl.plain_text.lower()
+    # No unsupported fluff adjectives
+    for fluff in ("expert", "proven", "highly experienced", "accomplished"):
+        assert fluff not in cl.plain_text.lower()
+
+
+def test_strict_evidence_reference_resolution_matrix(gen_env):
+    storage = gen_env["storage"]
+    profile_id = gen_env["profile_id"]
+    snapshot = collect_candidate_evidence(storage, profile_id)
+
+    # 1. Valid profile evidence
+    valid_ref = snapshot.evidence_items["profile:technical_skills:rust"].to_reference()
+    ok, err, _msg = resolve_evidence_reference(valid_ref, snapshot)
+    assert ok and err is None
+
+    # 2. Missing metadata.evidence_id
+    missing_id_ref = EvidenceReference(
+        kind=EvidenceKind.profile_field,
+        field_name="technical_skills",
+        metadata={},
+    )
+    ok, err, _ = resolve_evidence_reference(missing_id_ref, snapshot)
+    assert not ok and err == ValidationErrorCode.MISSING_EVIDENCE
+
+    # 3. Unknown evidence_id
+    unknown_id_ref = EvidenceReference(
+        kind=EvidenceKind.profile_field,
+        field_name="technical_skills",
+        metadata={"evidence_id": "profile:technical_skills:nonexistent"},
+    )
+    ok, err, _ = resolve_evidence_reference(unknown_id_ref, snapshot)
+    assert not ok and err == ValidationErrorCode.INVALID_EVIDENCE
+
+    # 4. Evidence kind mismatch
+    ok, err, _ = resolve_evidence_reference(
+        EvidenceReference(
+            kind=EvidenceKind.profile_field,
+            metadata={"evidence_id": "fact:fact-conf-1"},
+        ),
+        snapshot,
+    )
+    assert not ok and err == ValidationErrorCode.INVALID_EVIDENCE
+
+    # 5. Unknown master resume reference
+    unknown_res_ref = EvidenceReference(
+        kind=EvidenceKind.master_resume,
+        source_id="nonexistent-resume",
+        metadata={"evidence_id": "resume:nonexistent-resume:text"},
+    )
+    ok, err, _ = resolve_evidence_reference(unknown_res_ref, snapshot)
+    assert not ok and err == ValidationErrorCode.INVALID_EVIDENCE
+
+    # 6. Confirmed fact -> PASS
+    conf_ref = EvidenceReference(
+        kind=EvidenceKind.confirmed_fact,
+        source_id="fact-conf-1",
+    )
+    ok, err, _ = resolve_evidence_reference(conf_ref, snapshot)
+    assert ok and err is None
+
+    # 7. Pending fact -> FAIL
+    pend_ref = EvidenceReference(
+        kind=EvidenceKind.confirmed_fact,
+        source_id="fact-pend-1",
+    )
+    ok, err, _ = resolve_evidence_reference(pend_ref, snapshot)
+    assert not ok and err == ValidationErrorCode.INVALID_EVIDENCE
+
+    # 8. Rejected fact -> FAIL
+    rej_ref = EvidenceReference(
+        kind=EvidenceKind.confirmed_fact,
+        source_id="fact-rej-1",
+    )
+    ok, err, _ = resolve_evidence_reference(rej_ref, snapshot)
+    assert not ok and err == ValidationErrorCode.INVALID_EVIDENCE
+
+
+def test_determinism_wall_clock_independence(gen_env):
+    storage = gen_env["storage"]
+    profile_id = gen_env["profile_id"]
+    job_id = gen_env["job_id"]
+    snapshot = collect_candidate_evidence(storage, profile_id)
+    allowed = build_allowed_claims(snapshot)
+    job_req = collect_job_requirements(storage, job_id, snapshot)
+
+    res_1 = DeterministicResumeGenerator(timestamp="2026-01-01T00:00:00Z").generate(snapshot, job_req, allowed)
+    res_2 = DeterministicResumeGenerator(timestamp="2035-12-31T23:59:59Z").generate(snapshot, job_req, allowed)
+
+    # Candidate factual prose, skills, and summary must be strictly independent of date
+    assert res_1.content_json["summary"] == res_2.content_json["summary"]
+    assert res_1.content_json["skills"] == res_2.content_json["skills"]
+    assert res_1.content_json["experience"] == res_2.content_json["experience"]
+
+    cl_1 = DeterministicCoverLetterGenerator(timestamp="2026-01-01T00:00:00Z").generate(snapshot, job_req, allowed)
+    cl_2 = DeterministicCoverLetterGenerator(timestamp="2035-12-31T23:59:59Z").generate(snapshot, job_req, allowed)
+    assert cl_1.content_json["opening"] == cl_2.content_json["opening"]
+    assert cl_1.content_json["experience"] == cl_2.content_json["experience"]
+    assert cl_1.content_json["skills_alignment"] == cl_2.content_json["skills_alignment"]
+
+
+def test_claim_provenance_completeness(gen_env):
+    storage = gen_env["storage"]
+    profile_id = gen_env["profile_id"]
+    job_id = gen_env["job_id"]
+    snapshot = collect_candidate_evidence(storage, profile_id)
+    allowed = build_allowed_claims(snapshot)
+    job_req = collect_job_requirements(storage, job_id, snapshot)
+
+    res = DeterministicResumeGenerator().generate(snapshot, job_req, allowed)
+    for claim in res.claims:
+        assert len(claim.evidence) > 0, f"Claim '{claim.id}' missing evidence"
+        for ref in claim.evidence:
+            ok, err, msg = resolve_evidence_reference(ref, snapshot)
+            assert ok, f"Claim '{claim.id}' evidence unresolvable [{err}]: {msg}"
+
+    cl = DeterministicCoverLetterGenerator().generate(snapshot, job_req, allowed)
+    for claim in cl.claims:
+        assert len(claim.evidence) > 0, f"Claim '{claim.id}' missing evidence"
+        for ref in claim.evidence:
+            ok, err, msg = resolve_evidence_reference(ref, snapshot)
+            assert ok, f"Claim '{claim.id}' evidence unresolvable [{err}]: {msg}"
