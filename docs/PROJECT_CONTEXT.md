@@ -7,7 +7,7 @@
 - Last updated: 2026-11-28
 - Current mission: MISSION-05 — ATS Documents & Tailoring (Checkpoint F.3: Frontend `/documents` Workspace & Pre-PR Cleanup)
 - Current branch: `feat/m05-ats-documents`
-- Current implementation commit: `e67175ed5fd1ad507ba00e61788c3052fd11dc86` + `fix(documents): bind match context to selected profile`
+- Current implementation commit: `ed01a7b9a3d62027730af934a4658f56d3aca0ed` (`fix(documents): bind match context to selected profile`)
 - Context version: 5
 - Previous context version: 4
 - Last updated by: Antigravity
@@ -143,8 +143,8 @@ curl http://127.0.0.1:11434/api/ps
 
 | Area | Status | Evidence |
 |---|---|---|
-| Frontend typecheck/lint/build | PASS | `pnpm typecheck`, `pnpm lint`, `pnpm build` PASS; `/documents` 5.11 kB (111 kB first load), `/matches` 2.86 kB (108 kB first load) |
-| Python lint/tests | PASS | Ruff PASS; `210 passed, 3 skipped, 1 warning in 141.06s` |
+| Frontend typecheck/lint/build | PASS | `pnpm typecheck`, `pnpm lint`, `pnpm build` PASS; `/documents` 5.16 kB (111 kB first load), `/matches` 2.86 kB (108 kB first load) |
+| Python lint/tests | PASS | Ruff PASS; `210 passed, 3 skipped, 1 warning in 154.23s` |
 | SQLCipher/migrations/restart | PASS | Alembic `0005`; ordinary SQLite rejection; real M01–M05 migration/persistence/cascade coverage |
 | Live Greenhouse/Lever/Ashby | PASS | 500/4/500 normalized from public read-only endpoints |
 | Firecrawl v2 Search | PASS | keyless HTTP 200; 3 normalized; exact privacy-boundary test |
@@ -161,7 +161,7 @@ curl http://127.0.0.1:11434/api/ps
 | M04 focused integration tests | PASS | Ruff PASS; `40 passed, 1 warning in 7.42s` |
 | M04 SQLCipher `0003` → `0004` | PASS | M01/M02/M03 data and legacy vector BLOB survive; legacy DDL unchanged |
 | M04 real Ollama embeddings/Qwen | PENDING_LOCAL_VERIFICATION | Final smoke discovered local model tags, but no live M04 inference was executed or claimed |
-| Full Python verifier suite | PASS | `210 passed, 3 skipped, 1 warning in 141.06s`; frontend/Cargo/Anchor PASS |
+| Full Python verifier suite | PASS | `210 passed, 3 skipped, 1 warning in 154.23s`; frontend/Cargo/Anchor PASS |
 | M04 API/UI integration | PASS | Auth/423/OpenAPI regression tests and real-process HTTP smoke pass |
 | M05 persistence & integrity tests | PASS | `test_document_storage.py`: 15 passed in 25.20s (lineage, fact integrity, rollback, whitelist) |
 | M05 generation & validation tests | PASS | `test_document_generation.py`: 19 passed in 28.56s (determinism, validator, gaps, stability, atomicity, identity safety, wall-clock independence, strict evidence resolution) |
