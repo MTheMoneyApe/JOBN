@@ -5,6 +5,7 @@ Branch: feat/m04-ai-matching
 Base: ba1770ea9d11b8b66b20c545eab3b1c0052ff020
 Implementation commit: 2c923f2 (feat(matching): add local explainable job matching)
 Integration commit: c96e933 (feat(matching): integrate local matching workspace)
+Pull request: [#3](https://github.com/MTheMoneyApe/JOBN/pull/3) — open, not merged
 Agent/model: Codex — GPT-5
 Algorithm: m04-v1
 Status: **CLOUD PASS / LOCAL MODEL AND TARGET HARDWARE VERIFICATION PENDING**
