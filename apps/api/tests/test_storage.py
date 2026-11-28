@@ -21,9 +21,13 @@ def test_foreign_keys_and_cosine(tmp_path):
 def test_alembic_schema_persists_across_lock_and_restart(tmp_path):
     store = EncryptedStorage(tmp_path)
     connection = store.unlock()
-    assert connection.execute("SELECT version_num FROM alembic_version").fetchone()[0] == "0002"
+    assert connection.execute("SELECT version_num FROM alembic_version").fetchone()[0] == "0003"
     expected_tables = {
         "master_resumes",
+        "jobs",
+        "job_sources",
+        "job_source_refs",
+        "job_sync_runs",
         "preferences",
         "profile_skills",
         "profiles",

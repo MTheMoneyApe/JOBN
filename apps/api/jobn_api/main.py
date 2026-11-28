@@ -3,7 +3,17 @@ from contextlib import asynccontextmanager
 from typing import Annotated
 
 import psutil
-from fastapi import Depends, FastAPI, File, Header, HTTPException, Response, UploadFile, status
+from fastapi import (
+    Depends,
+    FastAPI,
+    File,
+    Header,
+    HTTPException,
+    Query,
+    Response,
+    UploadFile,
+    status,
+)
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import JSONResponse
@@ -12,6 +22,10 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from .config import settings
 from .extraction import ExtractionError, extract_with_ollama, store_deterministic_facts
+from .job_adapters import AdapterError
+from .job_discovery import DiscoveryService
+from .job_models import FirecrawlDiscoverRequest, JobSourceCreate, JobSourceUpdate
+from .job_repository import JobRepository
 from .models import (
     ExtractRequest,
     FactCreate,
@@ -113,6 +127,8 @@ storage, ollama, token = (
     secrets.token_urlsafe(32),
 )
 repository = Repository(storage)
+job_repository = JobRepository(storage)
+discovery = DiscoveryService(job_repository, settings)
 
 
 @app.get("/health")
@@ -164,6 +180,11 @@ async def resume_validation_handler(_request, exception: ResumeValidationError):
 @app.exception_handler(StorageLockedError)
 async def locked_handler(_request, _exception: StorageLockedError):
     return _error_response(status.HTTP_423_LOCKED, "storage_locked", "Encrypted storage is locked")
+
+
+@app.exception_handler(AdapterError)
+async def adapter_handler(_request, exception: AdapterError):
+    return _error_response(status.HTTP_503_SERVICE_UNAVAILABLE, "source_unavailable", str(exception))
 
 
 def _error_response(status_code: int, code: str, message: str):
@@ -381,3 +402,82 @@ def delete_fact(
     require_confirmation(x_jobn_confirm, "delete-fact")
     repository.delete_fact(fact_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@app.get("/api/v1/job-sources")
+def list_job_sources(_: Secured):
+    return job_repository.list_sources()
+
+
+@app.post("/api/v1/job-sources", status_code=status.HTTP_201_CREATED)
+def create_job_source(source: JobSourceCreate, _: Secured):
+    return job_repository.create_source(source)
+
+
+@app.patch("/api/v1/job-sources/{source_id}")
+def update_job_source(source_id: str, update: JobSourceUpdate, _: Secured):
+    return job_repository.update_source(source_id, update)
+
+
+@app.delete("/api/v1/job-sources/{source_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_job_source(source_id: str, _: Secured):
+    job_repository.delete_source(source_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@app.post("/api/v1/job-sources/{source_id}/sync")
+async def sync_job_source(source_id: str, _: Secured):
+    return await discovery.sync_source(source_id)
+
+
+@app.post("/api/v1/jobs/discover")
+async def discover_jobs(_: Secured):
+    return {"sources": await discovery.sync_enabled()}
+
+
+@app.post("/api/v1/jobs/discover/firecrawl")
+async def discover_jobs_firecrawl(
+    request: FirecrawlDiscoverRequest,
+    _: Secured,
+    x_jobn_confirm: str = Header(default=""),
+):
+    require_confirmation(x_jobn_confirm, "external-search")
+    return await discovery.firecrawl(request.query, request.location, request.remote, request.limit)
+
+
+@app.get("/api/v1/jobs")
+def list_jobs(
+    _: Secured,
+    text: Annotated[str | None, Query(max_length=300)] = None,
+    company: Annotated[str | None, Query(max_length=200)] = None,
+    location: Annotated[str | None, Query(max_length=200)] = None,
+    country: Annotated[str | None, Query(max_length=100)] = None,
+    workplace_type: Annotated[str | None, Query(pattern="^(remote|hybrid|onsite|unknown)$")] = None,
+    employment_type: Annotated[str | None, Query(max_length=100)] = None,
+    source: Annotated[str | None, Query(max_length=30)] = None,
+    min_compensation: Annotated[float | None, Query(ge=0)] = None,
+    freshness_days: Annotated[int | None, Query(ge=0, le=3650)] = None,
+    job_status: Annotated[str | None, Query(alias="status", pattern="^(open|closed|unknown)$")] = None,
+):
+    return job_repository.list_jobs(
+        text=text,
+        company=company,
+        location=location,
+        country=country,
+        workplace_type=workplace_type,
+        employment_type=employment_type,
+        source=source,
+        min_compensation=min_compensation,
+        freshness_days=freshness_days,
+        status=job_status,
+    )
+
+
+@app.get("/api/v1/jobs/{job_id}")
+def get_job(job_id: str, _: Secured):
+    return job_repository.get_job(job_id)
+
+
+@app.get("/api/v1/job-sync-runs")
+def list_job_sync_runs(_: Secured):
+    return job_repository.list_runs()

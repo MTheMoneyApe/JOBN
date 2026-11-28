@@ -1,6 +1,7 @@
 "use client";
 
 import { FormEvent, useEffect, useRef, useState } from "react";
+import Link from "next/link";
 
 const API = "http://127.0.0.1:8000";
 const steps = ["Perfil", "Currículum", "Hechos", "Preferencias y privacidad"];
@@ -286,7 +287,7 @@ export default function Home() {
 
   return <>
     <a className="skip-link" href="#main-heading">Saltar al contenido</a>
-    <header className="site-header"><div className="brand"><span className="brand-mark" aria-hidden="true">J</span> JOBN</div><div className="privacy-pill"><span aria-hidden="true">●</span> Local y cifrado</div></header>
+    <header className="site-header"><Link className="brand" href="/"><span className="brand-mark" aria-hidden="true">J</span> JOBN</Link><nav aria-label="Principal"><Link href="/jobs">Empleos</Link></nav><div className="privacy-pill"><span aria-hidden="true">●</span> Local y cifrado</div></header>
     <main className="shell">
       <aside className="system-card" aria-labelledby="system-title">
         <div><p className="eyebrow">AI Career Agent</p><h1 id="main-heading" tabIndex={-1}>Tu carrera, bajo tu control.</h1><p className="lede">Crea una fuente profesional verificable. Tus datos permanecen en este equipo.</p></div>

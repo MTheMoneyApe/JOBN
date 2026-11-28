@@ -42,6 +42,21 @@ curl http://127.0.0.1:8000/health
 
 El onboarding permite crear/editar un perfil, importar PDF/DOCX de hasta 10 MB, revisar texto, extraer hechos, corregirlos, confirmarlos o rechazarlos, guardar preferencias, exportar JSON, bloquear SQLCipher y eliminar datos gestionados por JOBN. El JSON exportado contiene datos personales en texto plano.
 
+## Descubrimiento de empleos
+
+El workspace `http://127.0.0.1:3000/jobs` consulta el backend real y permite filtrar
+vacantes guardadas dentro de SQLCipher, actualizar fuentes Greenhouse, Lever, Ashby o
+Superteam configuradas y abrir la publicación original. Crea una fuente mediante
+`POST /api/v1/job-sources` usando el token local de `/api/session`; después usa el botón
+«Actualizar fuentes directas» o `POST /api/v1/job-sources/{source_id}/sync`.
+
+Firecrawl v2 es opcional y se usa únicamente cuando el usuario confirma una búsqueda
+externa. Solo salen del dispositivo los términos escritos, ubicación y preferencia
+remota; nunca se envían el perfil, CV, hechos ni datos de SQLCipher. El modo keyless fue
+verificado el 28 de noviembre de 2026. Para instalaciones que lo requieran, configura
+`JOBN_FIRECRAWL_API_KEY` fuera de Git. Superteam requiere
+`JOBN_SUPERTEAM_API_KEY`; sin ella se muestra como no disponible y no se simula éxito.
+
 ## Ollama opcional
 
 Descarga los modelos de uno en uno:
@@ -66,4 +81,4 @@ curl http://127.0.0.1:11434/api/ps
 
 La última línea debe mostrar `{"models":[]}`. No se despliega a Mainnet.
 
-Consulta [docs/PROJECT_CONTEXT.md](docs/PROJECT_CONTEXT.md) para el estado verificado actual y [docs/MISSION-02-REPORT.md](docs/MISSION-02-REPORT.md) para la evidencia de esta misión.
+Consulta [docs/PROJECT_CONTEXT.md](docs/PROJECT_CONTEXT.md) para el estado verificado actual y [docs/MISSION-03-REPORT.md](docs/MISSION-03-REPORT.md) para la evidencia de descubrimiento.
