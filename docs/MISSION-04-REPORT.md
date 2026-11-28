@@ -4,9 +4,10 @@ Date: 2026-11-28
 Branch: feat/m04-ai-matching
 Base: ba1770ea9d11b8b66b20c545eab3b1c0052ff020
 Implementation commit: 2c923f2 (feat(matching): add local explainable job matching)
+Integration commit: c96e933 (feat(matching): integrate local matching workspace)
 Agent/model: Codex — GPT-5
 Algorithm: m04-v1
-Status: **PARTIAL / BLOCKED ON PROTECTED INTEGRATION**
+Status: **CLOUD PASS / LOCAL MODEL AND TARGET HARDWARE VERIFICATION PENDING**
 
 ## Implemented additively
 
@@ -31,10 +32,32 @@ Status: **PARTIAL / BLOCKED ON PROTECTED INTEGRATION**
 The score says explicitly that it is compatibility, not a hiring probability or
 guarantee. No action occurs at the reference threshold of 75.
 
-## Focused verification
+## Integration completed under explicit authorization
+
+- Registered the additive matching router in the existing FastAPI assembly using the
+  existing `require_storage` dependency.
+- Instantiated the matching repository/service against the existing SQLCipher storage
+  and configured the loopback-only embedding client from the existing Ollama URL.
+- Added the separate `/matches` workspace and minimal navigation links without changing
+  global CSS or existing page behavior.
+- Updated only the protected `0003` migration expectations to `0004` and added the M04
+  tables to the existing schema assertion. No assertion was removed or weakened.
+
+Protected files modified under the exact authorization supplied for this continuation:
+
+- `apps/api/jobn_api/main.py`
+- `apps/api/tests/test_storage.py`
+- `apps/api/tests/test_job_repository.py`
+- `apps/web/app/page.tsx`
+- `apps/web/app/jobs/page.tsx`
+
+## Verification
 
     Ruff: All checks passed!
-    M04 focused: 25 passed, 1 warning in 2.47s
+    Integration-focused: 40 passed, 1 warning in 7.42s
+    Full Python suite: 67 passed, 2 skipped, 1 warning in 9.92s
+    scripts/verify.sh: exit 0
+    git diff --check: PASS
 
 Coverage includes exact arithmetic, full/partial/missing skills, experience
 above/below/unknown, normalized score and coverage, preference match/conflict,
@@ -46,51 +69,39 @@ The migration test upgrades a real SQLCipher connection from 0003 to 0004 after
 inserting M01/M02/M03 data. Profile, job and legacy vector BLOB survive; the exact
 legacy vectors DDL is unchanged. Ordinary SQLite still cannot read the database.
 
+Frontend typecheck, ESLint and the production build pass. The production build includes
+`/matches` (2.78 kB, 108 kB first load). Cargo check, Anchor 0.32.1 and Anchor build pass
+with the existing upstream cfg warnings.
+
+The real-process smoke returned HTTP 200 for `/health`, authenticated matching status,
+profiles, jobs, job sources, profile matches, `/`, `/jobs` and `/matches`. Authentication,
+locked storage (423), matching OpenAPI paths and unchanged legacy routes have dedicated
+regression coverage.
+
 ## Real local-model status
 
 - Official Ollama embedding documentation was checked on 2026-11-28.
-- Cloud probe to 127.0.0.1:11434/api/tags returned no connection (HTTP 000); Ollama CLI
-  is absent.
+- The final process smoke found a loopback Ollama service and the status endpoint found
+  installed `nomic-embed-text:latest`; `/api/ps` was empty afterward.
+- No live M04 embedding inference or live Qwen requirement extraction was executed in
+  this continuation, so neither synthetic transports nor model discovery are reported
+  as real inference evidence.
 - Real nomic-embed-text:latest: **PENDING_LOCAL_VERIFICATION**.
 - Real Qwen extraction: **PENDING_LOCAL_VERIFICATION**.
 - Real unload/residency on 8 GB hardware: **PENDING_LOCAL_VERIFICATION**.
 - Synthetic transports test contracts but are not claimed as live evidence.
 
-## Regression result and protected blocker
+## Regression result
 
 Merged M03 baseline before changes:
 
     41 passed, 2 skipped, 1 warning in 6.41s
     scripts/verify.sh exit 0
 
-With 0004, frontend typecheck/lint/build and Ruff pass. Python executable tests pass, but
-the full suite exits 1 because protected tests hard-code revision 0003:
-
-    1 failed, 54 passed, 2 skipped, 1 warning, 11 errors in 8.36s
-
-Exact protected files:
-
-1. apps/api/tests/test_storage.py
-   - Minimal change: expected Alembic head 0003 to 0004 and add new table names.
-2. apps/api/tests/test_job_repository.py
-   - Minimal change: shared fixture expected head 0003 to 0004.
-
-These tests are protected by PROJECT_CONTEXT and were not edited. No application
-behavior change is required.
-
-## Protected API/UI integration blockers
-
-1. Protected local API assembly: apps/api/jobn_api/main.py.
-   An APIRouter cannot become reachable without registration and the existing
-   session/unlocked-storage dependencies. Minimal conceptual change: instantiate the
-   additive repository/service with existing storage/settings and include the router
-   using require_storage. Protect with auth, locked-storage and OpenAPI regression tests.
-
-2. Protected frontend: apps/web/app/jobs/page.tsx and navigation in app/page.tsx.
-   A real matching workspace cannot call an unregistered backend. After API
-   authorization, add a separate page and one navigation link with build/smoke tests.
-
-No protected component was modified.
+After the explicitly authorized expectation updates and wiring, the complete M01–M04
+verifier exits 0. Existing profile, resume, fact, job-discovery, SQLCipher and Anchor
+behavior remains covered and passing. No protected component outside the five exact
+authorized files was modified.
 
 ## Acceptance status
 
@@ -105,11 +116,11 @@ No protected component was modified.
 | Hard constraints and evidence coverage | PASS |
 | Prompt-injection isolation | PASS |
 | Reduced mode without Qwen | PASS |
-| Real Ollama embedding/Qwen | PENDING_LOCAL_VERIFICATION |
-| Protected test expectation updates | BLOCKED |
-| Router registration | BLOCKED |
-| Matching frontend | BLOCKED |
-| Full verification exit 0 | BLOCKED |
+| Real Ollama embedding/Qwen inference | PENDING_LOCAL_VERIFICATION |
+| Protected test expectation updates | PASS — explicitly authorized |
+| Router registration and security | PASS — explicitly authorized |
+| Matching frontend | PASS |
+| Full verification exit 0 | PASS |
 | Windows 11 / 8 GB behavior | PENDING_LOCAL_VERIFICATION |
 
 MISSION-05 tailoring/application behavior was not implemented.
