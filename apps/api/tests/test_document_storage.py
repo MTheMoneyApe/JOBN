@@ -22,6 +22,7 @@ from jobn_api.document_models import (
     GenerationMode,
 )
 from jobn_api.document_repository import DocumentRepository
+from jobn_api.repository import NotFoundError
 from jobn_api.storage import EncryptedStorage
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -820,3 +821,470 @@ def test_approve_document_semantics(test_env):
     assert approved.state == DocumentState.approved
     assert approved.approved_at is not None
     assert approved.is_document_approved is True
+
+
+def test_confirmed_fact_provenance_comprehensive_matrix(test_env):
+    storage, repo, profile_id, job_id, _, fact_confirmed_id, fact_pending_id = test_env
+    conn = storage.connection
+    timestamp = "2026-11-28T00:00:00+00:00"
+
+    # Set up a rejected fact for profile_id
+    fact_rejected_id = "fact-rejected-test"
+    conn.execute(
+        "INSERT INTO resume_facts(id,profile_id,fact_type,value_json,extraction_method,"
+        "review_state,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)",
+        (fact_rejected_id, profile_id, "skill", '{"name":"C++"}', "manual", "rejected", timestamp, timestamp),
+    )
+
+    # Set up another profile with a confirmed fact
+    other_profile_id = "other-profile-matrix"
+    conn.execute(
+        "INSERT INTO profiles(id,payload,profile_uuid,data_json,created_at,updated_at) VALUES(?,?,?,?,?,?)",
+        (99, b"encrypted-other", other_profile_id, "{}", timestamp, timestamp),
+    )
+    other_fact_confirmed_id = "other-fact-confirmed-test"
+    conn.execute(
+        "INSERT INTO resume_facts(id,profile_id,fact_type,value_json,extraction_method,"
+        "review_state,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)",
+        (other_fact_confirmed_id, other_profile_id, "skill", '{"name":"Go"}', "manual", "confirmed", timestamp, timestamp),
+    )
+    conn.commit()
+
+    doc = repo.create_document_draft(
+        CreateDocumentDraftRequest(
+            profile_id=profile_id,
+            job_id=job_id,
+            document_type=DocumentType.resume,
+            generation_mode=GenerationMode.deterministic,
+            source_profile_hash="p-hash",
+            source_job_hash="j-hash",
+            title="Provenance Matrix Test",
+            plain_text="Text",
+        )
+    )
+
+    # 1. Confirmed fact from same profile -> PASS
+    stored = repo.store_structured_claims(
+        doc.id,
+        [
+            {
+                "generated_text": "Verified claim from confirmed fact",
+                "transformation_type": "extract",
+                "evidence": [{"kind": EvidenceKind.confirmed_fact.value, "source_id": fact_confirmed_id}],
+                "validation_state": ClaimValidationState.verified.value,
+            }
+        ],
+    )
+    assert len(stored) == 1
+    assert stored[0].validation_state == ClaimValidationState.verified
+    assert stored[0].evidence[0].metadata["review_state"] == "confirmed"
+
+    # 2. Pending fact -> FAIL
+    with pytest.raises(ValueError, match="has review_state 'pending'"):
+        repo.store_structured_claims(
+            doc.id,
+            [
+                {
+                    "generated_text": "Claim citing pending fact",
+                    "transformation_type": "extract",
+                    "evidence": [{"kind": EvidenceKind.confirmed_fact.value, "source_id": fact_pending_id}],
+                    "validation_state": ClaimValidationState.verified.value,
+                }
+            ],
+        )
+
+    # 3. Rejected fact -> FAIL
+    with pytest.raises(ValueError, match="has review_state 'rejected'"):
+        repo.store_structured_claims(
+            doc.id,
+            [
+                {
+                    "generated_text": "Claim citing rejected fact",
+                    "transformation_type": "extract",
+                    "evidence": [{"kind": EvidenceKind.confirmed_fact.value, "source_id": fact_rejected_id}],
+                    "validation_state": ClaimValidationState.verified.value,
+                }
+            ],
+        )
+
+    # 4. Nonexistent fact ID -> FAIL
+    with pytest.raises(ValueError, match="does not exist and cannot support a verified claim"):
+        repo.store_structured_claims(
+            doc.id,
+            [
+                {
+                    "generated_text": "Claim citing ghost fact",
+                    "transformation_type": "extract",
+                    "evidence": [{"kind": EvidenceKind.confirmed_fact.value, "source_id": "fact-nonexistent-999"}],
+                    "validation_state": ClaimValidationState.verified.value,
+                }
+            ],
+        )
+
+    # 5. Missing fact source_id (None, empty string, or whitespace) -> FAIL
+    with pytest.raises(ValueError, match="must provide a non-empty source_id"):
+        repo.store_structured_claims(
+            doc.id,
+            [
+                {
+                    "generated_text": "Claim citing missing source_id",
+                    "transformation_type": "extract",
+                    "evidence": [{"kind": EvidenceKind.confirmed_fact.value, "source_id": None}],
+                    "validation_state": ClaimValidationState.verified.value,
+                }
+            ],
+        )
+    with pytest.raises(ValueError, match="must provide a non-empty source_id"):
+        repo.store_structured_claims(
+            doc.id,
+            [
+                {
+                    "generated_text": "Claim citing empty source_id",
+                    "transformation_type": "extract",
+                    "evidence": [{"kind": EvidenceKind.confirmed_fact.value, "source_id": "   "}],
+                    "validation_state": ClaimValidationState.verified.value,
+                }
+            ],
+        )
+
+    # 6. Confirmed fact belonging to another profile -> FAIL
+    with pytest.raises(ValueError, match="which does not match document profile"):
+        repo.store_structured_claims(
+            doc.id,
+            [
+                {
+                    "generated_text": "Claim citing cross-profile fact",
+                    "transformation_type": "extract",
+                    "evidence": [{"kind": EvidenceKind.confirmed_fact.value, "source_id": other_fact_confirmed_id}],
+                    "validation_state": ClaimValidationState.verified.value,
+                }
+            ],
+        )
+
+    # 7. Do not trust caller-provided metadata.review_state (spoofing "confirmed" for pending/nonexistent) -> FAIL
+    with pytest.raises(ValueError, match="has review_state 'pending'"):
+        repo.store_structured_claims(
+            doc.id,
+            [
+                {
+                    "generated_text": "Claim with spoofed confirmed metadata",
+                    "transformation_type": "extract",
+                    "evidence": [
+                        {
+                            "kind": EvidenceKind.confirmed_fact.value,
+                            "source_id": fact_pending_id,
+                            "metadata": {"review_state": "confirmed"},
+                        }
+                    ],
+                    "validation_state": ClaimValidationState.verified.value,
+                }
+            ],
+        )
+
+
+def test_match_association_integrity(test_env):
+    storage, repo, profile_id, job_id, match_id, _, _ = test_env
+    conn = storage.connection
+    timestamp = "2026-11-28T00:00:00+00:00"
+
+    # Set up another profile and another job
+    other_profile_id = "other-profile-match"
+    conn.execute(
+        "INSERT INTO profiles(id,payload,profile_uuid,data_json,created_at,updated_at) VALUES(?,?,?,?,?,?)",
+        (100, b"encrypted-other", other_profile_id, "{}", timestamp, timestamp),
+    )
+    other_job_id = "other-job-match"
+    conn.execute(
+        "INSERT INTO jobs(id,title,company,status,content_hash,provenance_state,"
+        "first_seen,last_seen,last_verified,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+        (other_job_id, "Dev", "Co", "open", "hash-other", "verified", timestamp, timestamp, timestamp, timestamp, timestamp),
+    )
+
+    # Match with other_profile_id and job_id (wrong profile)
+    match_wrong_profile_id = "match-wrong-profile"
+    conn.execute(
+        "INSERT INTO job_matches(id,profile_id,job_id,score,evidence_coverage,eligibility_state,"
+        "hard_constraints_json,matched_skills_json,skill_gaps_json,unknowns_json,explanation_json,"
+        "profile_content_hash,job_content_hash,embedding_model_identity,algorithm_version,computed_at) "
+        "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        (
+            match_wrong_profile_id,
+            other_profile_id,
+            job_id,
+            80.0,
+            80.0,
+            "eligible",
+            "{}",
+            "[]",
+            "[]",
+            "[]",
+            "{}",
+            "ph",
+            "jh",
+            "em",
+            "m04-v1",
+            timestamp,
+        ),
+    )
+
+    # Match with profile_id and other_job_id (wrong job)
+    match_wrong_job_id = "match-wrong-job"
+    conn.execute(
+        "INSERT INTO job_matches(id,profile_id,job_id,score,evidence_coverage,eligibility_state,"
+        "hard_constraints_json,matched_skills_json,skill_gaps_json,unknowns_json,explanation_json,"
+        "profile_content_hash,job_content_hash,embedding_model_identity,algorithm_version,computed_at) "
+        "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        (
+            match_wrong_job_id,
+            profile_id,
+            other_job_id,
+            80.0,
+            80.0,
+            "eligible",
+            "{}",
+            "[]",
+            "[]",
+            "[]",
+            "{}",
+            "ph",
+            "jh",
+            "em",
+            "m04-v1",
+            timestamp,
+        ),
+    )
+    conn.commit()
+
+    # 1. Matching profile + job -> PASS
+    doc_ok = repo.create_document_draft(
+        CreateDocumentDraftRequest(
+            profile_id=profile_id,
+            job_id=job_id,
+            match_id=match_id,
+            document_type=DocumentType.resume,
+            generation_mode=GenerationMode.deterministic,
+            source_profile_hash="ph",
+            source_job_hash="jh",
+            title="Valid Match Association",
+            plain_text="Text",
+        )
+    )
+    assert doc_ok.match_id == match_id
+
+    # 2. Wrong profile -> FAIL
+    with pytest.raises(ValueError, match="does not match document profile"):
+        repo.create_document_draft(
+            CreateDocumentDraftRequest(
+                profile_id=profile_id,
+                job_id=job_id,
+                match_id=match_wrong_profile_id,
+                document_type=DocumentType.resume,
+                generation_mode=GenerationMode.deterministic,
+                source_profile_hash="ph",
+                source_job_hash="jh",
+                title="Wrong Profile Match",
+                plain_text="Text",
+            )
+        )
+
+    # 3. Wrong job -> FAIL
+    with pytest.raises(ValueError, match="does not match document profile"):
+        repo.create_document_draft(
+            CreateDocumentDraftRequest(
+                profile_id=profile_id,
+                job_id=job_id,
+                match_id=match_wrong_job_id,
+                document_type=DocumentType.resume,
+                generation_mode=GenerationMode.deterministic,
+                source_profile_hash="ph",
+                source_job_hash="jh",
+                title="Wrong Job Match",
+                plain_text="Text",
+            )
+        )
+
+    # 4. Nonexistent match -> FAIL
+    with pytest.raises(NotFoundError, match="Match nonexistent-match-999 not found"):
+        repo.create_document_draft(
+            CreateDocumentDraftRequest(
+                profile_id=profile_id,
+                job_id=job_id,
+                match_id="nonexistent-match-999",
+                document_type=DocumentType.resume,
+                generation_mode=GenerationMode.deterministic,
+                source_profile_hash="ph",
+                source_job_hash="jh",
+                title="Nonexistent Match",
+                plain_text="Text",
+            )
+        )
+
+
+def test_superseding_lineage_and_transaction_rollback(test_env):
+    storage, repo, profile_id, job_id, _, fact_confirmed_id, fact_pending_id = test_env
+    conn = storage.connection
+    timestamp = "2026-11-28T00:00:00+00:00"
+
+    # Set up another profile and another job
+    other_profile_id = "other-profile-sup"
+    conn.execute(
+        "INSERT INTO profiles(id,payload,profile_uuid,data_json,created_at,updated_at) VALUES(?,?,?,?,?,?)",
+        (101, b"encrypted-other", other_profile_id, "{}", timestamp, timestamp),
+    )
+    other_job_id = "other-job-sup"
+    conn.execute(
+        "INSERT INTO jobs(id,title,company,status,content_hash,provenance_state,"
+        "first_seen,last_seen,last_verified,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+        (other_job_id, "Dev", "Co", "open", "hash-other", "verified", timestamp, timestamp, timestamp, timestamp, timestamp),
+    )
+    conn.commit()
+
+    # Base draft to supersede
+    doc_original = repo.create_document_draft(
+        CreateDocumentDraftRequest(
+            profile_id=profile_id,
+            job_id=job_id,
+            document_type=DocumentType.resume,
+            generation_mode=GenerationMode.deterministic,
+            source_profile_hash="ph1",
+            source_job_hash="jh1",
+            title="Original Resume",
+            plain_text="Text 1",
+        )
+    )
+    assert doc_original.state == DocumentState.draft
+
+    # 1. Superseding with wrong profile -> FAIL
+    with pytest.raises(ValueError, match="lineage mismatch"):
+        repo.create_document_draft(
+            CreateDocumentDraftRequest(
+                profile_id=other_profile_id,
+                job_id=job_id,
+                document_type=DocumentType.resume,
+                generation_mode=GenerationMode.deterministic,
+                source_profile_hash="ph",
+                source_job_hash="jh",
+                title="Cross-profile supersede",
+                plain_text="Text",
+                supersedes_document_id=doc_original.id,
+            )
+        )
+
+    # 2. Superseding with wrong job -> FAIL
+    with pytest.raises(ValueError, match="lineage mismatch"):
+        repo.create_document_draft(
+            CreateDocumentDraftRequest(
+                profile_id=profile_id,
+                job_id=other_job_id,
+                document_type=DocumentType.resume,
+                generation_mode=GenerationMode.deterministic,
+                source_profile_hash="ph",
+                source_job_hash="jh",
+                title="Cross-job supersede",
+                plain_text="Text",
+                supersedes_document_id=doc_original.id,
+            )
+        )
+
+    # 3. Superseding with wrong document_type -> FAIL
+    with pytest.raises(ValueError, match="lineage mismatch"):
+        repo.create_document_draft(
+            CreateDocumentDraftRequest(
+                profile_id=profile_id,
+                job_id=job_id,
+                document_type=DocumentType.cover_letter,
+                generation_mode=GenerationMode.deterministic,
+                source_profile_hash="ph",
+                source_job_hash="jh",
+                title="Cross-type supersede",
+                plain_text="Text",
+                supersedes_document_id=doc_original.id,
+            )
+        )
+
+    # 4. Nonexistent document to supersede -> FAIL
+    with pytest.raises(NotFoundError, match="Document to supersede nonexistent-doc-999 not found"):
+        repo.create_document_draft(
+            CreateDocumentDraftRequest(
+                profile_id=profile_id,
+                job_id=job_id,
+                document_type=DocumentType.resume,
+                generation_mode=GenerationMode.deterministic,
+                source_profile_hash="ph",
+                source_job_hash="jh",
+                title="Supersede Nonexistent",
+                plain_text="Text",
+                supersedes_document_id="nonexistent-doc-999",
+            )
+        )
+
+    # 5. Rollback / State Integrity:
+    # If the new draft fails validation (e.g. invalid claim citing pending fact),
+    # the original document MUST NOT be marked superseded!
+    with pytest.raises(ValueError, match="has review_state 'pending'"):
+        repo.create_document_draft(
+            CreateDocumentDraftRequest(
+                profile_id=profile_id,
+                job_id=job_id,
+                document_type=DocumentType.resume,
+                generation_mode=GenerationMode.deterministic,
+                source_profile_hash="ph",
+                source_job_hash="jh",
+                title="Failing Successor Draft",
+                plain_text="Text",
+                supersedes_document_id=doc_original.id,
+                claims=[
+                    {
+                        "generated_text": "Failing claim citing pending fact",
+                        "transformation_type": "extract",
+                        "evidence": [{"kind": EvidenceKind.confirmed_fact.value, "source_id": fact_pending_id}],
+                        "validation_state": ClaimValidationState.verified.value,
+                    }
+                ],
+            )
+        )
+
+    # Crucial assertion: original document state remained unchanged (still draft, NOT superseded)
+    doc_original_reloaded = repo.get_document(doc_original.id)
+    assert doc_original_reloaded.state == DocumentState.draft
+
+    # 6. Valid successor draft passes and updates original to superseded
+    doc_successor = repo.create_document_draft(
+        CreateDocumentDraftRequest(
+            profile_id=profile_id,
+            job_id=job_id,
+            document_type=DocumentType.resume,
+            generation_mode=GenerationMode.deterministic,
+            source_profile_hash="ph2",
+            source_job_hash="jh2",
+            title="Valid Successor",
+            plain_text="Text 2",
+            supersedes_document_id=doc_original.id,
+            claims=[
+                {
+                    "generated_text": "Valid claim citing confirmed fact",
+                    "transformation_type": "extract",
+                    "evidence": [{"kind": EvidenceKind.confirmed_fact.value, "source_id": fact_confirmed_id}],
+                    "validation_state": ClaimValidationState.verified.value,
+                }
+            ],
+        )
+    )
+    assert doc_successor.supersedes_document_id == doc_original.id
+    assert repo.get_document(doc_original.id).state == DocumentState.superseded
+
+    # 7. supersede_document method validates lineage
+    doc_unrelated = repo.create_document_draft(
+        CreateDocumentDraftRequest(
+            profile_id=other_profile_id,
+            job_id=job_id,
+            document_type=DocumentType.resume,
+            generation_mode=GenerationMode.deterministic,
+            source_profile_hash="ph",
+            source_job_hash="jh",
+            title="Unrelated doc",
+            plain_text="Text",
+        )
+    )
+    with pytest.raises(ValueError, match="lineage mismatch"):
+        repo.supersede_document(doc_successor.id, doc_unrelated.id)

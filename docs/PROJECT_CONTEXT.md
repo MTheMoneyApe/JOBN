@@ -7,7 +7,7 @@
 - Last updated: 2026-11-28
 - Current mission: MISSION-05 — ATS Documents & Tailoring (Checkpoint B: Persistence Foundation)
 - Current branch: `feat/m05-ats-documents`
-- Current implementation commit: `3cdd2a8` (`feat(matching): integrate local matching workspace`)
+- Current implementation commit: `41e7e5a` (`feat(documents): add encrypted ATS document persistence`)
 - Context version: 4
 - Previous context version: 3
 - Last updated by: Antigravity
@@ -107,8 +107,8 @@ Local-first AI career agent for conventional employment, Web3 and freelance work
 
 ## Database State
 
-- Current Alembic revision: `0004`; migration persistence and the complete schema expectation pass.
-- Tables: existing M02/M03 tables plus M04 `embedding_models`, `profile_embeddings`, `job_embeddings`, `job_requirement_analyses`, `job_matches`.
+- Current Alembic revision: `0005`; migration persistence and the complete schema expectation pass.
+- Tables: existing M02/M03/M04 tables plus M05 `document_drafts`, `document_claims`, `document_diffs`, `document_exports`.
 - Encryption: SQLCipher using a 256-bit key derived by scrypt (`N=32768`, `r=8`, `p=1`) from local random key material and salt.
 - Invariants: foreign keys on; profile UUID unique; resume hash unique per profile; review-state check; dependent profile/match data cascades; deleted resume sources become null while source hash remains; deleting a job source removes only normalized jobs left with zero source references; legacy `vectors` remains unchanged.
 
@@ -178,7 +178,7 @@ curl http://127.0.0.1:11434/api/ps
 
 ## Current Mission Boundary
 
-MISSION-04 is merged into `main` (`3cdd2a8c6a3124c28c7f61a45d7a5b04aa318622`). MISSION-05 Checkpoint B implements only the persistence and domain foundation on `feat/m05-ats-documents`. Generation, export, API registration, and frontend integration are excluded at this checkpoint.
+MISSION-04 is merged into `main` (`3cdd2a8c6a3124c28c7f61a45d7a5b04aa318622`). MISSION-05 Checkpoint B implements only the persistence, domain foundation, and strict provenance/lineage integrity on `feat/m05-ats-documents`. Generation, export, API registration, and frontend integration are excluded at this checkpoint.
 
 ## Next Mission
 

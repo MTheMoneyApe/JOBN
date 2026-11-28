@@ -68,25 +68,41 @@ class DocumentRepository:
 
             if request.match_id:
                 match_row = conn.execute(
-                    "SELECT id FROM job_matches WHERE id=?",
+                    "SELECT id, profile_id, job_id FROM job_matches WHERE id=?",
                     (request.match_id,),
                 ).fetchone()
                 if not match_row:
                     raise NotFoundError(f"Match {request.match_id} not found")
+                if (
+                    match_row["profile_id"] != request.profile_id
+                    or match_row["job_id"] != request.job_id
+                ):
+                    raise ValueError(
+                        f"Match {request.match_id} belongs to profile '{match_row['profile_id']}' "
+                        f"and job '{match_row['job_id']}', which does not match document "
+                        f"profile '{request.profile_id}' and job '{request.job_id}'."
+                    )
 
             if request.supersedes_document_id:
                 sup_row = conn.execute(
-                    "SELECT id FROM document_drafts WHERE id=?",
+                    "SELECT id, profile_id, job_id, document_type, state FROM document_drafts WHERE id=?",
                     (request.supersedes_document_id,),
                 ).fetchone()
                 if not sup_row:
                     raise NotFoundError(
                         f"Document to supersede {request.supersedes_document_id} not found"
                     )
-                conn.execute(
-                    "UPDATE document_drafts SET state='superseded', updated_at=? WHERE id=?",
-                    (timestamp, request.supersedes_document_id),
-                )
+                if (
+                    sup_row["profile_id"] != request.profile_id
+                    or sup_row["job_id"] != request.job_id
+                    or sup_row["document_type"] != request.document_type.value
+                ):
+                    raise ValueError(
+                        f"Cannot supersede document {request.supersedes_document_id}: "
+                        f"lineage mismatch (expected profile '{request.profile_id}', job '{request.job_id}', "
+                        f"type '{request.document_type.value}'; got profile '{sup_row['profile_id']}', "
+                        f"job '{sup_row['job_id']}', type '{sup_row['document_type']}')."
+                    )
 
             conn.execute(
                 "INSERT INTO document_drafts("
@@ -118,13 +134,19 @@ class DocumentRepository:
             stored_claims: list[DocumentClaim] = []
             if request.claims:
                 stored_claims = self._store_claims_with_conn(
-                    conn, doc_id, request.claims, timestamp
+                    conn, doc_id, request.claims, timestamp, profile_id=request.profile_id
                 )
 
             stored_diffs: list[DocumentDiff] = []
             if request.diffs:
                 stored_diffs = self._store_diffs_with_conn(
                     conn, doc_id, request.diffs, timestamp
+                )
+
+            if request.supersedes_document_id:
+                conn.execute(
+                    "UPDATE document_drafts SET state='superseded', updated_at=? WHERE id=?",
+                    (timestamp, request.supersedes_document_id),
                 )
 
         return DocumentDraft(
@@ -156,6 +178,7 @@ class DocumentRepository:
         document_id: str,
         claims: list[DocumentClaim | dict[str, Any]],
         timestamp: str,
+        profile_id: str,
     ) -> list[DocumentClaim]:
         stored: list[DocumentClaim] = []
         for claim_item in claims:
@@ -182,29 +205,49 @@ class DocumentRepository:
             ]
 
             for ref in ev_refs:
-                if ref.kind == EvidenceKind.confirmed_fact and ref.source_id:
-                    fact_row = conn.execute(
-                        "SELECT review_state FROM resume_facts WHERE id=?",
-                        (ref.source_id,),
-                    ).fetchone()
-                    if fact_row:
-                        review_state = fact_row["review_state"]
-                        ref.metadata["review_state"] = review_state
-                        if (
-                            review_state != "confirmed"
-                            and val_state == ClaimValidationState.verified
-                        ):
+                if ref.kind == EvidenceKind.confirmed_fact:
+                    if not ref.source_id or not ref.source_id.strip():
+                        if val_state == ClaimValidationState.verified:
                             raise ValueError(
-                                f"Fact {ref.source_id} has review_state '{review_state}' "
-                                "and cannot be used as authoritative evidence for a verified claim."
+                                "Verified claim citing confirmed_fact must provide a non-empty source_id."
                             )
-                    elif (
-                        not ref.is_authoritative()
+                        continue
+                    fact_id = ref.source_id.strip()
+                    fact_row = conn.execute(
+                        "SELECT profile_id, review_state FROM resume_facts WHERE id=?",
+                        (fact_id,),
+                    ).fetchone()
+                    if not fact_row:
+                        if val_state == ClaimValidationState.verified:
+                            raise ValueError(
+                                f"Referenced fact '{fact_id}' does not exist and cannot support a verified claim."
+                            )
+                        continue
+                    if fact_row["profile_id"] != profile_id:
+                        if val_state == ClaimValidationState.verified:
+                            raise ValueError(
+                                f"Referenced fact '{fact_id}' belongs to profile '{fact_row['profile_id']}', "
+                                f"which does not match document profile '{profile_id}', and cannot support a verified claim."
+                            )
+                        continue
+                    review_state = fact_row["review_state"]
+                    # Database state is authoritative; never trust caller-provided review_state
+                    ref.metadata["review_state"] = review_state
+                    if (
+                        review_state != "confirmed"
                         and val_state == ClaimValidationState.verified
                     ):
                         raise ValueError(
-                            f"Non-authoritative fact evidence cannot support a verified claim: {ref.source_id}"
+                            f"Referenced fact '{fact_id}' has review_state '{review_state}' "
+                            "and cannot be used as authoritative evidence for a verified claim."
                         )
+                elif (
+                    val_state == ClaimValidationState.verified
+                    and not ref.is_authoritative()
+                ):
+                    raise ValueError(
+                        f"Non-authoritative evidence cannot support a verified claim: {ref.source_id}"
+                    )
 
             ev_json = json.dumps([r.model_dump(mode="json") for r in ev_refs])
             conn.execute(
@@ -308,11 +351,13 @@ class DocumentRepository:
         timestamp = now()
         with self.storage.transaction() as conn:
             doc_row = conn.execute(
-                "SELECT id FROM document_drafts WHERE id=?", (document_id,)
+                "SELECT id, profile_id FROM document_drafts WHERE id=?", (document_id,)
             ).fetchone()
             if not doc_row:
                 raise DocumentNotFoundError(f"Document {document_id} not found")
-            return self._store_claims_with_conn(conn, document_id, claims, timestamp)
+            return self._store_claims_with_conn(
+                conn, document_id, claims, timestamp, profile_id=doc_row["profile_id"]
+            )
 
     def store_structured_diffs(
         self, document_id: str, diffs: list[DocumentDiff | dict[str, Any]]
@@ -469,15 +514,29 @@ class DocumentRepository:
         timestamp = now()
         with self.storage.transaction() as conn:
             old_row = conn.execute(
-                "SELECT id FROM document_drafts WHERE id=?", (old_document_id,)
+                "SELECT id, profile_id, job_id, document_type FROM document_drafts WHERE id=?",
+                (old_document_id,),
             ).fetchone()
             if not old_row:
                 raise DocumentNotFoundError(f"Document {old_document_id} not found")
             new_row = conn.execute(
-                "SELECT id FROM document_drafts WHERE id=?", (new_document_id,)
+                "SELECT id, profile_id, job_id, document_type FROM document_drafts WHERE id=?",
+                (new_document_id,),
             ).fetchone()
             if not new_row:
                 raise DocumentNotFoundError(f"Document {new_document_id} not found")
+
+            if (
+                old_row["profile_id"] != new_row["profile_id"]
+                or old_row["job_id"] != new_row["job_id"]
+                or old_row["document_type"] != new_row["document_type"]
+            ):
+                raise ValueError(
+                    f"Cannot supersede document {old_document_id} with {new_document_id}: "
+                    f"lineage mismatch (expected profile '{old_row['profile_id']}', job '{old_row['job_id']}', "
+                    f"type '{old_row['document_type']}'; got profile '{new_row['profile_id']}', "
+                    f"job '{new_row['job_id']}', type '{new_row['document_type']}')."
+                )
 
             conn.execute(
                 "UPDATE document_drafts SET state='superseded', updated_at=? WHERE id=?",
