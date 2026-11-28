@@ -1,36 +1,383 @@
 import secrets
+from contextlib import asynccontextmanager
+from typing import Annotated
 
 import psutil
-from fastapi import FastAPI, Header, HTTPException
+from fastapi import Depends, FastAPI, File, Header, HTTPException, Response, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.trustedhost import TrustedHostMiddleware
+from fastapi.responses import JSONResponse
+from starlette.formparsers import MultiPartParser
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from .config import settings
+from .extraction import ExtractionError, extract_with_ollama, store_deterministic_facts
+from .models import (
+    ExtractRequest,
+    FactCreate,
+    FactResponse,
+    FactUpdate,
+    Preferences,
+    ProfileCreate,
+    ProfileUpdate,
+)
 from .ollama import OllamaClient
-from .storage import EncryptedStorage
+from .repository import DuplicateResumeError, NotFoundError, Repository
+from .resume_parser import ResumeValidationError, parse_resume
+from .storage import EncryptedStorage, StorageLockedError
 
-app = FastAPI(title="JOBN API", docs_url=None, redoc_url=None)
-app.add_middleware(CORSMiddleware, allow_origins=[settings.web_origin], allow_credentials=True, allow_methods=["GET"], allow_headers=["X-JOBN-Session"])
-storage, ollama, token = EncryptedStorage(settings.data_dir), OllamaClient(settings.ollama_url), secrets.token_urlsafe(32)
 
-@app.on_event("startup")
-def startup(): storage.unlock()
+class UploadTooLargeError(RuntimeError):
+    pass
 
-@app.on_event("shutdown")
-def shutdown(): storage.lock()
+
+class ResumeUploadLimitMiddleware:
+    def __init__(self, app: ASGIApp, max_body_bytes: int):
+        self.app = app
+        self.max_body_bytes = max_body_bytes
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        is_resume_upload = (
+            scope["type"] == "http"
+            and scope.get("method") == "POST"
+            and scope.get("path", "").endswith("/resumes/import")
+        )
+        if not is_resume_upload:
+            await self.app(scope, receive, send)
+            return
+
+        headers = dict(scope.get("headers", []))
+        declared_length = headers.get(b"content-length")
+        if (
+            declared_length
+            and declared_length.isdigit()
+            and int(declared_length) > self.max_body_bytes
+        ):
+            await self._reject(scope, receive, send)
+            return
+
+        received = 0
+
+        async def limited_receive():
+            nonlocal received
+            message = await receive()
+            if message["type"] == "http.request":
+                received += len(message.get("body", b""))
+                if received > self.max_body_bytes:
+                    raise UploadTooLargeError
+            return message
+
+        try:
+            await self.app(scope, limited_receive, send)
+        except UploadTooLargeError:
+            await self._reject(scope, receive, send)
+
+    @staticmethod
+    async def _reject(scope: Scope, receive: Receive, send: Send) -> None:
+        response = JSONResponse(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            content={
+                "error": {
+                    "code": "resume_too_large",
+                    "message": "Resume upload exceeds the configured request limit",
+                }
+            },
+        )
+        await response(scope, receive, send)
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    storage.unlock()
+    try:
+        yield
+    finally:
+        storage.lock()
+
+
+UPLOAD_BODY_LIMIT = settings.max_resume_bytes + 64 * 1024
+MultiPartParser.spool_max_size = UPLOAD_BODY_LIMIT
+app = FastAPI(title="JOBN API", docs_url=None, redoc_url=None, lifespan=lifespan)
+app.add_middleware(ResumeUploadLimitMiddleware, max_body_bytes=UPLOAD_BODY_LIMIT)
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"])
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[settings.web_origin],
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+    allow_headers=["Content-Type", "X-JOBN-Session", "X-JOBN-Confirm"],
+)
+storage, ollama, token = (
+    EncryptedStorage(settings.data_dir),
+    OllamaClient(settings.ollama_url),
+    secrets.token_urlsafe(32),
+)
+repository = Repository(storage)
+
 
 @app.get("/health")
-def health(): return {"status":"ok"}
+def health():
+    return {"status": "ok"}
+
 
 @app.get("/api/session")
-def session(): return {"token":token}
+def session():
+    return {"token": token}
+
+
+def require_session(x_jobn_session: str = Header(default="")) -> None:
+    if not secrets.compare_digest(x_jobn_session, token):
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid local session")
+
+
+def require_storage(_: Annotated[None, Depends(require_session)]) -> None:
+    if not storage.unlocked:
+        raise HTTPException(status.HTTP_423_LOCKED, "encrypted storage is locked")
+
+
+Secured = Annotated[None, Depends(require_storage)]
+
+
+def require_confirmation(value: str, expected: str) -> None:
+    if not secrets.compare_digest(value, expected):
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            f"explicit confirmation required: X-JOBN-Confirm: {expected}",
+        )
+
+
+@app.exception_handler(NotFoundError)
+async def not_found_handler(_request, exception: NotFoundError):
+    return _error_response(status.HTTP_404_NOT_FOUND, "not_found", str(exception))
+
+
+@app.exception_handler(DuplicateResumeError)
+async def duplicate_handler(_request, exception: DuplicateResumeError):
+    return _error_response(status.HTTP_409_CONFLICT, "duplicate_resume", str(exception))
+
+
+@app.exception_handler(ResumeValidationError)
+async def resume_validation_handler(_request, exception: ResumeValidationError):
+    return _error_response(status.HTTP_422_UNPROCESSABLE_ENTITY, "invalid_resume", str(exception))
+
+
+@app.exception_handler(StorageLockedError)
+async def locked_handler(_request, _exception: StorageLockedError):
+    return _error_response(status.HTTP_423_LOCKED, "storage_locked", "Encrypted storage is locked")
+
+
+def _error_response(status_code: int, code: str, message: str):
+    from fastapi.responses import JSONResponse
+
+    return JSONResponse(
+        status_code=status_code, content={"error": {"code": code, "message": message}}
+    )
+
 
 @app.get("/api/status")
-async def status(x_jobn_session: str = Header(default="")):
-    if not secrets.compare_digest(x_jobn_session, token): raise HTTPException(401, "invalid local session")
-    available = await ollama.available(); models = await ollama.models() if available else []
-    memory = psutil.virtual_memory(); blockers = []
-    if not storage.unlocked: blockers.append("encrypted storage locked")
-    if not available: blockers.append("Ollama unavailable")
+async def system_status(_: Annotated[None, Depends(require_session)]):
+    available = await ollama.available()
+    models = await ollama.models() if available else []
+    memory = psutil.virtual_memory()
+    blockers = []
+    if not storage.unlocked:
+        blockers.append("encrypted storage locked")
+    if not available:
+        blockers.append("Ollama unavailable")
     missing = [model for model in ("qwen3:1.7b", "nomic-embed-text:latest") if model not in models]
-    if missing: blockers.append("missing models: " + ", ".join(missing))
-    return {"backend":"ok","storage":{"encrypted":True,"unlocked":storage.unlocked,"vector_backend":"encrypted_blob_numpy"},"ollama":{"available":available,"models":models,"sequential":True},"hardware":{"ram_total_gib":round(memory.total/2**30,1),"ram_available_gib":round(memory.available/2**30,1)},"mode":settings.mode,"ready":not blockers,"blockers":blockers}
+    if missing:
+        blockers.append("missing models: " + ", ".join(missing))
+    return {
+        "backend": "ok",
+        "storage": {
+            "encrypted": True,
+            "unlocked": storage.unlocked,
+            "vector_backend": "encrypted_blob_numpy",
+        },
+        "ollama": {"available": available, "models": models, "sequential": True},
+        "hardware": {
+            "ram_total_gib": round(memory.total / 2**30, 1),
+            "ram_available_gib": round(memory.available / 2**30, 1),
+        },
+        "mode": settings.mode,
+        "ready": not blockers,
+        "blockers": blockers,
+    }
+
+
+@app.get("/api/v1/storage/status")
+def storage_status(_: Annotated[None, Depends(require_session)]):
+    return {"encrypted": True, "unlocked": storage.unlocked}
+
+
+@app.post("/api/v1/storage/lock")
+def lock_storage(_: Annotated[None, Depends(require_session)]):
+    storage.lock()
+    return {"encrypted": True, "unlocked": False}
+
+
+@app.post("/api/v1/storage/unlock")
+def unlock_storage(_: Annotated[None, Depends(require_session)]):
+    storage.unlock()
+    return {"encrypted": True, "unlocked": True}
+
+
+@app.get("/api/v1/profiles")
+def list_profiles(_: Secured):
+    return repository.list_profiles()
+
+
+@app.post("/api/v1/profiles", status_code=status.HTTP_201_CREATED)
+def create_profile(profile: ProfileCreate, _: Secured):
+    return repository.create_profile(profile)
+
+
+@app.get("/api/v1/profiles/{profile_id}")
+def get_profile(profile_id: str, _: Secured):
+    return repository.get_profile(profile_id)
+
+
+@app.patch("/api/v1/profiles/{profile_id}")
+def update_profile(profile_id: str, update: ProfileUpdate, _: Secured):
+    return repository.update_profile(profile_id, update)
+
+
+@app.delete("/api/v1/profiles/{profile_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_profile(
+    profile_id: str,
+    _: Secured,
+    x_jobn_confirm: str = Header(default=""),
+):
+    require_confirmation(x_jobn_confirm, "delete-profile")
+    repository.delete_profile(profile_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@app.get("/api/v1/profiles/{profile_id}/export")
+def export_profile(profile_id: str, _: Secured):
+    return repository.export_profile(profile_id)
+
+
+@app.get("/api/v1/profiles/{profile_id}/preferences")
+def get_preferences(profile_id: str, _: Secured):
+    return repository.get_preferences(profile_id)
+
+
+@app.put("/api/v1/profiles/{profile_id}/preferences")
+def put_preferences(profile_id: str, preferences: Preferences, _: Secured):
+    return repository.put_preferences(profile_id, preferences)
+
+
+@app.get("/api/v1/profiles/{profile_id}/resumes")
+def list_resumes(profile_id: str, _: Secured):
+    return repository.list_resumes(profile_id)
+
+
+@app.post(
+    "/api/v1/profiles/{profile_id}/resumes/import",
+    status_code=status.HTTP_201_CREATED,
+)
+async def import_resume(
+    profile_id: str,
+    _: Secured,
+    document: Annotated[UploadFile, File()],
+):
+    content = await document.read(settings.max_resume_bytes + 1)
+    parsed = parse_resume(content, document.filename, settings.max_resume_bytes)
+    return repository.create_resume(
+        profile_id,
+        parsed.file_name,
+        parsed.media_type,
+        parsed.sha256,
+        content,
+        parsed.text,
+        parsed.extractable,
+    )
+
+
+@app.get("/api/v1/resumes/{resume_id}")
+def get_resume(resume_id: str, _: Secured):
+    return repository.get_resume(resume_id)
+
+
+@app.post("/api/v1/resumes/{resume_id}/activate")
+def activate_resume(resume_id: str, _: Secured):
+    return repository.activate_resume(resume_id)
+
+
+@app.delete("/api/v1/resumes/{resume_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_resume(
+    resume_id: str,
+    _: Secured,
+    x_jobn_confirm: str = Header(default=""),
+):
+    require_confirmation(x_jobn_confirm, "delete-resume")
+    repository.delete_resume(resume_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@app.post("/api/v1/resumes/{resume_id}/extract", response_model=list[FactResponse])
+async def extract_resume(resume_id: str, request: ExtractRequest, _: Secured):
+    resume = repository.get_resume(resume_id)
+    if not resume.extractable:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY, "resume contains no extractable text"
+        )
+    if request.use_ai:
+        try:
+            return await extract_with_ollama(
+                repository,
+                ollama,
+                resume.profile_id,
+                resume.id,
+                resume.extracted_text,
+                settings.extraction_model,
+            )
+        except ExtractionError as exception:
+            raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, str(exception)) from exception
+    return store_deterministic_facts(
+        repository, resume.profile_id, resume.id, resume.extracted_text
+    )
+
+
+@app.get("/api/v1/profiles/{profile_id}/facts")
+def list_facts(profile_id: str, _: Secured):
+    return repository.list_facts(profile_id)
+
+
+@app.post(
+    "/api/v1/profiles/{profile_id}/facts",
+    status_code=status.HTTP_201_CREATED,
+)
+def create_fact(profile_id: str, fact: FactCreate, _: Secured):
+    return repository.create_fact(profile_id, fact)
+
+
+@app.patch("/api/v1/facts/{fact_id}")
+def update_fact(fact_id: str, update: FactUpdate, _: Secured):
+    return repository.update_fact(fact_id, update)
+
+
+@app.post("/api/v1/facts/{fact_id}/confirm")
+def confirm_fact(fact_id: str, _: Secured):
+    from .models import ReviewState
+
+    return repository.set_fact_state(fact_id, ReviewState.confirmed)
+
+
+@app.post("/api/v1/facts/{fact_id}/reject")
+def reject_fact(fact_id: str, _: Secured):
+    from .models import ReviewState
+
+    return repository.set_fact_state(fact_id, ReviewState.rejected)
+
+
+@app.delete("/api/v1/facts/{fact_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_fact(
+    fact_id: str,
+    _: Secured,
+    x_jobn_confirm: str = Header(default=""),
+):
+    require_confirmation(x_jobn_confirm, "delete-fact")
+    repository.delete_fact(fact_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
