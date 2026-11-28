@@ -3,6 +3,8 @@
 Date: 2026-11-28  
 Branch: `feat/m03-live-job-discovery`  
 Base: `c6e001285d33eb2eec2a62f6184b2100badc38e8`  
+Implementation commit: `d73c699`  
+Pull request: [#2](https://github.com/MTheMoneyApe/JOBN/pull/2) — open, not merged  
 Agent/model: Codex — GPT-5  
 Status: **PASS in Cloud with explicitly pending local/credential checks**
 

@@ -7,7 +7,7 @@
 - Last updated: 2026-11-28
 - Current mission: MISSION-03 — Live Job Discovery & Firecrawl (CLOUD IMPLEMENTED)
 - Current branch: `feat/m03-live-job-discovery`
-- Current commit: `feat(discovery): add live job sources and Firecrawl` (branch HEAD)
+- Current implementation commit: `d73c699` (`feat(discovery): add live job sources and Firecrawl`)
 - Context version: 3
 - Previous context version: 2.1
 - Last updated by: Codex — GPT-5
@@ -44,7 +44,7 @@ Local-first AI career agent for conventional employment, Web3 and freelance work
 
 - MISSION-01 — Foundation: PASS; branch `main`; final commit `ee74cc4`; PR not recorded. Monorepo, SQLCipher, local Ollama, frontend/API and Anchor foundation verified in Cloud. Windows behavior remains pending locally.
 - MISSION-02 — Profile, Resume & Encrypted Storage: implemented and Cloud-verified; implementation commit `dccb9ee`; PR [#1](https://github.com/MTheMoneyApe/JOBN/pull/1) was merged as `c6e0012`. Windows 11/WSL2 and target 8 GB hardware remain pending local verification.
-- MISSION-03 — Live Job Discovery & Firecrawl: Cloud-implemented and verified on `feat/m03-live-job-discovery`; real Greenhouse, Lever, Ashby and keyless Firecrawl requests passed. Superteam is `PENDING_CREDENTIAL_VERIFICATION`; PR pending creation at context-write time.
+- MISSION-03 — Live Job Discovery & Firecrawl: Cloud-implemented and verified on `feat/m03-live-job-discovery`; real Greenhouse, Lever, Ashby and keyless Firecrawl requests passed. Superteam is `PENDING_CREDENTIAL_VERIFICATION`; PR [#2](https://github.com/MTheMoneyApe/JOBN/pull/2) is open and unmerged.
 
 ## Working Components — PROTECTED
 
