@@ -1,6 +1,34 @@
-# JOBN — local-first AI Career Agent
+# JOBN — Local-first AI career agent
 
-JOBN mantiene el perfil profesional, los currículums y los hechos revisados en una base SQLCipher local. El uso básico no requiere wallet, pago, blockchain, cuenta externa ni un servicio comercial de IA.
+JOBN finds jobs, explains where you fit, and helps prepare evidence-backed applications that you review before sending.
+
+## Demo
+
+[Open the CloudScale scenario](https://jobn-career.juicyparsnip3.chatgpt.site/app/matches/?job=cloudscale) · [@jobn_ai](https://x.com/jobn_ai)
+
+The private web demo uses sample data. The local product keeps your profile and resumes on your device. JOBN prepares materials for your review. You submit the application yourself on the employer’s site.
+
+## Run locally
+
+Install the [requirements](#requisitos), follow the [reproducible installation](#instalación-reproducible), then run `UV_CACHE_DIR=/tmp/jobn-uv-cache ./scripts/start.sh`. Open `http://127.0.0.1:3000`. The local FastAPI health endpoint runs on `127.0.0.1:8000`. [Ollama](#ollama-opcional) is optional.
+
+## Architecture
+
+```mermaid
+flowchart TD
+    WEB["Next.js interface"] --> API["FastAPI on loopback"]
+    API --> DB["Encrypted SQLCipher workspace"]
+    API --> CORE["Deterministic evidence and scoring"]
+    API -.-> OLLAMA["Optional local Ollama"]
+    OLLAMA --> QWEN["Qwen 3 1.7B"]
+    OLLAMA --> NOMIC["nomic-embed-text"]
+```
+
+The core workflow remains usable without generative AI. When you approve an external search, only the search terms, location and remote preference are sent.
+
+## Solana and development status
+
+JOBN is exploring SOL or USDC as an optional way to pay for a one-time license. The hosted checkout is an interactive prototype. Career profiles, resumes and applications stay off-chain. See [project context](docs/PROJECT_CONTEXT.md) for the verified implementation status.
 
 ## Requisitos
 
