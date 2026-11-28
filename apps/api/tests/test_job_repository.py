@@ -1,4 +1,5 @@
 import pytest
+from sqlcipher3 import dbapi2 as sqlcipher
 
 from jobn_api.job_models import JobSourceCreate, JobSourceUpdate, NormalizedJob, SourceType
 from jobn_api.job_repository import JobRepository
@@ -60,6 +61,62 @@ def test_source_crud_rejects_secrets_and_enforces_foreign_keys(repository):
     repository.delete_source(created.id)
     with pytest.raises(NotFoundError):
         repository.get_source(created.id)
+
+
+def test_delete_single_source_removes_job_and_cascaded_reference(repository):
+    created = source(repository)
+    repository.ingest(created.id, [job()])
+
+    repository.delete_source(created.id)
+
+    assert repository.list_jobs() == []
+    with repository.storage.transaction() as connection:
+        assert connection.execute("SELECT count(*) FROM job_source_refs").fetchone()[0] == 0
+        assert connection.execute("SELECT count(*) FROM jobs").fetchone()[0] == 0
+        assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
+
+
+def test_delete_source_preserves_shared_job_until_last_reference(repository):
+    first = source(repository)
+    second = source(repository, SourceType.lever, "lever")
+    repository.ingest(first.id, [job("first")])
+    repository.ingest(second.id, [job("second")])
+
+    repository.delete_source(first.id)
+
+    jobs = repository.list_jobs()
+    assert len(jobs) == 1
+    with repository.storage.transaction() as connection:
+        refs = connection.execute(
+            "SELECT source_id,is_active FROM job_source_refs"
+        ).fetchall()
+    assert [(row["source_id"], row["is_active"]) for row in refs] == [(second.id, 1)]
+
+    repository.delete_source(second.id)
+
+    assert repository.list_jobs() == []
+    with repository.storage.transaction() as connection:
+        assert connection.execute("SELECT count(*) FROM job_source_refs").fetchone()[0] == 0
+        assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
+
+
+def test_delete_source_rolls_back_source_and_refs_if_orphan_cleanup_fails(repository):
+    created = source(repository)
+    repository.ingest(created.id, [job()])
+    with repository.storage.transaction() as connection:
+        connection.execute(
+            "CREATE TRIGGER reject_job_delete BEFORE DELETE ON jobs "
+            "BEGIN SELECT RAISE(ABORT, 'forced cleanup failure'); END"
+        )
+
+    with pytest.raises(sqlcipher.IntegrityError, match="forced cleanup failure"):
+        repository.delete_source(created.id)
+
+    assert repository.get_source(created.id).id == created.id
+    assert len(repository.list_jobs()) == 1
+    with repository.storage.transaction() as connection:
+        assert connection.execute("SELECT count(*) FROM job_source_refs").fetchone()[0] == 1
+        assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
 
 
 def test_sync_run_lifecycle(repository):

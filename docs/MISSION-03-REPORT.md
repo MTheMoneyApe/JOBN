@@ -18,6 +18,8 @@ Status: **PASS in Cloud with explicitly pending local/credential checks**
 - Firecrawl v2 Search adapter using only explicit query, location, remote choice and limit.
 - Authenticated/unlocked `/api/v1` source, sync, discovery, job filter/detail and sync-run routes.
 - Jobs workspace with source health, local filters, provenance, original/apply links, explicit Firecrawl disclosure and visible failures.
+- Transactional source deletion removes normalized jobs only when their final provenance
+  reference is removed; shared multi-source jobs remain until their last source is deleted.
 
 ## Real read-only evidence
 
@@ -54,7 +56,7 @@ ESLint: PASS
 Next.js 15.5.9 production build: PASS
 Routes: /, /_not-found, /jobs
 Ruff: All checks passed!
-Python: 38 passed, 2 skipped, 1 warning in 5.61s
+Python: 41 passed, 2 skipped, 1 warning in 6.26s
 Cargo check: PASS
 anchor-cli 0.32.1
 Anchor build/test: PASS
@@ -77,13 +79,16 @@ GET http://127.0.0.1:3000/jobs     200
 Focused real SQLCipher repository result:
 
 ```text
-8 passed in 2.25s
+11 passed in 2.74s
 ```
 
 It covers source CRUD, sync runs, real insertion/update SQL, deterministic dedupe,
 multi-source references, filters, zero-result disappearance, close/reopen behavior and
-transaction rollback. The encrypted storage suite still proves ordinary SQLite cannot
-read the database.
+transaction rollback. It also covers single-source orphan removal, preservation of a
+shared job after the first source deletion, final removal after the second deletion, and
+rollback of the source/ref cascade when orphan cleanup fails. `PRAGMA foreign_key_check`
+remains empty. The encrypted storage suite still proves ordinary SQLite cannot read the
+database.
 
 ## Acceptance matrix
 

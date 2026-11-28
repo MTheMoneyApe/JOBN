@@ -99,6 +99,10 @@ class JobRepository:
         with self.storage.transaction() as connection:
             if connection.execute("DELETE FROM job_sources WHERE id=?", (source_id,)).rowcount != 1:
                 raise NotFoundError("Job source not found")
+            connection.execute(
+                "DELETE FROM jobs WHERE NOT EXISTS("
+                "SELECT 1 FROM job_source_refs WHERE job_source_refs.job_id=jobs.id)"
+            )
 
     def start_run(self, source_id: str | None) -> str:
         run_id = str(uuid.uuid4())

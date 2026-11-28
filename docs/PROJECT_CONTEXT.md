@@ -74,8 +74,8 @@ Local-first AI career agent for conventional employment, Web3 and freelance work
   - Evidence: typecheck, ESLint, production build and HTTP smoke pass.
 - Live job discovery
   - Files: `job_models.py`, `job_adapters.py`, `job_repository.py`, `job_discovery.py`, Alembic `0003`, `/jobs`.
-  - Stable interface: normalized encrypted jobs; deterministic source-ID/canonical-URL dedupe; active-reference freshness; bounded concurrency/retries; explicit external search.
-  - Evidence: real public ATS and Firecrawl requests, 17 focused adapter/service/repository tests, authenticated API tests and production UI build.
+  - Stable interface: normalized encrypted jobs; deterministic source-ID/canonical-URL dedupe; active-reference freshness; orphan-free transactional source deletion; bounded concurrency/retries; explicit external search.
+  - Evidence: real public ATS and Firecrawl requests, 20 focused adapter/service/repository tests, authenticated API tests and production UI build.
 - Service lifecycle and Anchor workspace
   - Files: `scripts`, `Anchor.toml`, root `Cargo.toml`, `programs/license-registry`.
   - Stable interface: JOBN-managed loopback processes; Anchor 0.32.1; localnet only; no Mainnet deployment.
@@ -102,7 +102,7 @@ Local-first AI career agent for conventional employment, Web3 and freelance work
 - Current Alembic revision: `0003` on the M03 checkpoint branch.
 - Tables: existing M02 tables plus M03 `job_sources`, `jobs`, `job_source_refs`, `job_sync_runs`.
 - Encryption: SQLCipher using a 256-bit key derived by scrypt (`N=32768`, `r=8`, `p=1`) from local random key material and salt.
-- Invariants: foreign keys on; profile UUID unique; resume hash unique per profile; review-state check; dependent profile data cascades; deleted resume sources become null while source hash remains.
+- Invariants: foreign keys on; profile UUID unique; resume hash unique per profile; review-state check; dependent profile data cascades; deleted resume sources become null while source hash remains; deleting a job source removes only normalized jobs left with zero source references.
 
 ## Security Invariants
 
@@ -134,8 +134,8 @@ curl http://127.0.0.1:11434/api/ps
 | Area | Status | Evidence |
 |---|---|---|
 | Frontend typecheck/lint/build | PASS | Next.js production build; `/jobs` 3.46 kB, 109 kB first load |
-| Python lint/tests | PASS | Ruff PASS; `38 passed, 2 skipped, 1 warning in 5.61s` |
-| SQLCipher/migrations/restart | PASS | Alembic `0003`; ordinary SQLite rejection; real job CRUD/reconciliation/rollback |
+| Python lint/tests | PASS | Ruff PASS; `41 passed, 2 skipped, 1 warning in 6.26s` |
+| SQLCipher/migrations/restart | PASS | Alembic `0003`; ordinary SQLite rejection; real job CRUD/reconciliation/source-deletion rollback |
 | Live Greenhouse/Lever/Ashby | PASS | 500/4/500 normalized from public read-only endpoints |
 | Firecrawl v2 Search | PASS | keyless HTTP 200; 3 normalized; exact privacy-boundary test |
 | Superteam Agent API | PENDING_CREDENTIAL_VERIFICATION | authorized key absent; no fake request or registration |
