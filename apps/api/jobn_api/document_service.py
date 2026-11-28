@@ -1,5 +1,13 @@
 import uuid
 
+from .document_assisted import (
+    AssistedDraftSaveResult,
+    AssistedGenerationResult,
+    AssistedProposalRejectedError,
+    apply_assisted_cover_letter_proposal,
+    apply_assisted_resume_proposal,
+    extract_baseline_professional_content,
+)
 from .document_evidence import (
     CandidateEvidenceSnapshot,
     JobRequirementsSnapshot,
@@ -16,6 +24,7 @@ from .document_generator import (
     DeterministicCoverLetterGenerator,
     DeterministicResumeGenerator,
     GeneratedDocumentOutput,
+    deterministic_id,
 )
 from .document_models import (
     CreateDocumentDraftRequest,
@@ -32,13 +41,22 @@ from .document_validation import (
     DocumentValidationResult,
     DocumentValidator,
 )
+from .local_document_client import (
+    AssistedCoverLetterProposal,
+    AssistedResumeProposal,
+    LocalDocumentClient,
+    LocalDocumentClientError,
+    build_assisted_document_prompt,
+    build_minimized_evidence_payload,
+)
 from .storage import EncryptedStorage
 
 
 class DocumentService:
     """
-    Coordinates evidence collection, deterministic generation, strict validation,
-    transactional persistence, and safe in-memory export for ATS resumes and cover letters.
+    Coordinates evidence collection, deterministic generation, optional local Qwen
+    wording assistance, strict validation, transactional persistence, and safe
+    in-memory export for ATS resumes and cover letters.
     """
 
     def __init__(
@@ -47,11 +65,13 @@ class DocumentService:
         repository: DocumentRepository | None = None,
         validator: DocumentValidator | None = None,
         exporter: DocumentExporter | None = None,
+        local_client: LocalDocumentClient | None = None,
     ):
         self.storage = storage
         self.repository = repository or DocumentRepository(storage)
         self.validator = validator or DocumentValidator()
         self.exporter = exporter or DocumentExporter()
+        self.local_client = local_client
 
     def generate_draft_proposal(
         self,
@@ -157,6 +177,221 @@ class DocumentService:
 
         # Persist through repository transaction
         return self.repository.create_document_draft(request, draft_id=resolved_draft_id)
+
+    async def generate_assisted_proposal(
+        self,
+        profile_id: str,
+        job_id: str,
+        document_type: DocumentType | str,
+        draft_id: str | None = None,
+        local_client: LocalDocumentClient | None = None,
+    ) -> AssistedGenerationResult:
+        """
+        Optional local Qwen wording assistance layered on top of the deterministic baseline.
+
+        Always produces a validated deterministic baseline first. If local Qwen is
+        unavailable, times out, returns malformed JSON/schema, cites unknown evidence IDs,
+        or fails anti-hallucination / DocumentValidator checks, falls back cleanly to the
+        deterministic baseline with `generation_mode = deterministic`.
+        """
+        if isinstance(document_type, str):
+            document_type = DocumentType(document_type)
+
+        doc_id = draft_id or deterministic_id(
+            f"{profile_id}:{job_id}", document_type.value
+        )
+
+        # 1. Deterministic baseline is always generated and validated first
+        (
+            baseline,
+            cand_snapshot,
+            job_snapshot,
+            baseline_val,
+        ) = self.generate_draft_proposal(
+            profile_id=profile_id,
+            job_id=job_id,
+            document_type=document_type,
+            draft_id=doc_id,
+        )
+        allowed_claims = build_allowed_claims(cand_snapshot)
+
+        client = local_client or self.local_client or LocalDocumentClient()
+
+        # 2. Check model availability via /api/tags (never auto-pulls models)
+        if not await client.is_model_available():
+            return AssistedGenerationResult(
+                output=baseline,
+                candidate_snapshot=cand_snapshot,
+                job_snapshot=job_snapshot,
+                validation_result=baseline_val,
+                generation_mode=GenerationMode.deterministic,
+                status="deterministic_fallback",
+                fallback_reason="model_unavailable",
+                model_name=client.model,
+            )
+
+        # 3. Build minimized professional evidence set (no PII) & untrusted-job prompt
+        evidence_entries = build_minimized_evidence_payload(cand_snapshot)
+        supplied_evidence_ids = {entry.evidence_id for entry in evidence_entries}
+        baseline_professional = extract_baseline_professional_content(
+            document_type, baseline
+        )
+        prompt = build_assisted_document_prompt(
+            document_type=document_type,
+            evidence_entries=evidence_entries,
+            baseline_professional_content=baseline_professional,
+            job_title=job_snapshot.title,
+            job_company=job_snapshot.company,
+            job_description=job_snapshot.description,
+            matched_skills=job_snapshot.matched_skills,
+            skill_gaps=job_snapshot.skill_gaps,
+        )
+
+        # 4. Run bounded sequential inference inside shared LOCAL_MODEL_LOCK
+        try:
+            proposal = await client.propose_wording(
+                document_type=document_type,
+                prompt=prompt,
+            )
+        except LocalDocumentClientError as exc:
+            return AssistedGenerationResult(
+                output=baseline,
+                candidate_snapshot=cand_snapshot,
+                job_snapshot=job_snapshot,
+                validation_result=baseline_val,
+                generation_mode=GenerationMode.deterministic,
+                status="deterministic_fallback",
+                fallback_reason=exc.reason_code,
+                model_name=client.model,
+                validation_errors=[str(exc)],
+            )
+
+        # 5. Resolve evidence IDs, merge onto baseline, audit prose, and run DocumentValidator
+        try:
+            if document_type == DocumentType.resume:
+                if not isinstance(proposal, AssistedResumeProposal):
+                    raise AssistedProposalRejectedError(
+                        "Expected AssistedResumeProposal for resume document",
+                        reason_code="invalid_schema",
+                    )
+                assisted_output, assisted_val = apply_assisted_resume_proposal(
+                    proposal=proposal,
+                    baseline=baseline,
+                    snapshot=cand_snapshot,
+                    job=job_snapshot,
+                    allowed_claims=allowed_claims,
+                    supplied_evidence_ids=supplied_evidence_ids,
+                    validator=self.validator,
+                    doc_id=doc_id,
+                )
+            elif document_type == DocumentType.cover_letter:
+                if not isinstance(proposal, AssistedCoverLetterProposal):
+                    raise AssistedProposalRejectedError(
+                        "Expected AssistedCoverLetterProposal for cover letter document",
+                        reason_code="invalid_schema",
+                    )
+                assisted_output, assisted_val = apply_assisted_cover_letter_proposal(
+                    proposal=proposal,
+                    baseline=baseline,
+                    snapshot=cand_snapshot,
+                    job=job_snapshot,
+                    allowed_claims=allowed_claims,
+                    supplied_evidence_ids=supplied_evidence_ids,
+                    validator=self.validator,
+                    doc_id=doc_id,
+                )
+            else:
+                raise AssistedProposalRejectedError(
+                    f"Unsupported document type: {document_type}",
+                    reason_code="invalid_schema",
+                )
+        except AssistedProposalRejectedError as exc:
+            return AssistedGenerationResult(
+                output=baseline,
+                candidate_snapshot=cand_snapshot,
+                job_snapshot=job_snapshot,
+                validation_result=baseline_val,
+                generation_mode=GenerationMode.deterministic,
+                status="deterministic_fallback",
+                fallback_reason=exc.reason_code,
+                model_name=client.model,
+                validation_errors=exc.errors,
+            )
+
+        return AssistedGenerationResult(
+            output=assisted_output,
+            candidate_snapshot=cand_snapshot,
+            job_snapshot=job_snapshot,
+            validation_result=assisted_val,
+            generation_mode=GenerationMode.assisted,
+            status="assisted_success",
+            fallback_reason=None,
+            model_name=client.model,
+        )
+
+    async def generate_and_save_assisted_draft(
+        self,
+        profile_id: str,
+        job_id: str,
+        document_type: DocumentType | str,
+        match_id: str | None = None,
+        supersedes_document_id: str | None = None,
+        draft_id: str | None = None,
+        local_client: LocalDocumentClient | None = None,
+    ) -> AssistedDraftSaveResult:
+        """
+        Generate an optionally assisted draft (falling back cleanly to deterministic
+        when Qwen is unavailable or invalid) and persist it in `DocumentState.draft`.
+
+        Human approval is ALWAYS required before export; never auto-approves.
+        """
+        if isinstance(document_type, str):
+            document_type = DocumentType(document_type)
+
+        resolved_draft_id = draft_id or str(uuid.uuid4())
+        assisted_res = await self.generate_assisted_proposal(
+            profile_id=profile_id,
+            job_id=job_id,
+            document_type=document_type,
+            draft_id=resolved_draft_id,
+            local_client=local_client,
+        )
+
+        if not assisted_res.validation_result.is_valid:
+            err_summary = "; ".join(assisted_res.validation_result.errors)
+            raise DocumentValidationError(
+                f"Generated document failed strict validation: {err_summary}",
+                result=assisted_res.validation_result,
+            )
+
+        request = CreateDocumentDraftRequest(
+            profile_id=profile_id,
+            job_id=job_id,
+            match_id=match_id or assisted_res.job_snapshot.match_id,
+            document_type=document_type,
+            generation_mode=assisted_res.generation_mode,
+            source_profile_hash=assisted_res.candidate_snapshot.source_profile_hash,
+            source_job_hash=assisted_res.job_snapshot.source_job_hash,
+            algorithm_version="m05-v1",
+            title=assisted_res.output.title,
+            content_json=assisted_res.output.content_json,
+            plain_text=assisted_res.output.plain_text,
+            supersedes_document_id=supersedes_document_id,
+            claims=[c.model_dump(mode="json") for c in assisted_res.output.claims],
+            diffs=[d.model_dump(mode="json") for d in assisted_res.output.diffs],
+        )
+
+        saved_draft = self.repository.create_document_draft(
+            request, draft_id=resolved_draft_id
+        )
+        return AssistedDraftSaveResult(
+            draft=saved_draft,
+            generation_mode=assisted_res.generation_mode,
+            status=assisted_res.status,
+            fallback_reason=assisted_res.fallback_reason,
+            model_name=assisted_res.model_name,
+            validation_errors=assisted_res.validation_errors,
+        )
 
     def get_document(self, document_id: str) -> DocumentDraft:
         return self.repository.get_document(document_id)

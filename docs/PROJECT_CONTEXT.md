@@ -5,9 +5,9 @@
 - Project: JOBN
 - Repository: MTheMoneyApe/JOBN
 - Last updated: 2026-11-28
-- Current mission: MISSION-05 — ATS Documents & Tailoring (Checkpoint D: Safe Local TXT & ATS-Friendly DOCX Export)
+- Current mission: MISSION-05 — ATS Documents & Tailoring (Checkpoint E: Optional Local Qwen Wording Assistance)
 - Current branch: `feat/m05-ats-documents`
-- Current implementation commit: `feat(documents): add safe ATS document exports` (base Checkpoint C: `5e11ec05fe6c339f45ee99147e020c2843d41b9a`)
+- Current implementation commit: `feat(documents): add optional local qwen assistance` (base Checkpoint D: `ac283fb47e49fd23f90f8d04f8362772e96a1550`)
 - Context version: 5
 - Previous context version: 4
 - Last updated by: Antigravity
@@ -29,7 +29,7 @@ Local-first AI career agent for conventional employment, Web3 and freelance work
 - IMPLEMENTED: existing Rust/Anchor localnet workspace; no new Solana functionality and no deployment.
 - IMPLEMENTED: encrypted M03 job repository, Greenhouse/Lever/Ashby/Superteam/Firecrawl adapters, bounded sync orchestration, authenticated discovery API and accessible Jobs workspace.
 - IMPLEMENTED: deterministic explainable M04 matching core, SQLCipher embedding/match persistence, loopback-only local-model clients, authenticated API routes and the `/matches` workspace.
-- IMPLEMENTED (M05 branch `feat/m05-ats-documents`, Checkpoints B–D): encrypted M05 ATS document persistence (`0005`), deterministic evidence-backed resume & cover-letter generation/validation core, and approval-gated in-memory UTF-8 TXT & single-column ATS-friendly DOCX export with exact byte SHA-256 metadata recording (PDF/JSON export explicitly unsupported; no disk writes; no API routes/UI/Qwen yet).
+- IMPLEMENTED (M05 branch `feat/m05-ats-documents`, Checkpoints B–E): encrypted M05 ATS document persistence (`0005`), deterministic evidence-backed resume & cover-letter generation/validation core, approval-gated in-memory UTF-8 TXT & single-column ATS-friendly DOCX export, and optional loopback-only local Qwen (`qwen3:1.7b`) wording assistance sharing M04's `LOCAL_MODEL_LOCK` with strict Pydantic/anti-hallucination validation and automatic deterministic fallback (no external/cloud AI; PDF/JSON export unsupported; no API routes, frontend UI, or M06 yet).
 
 ## Repository Map
 
@@ -143,7 +143,7 @@ curl http://127.0.0.1:11434/api/ps
 | Area | Status | Evidence |
 |---|---|---|
 | Frontend typecheck/lint/build | PASS | Next.js production build; `/matches` 2.78 kB, 108 kB first load |
-| Python lint/tests | PASS | Ruff PASS; `155 passed, 2 skipped, 1 warning in 100.68s` |
+| Python lint/tests | PASS | Ruff PASS; `198 passed, 3 skipped, 1 warning in 144.84s` |
 | SQLCipher/migrations/restart | PASS | Alembic `0005`; ordinary SQLite rejection; real M01–M05 migration/persistence/cascade coverage |
 | Live Greenhouse/Lever/Ashby | PASS | 500/4/500 normalized from public read-only endpoints |
 | Firecrawl v2 Search | PASS | keyless HTTP 200; 3 normalized; exact privacy-boundary test |
@@ -160,11 +160,13 @@ curl http://127.0.0.1:11434/api/ps
 | M04 focused integration tests | PASS | Ruff PASS; `40 passed, 1 warning in 7.42s` |
 | M04 SQLCipher `0003` → `0004` | PASS | M01/M02/M03 data and legacy vector BLOB survive; legacy DDL unchanged |
 | M04 real Ollama embeddings/Qwen | PENDING_LOCAL_VERIFICATION | Final smoke discovered local model tags, but no live M04 inference was executed or claimed |
-| Full Python verifier suite | PASS | `155 passed, 2 skipped, 1 warning in 100.68s`; frontend/Cargo/Anchor PASS |
+| Full Python verifier suite | PASS | `198 passed, 3 skipped, 1 warning in 144.84s`; frontend/Cargo/Anchor PASS |
 | M04 API/UI integration | PASS | Auth/423/OpenAPI regression tests and real-process HTTP smoke pass |
 | M05 persistence & integrity tests | PASS | `test_document_storage.py`: 15 passed in 25.20s (lineage, fact integrity, rollback, whitelist) |
 | M05 generation & validation tests | PASS | `test_document_generation.py`: 19 passed in 28.56s (determinism, validator, gaps, stability, atomicity, identity safety, wall-clock independence, strict evidence resolution) |
 | M05 export tests (Checkpoint D) | PASS | `test_document_export.py`: 54 passed in 29.09s (UTF-8 TXT, ATS-friendly DOCX resume & cover letter, approval gate, stale/superseded rejection, filename safety, OOXML macro/embed/external-rel safety, exact byte SHA-256 metadata, in-memory behavior, failure atomicity, PDF/JSON unsupported rejection) |
+| M05 assisted generation synthetic tests (Checkpoint E) | PASS | `test_document_assisted_generation.py`: 43 passed, 1 skipped in 34.06s (loopback-only URL, shared M04/M05 `LOCAL_MODEL_LOCK`, PII minimization, untrusted-job prompt isolation, strict JSON schema, evidence-ID resolution, 12 adversarial hallucination attacks, prompt injection neutralization, deterministic fallback, approval gate, TXT/DOCX export compatibility) |
+| M05 real local Ollama Qwen assistance | PENDING_LOCAL_VERIFICATION | Local Ollama daemon unreachable in Cloud VM (`127.0.0.1:11434`); opt-in `RUN_OLLAMA_INTEGRATION=1` test implemented and skipped |
 
 ## Known Issues
 
@@ -172,7 +174,7 @@ curl http://127.0.0.1:11434/api/ps
 - FastAPI TestClient emits one upstream Starlette/httpx deprecation warning; tests pass.
 - The current UI edits the core profile fields directly; all extended profile fields are supported by the validated API schema, while richer repeated-item editors can be added only in a later authorized refinement.
 - Firecrawl keyless availability is service-controlled; `JOBN_FIRECRAWL_API_KEY` remains supported when required.
-- M05 PDF export is intentionally unsupported at Checkpoint D (explicitly raises `UnsupportedExportFormatError`); only UTF-8 TXT and single-column ATS-friendly DOCX exports are implemented.
+- M05 PDF export is intentionally unsupported (explicitly raises `UnsupportedExportFormatError`); only UTF-8 TXT and single-column ATS-friendly DOCX exports are implemented.
 
 ## Pending Local Verification
 
@@ -180,11 +182,12 @@ curl http://127.0.0.1:11434/api/ps
 - Confirm Qwen3 inference speed, peak memory and empty `ollama ps` on the target 8 GB laptop.
 - Perform keyboard-only, mobile-device and screen-reader usability checks.
 - Run real `nomic-embed-text` and optional Qwen matching, unload/residency and performance checks on the target laptop.
+- Run live local `qwen3:1.7b` M05 assisted document generation (`RUN_OLLAMA_INTEGRATION=1`) and verify `/api/ps` model unload on a local machine with Ollama running.
 
 ## Current Mission Boundary
 
-MISSION-04 is merged into `main` (`3cdd2a8c6a3124c28c7f61a45d7a5b04aa318622`). MISSION-05 is NOT yet complete. On branch `feat/m05-ats-documents`, Checkpoints B, C, and D implement encrypted M05 persistence (`0005`), deterministic evidence-backed generation/validation, and approval-gated in-memory UTF-8 TXT & single-column ATS-friendly DOCX export (`document_export.py`, integrated in `document_service.py`). PDF export, assisted/Qwen generation, FastAPI router registration, frontend UI, and M06 behavior remain excluded at this checkpoint.
+MISSION-04 is merged into `main` (`3cdd2a8c6a3124c28c7f61a45d7a5b04aa318622`). MISSION-05 is NOT yet complete. On branch `feat/m05-ats-documents`, Checkpoints B, C, D, and E implement encrypted M05 persistence (`0005`), deterministic evidence-backed generation/validation, approval-gated in-memory UTF-8 TXT & single-column ATS-friendly DOCX export, and optional loopback-only local Qwen (`qwen3:1.7b`) wording assistance sharing M04's `LOCAL_MODEL_LOCK` with automatic deterministic fallback (no external/cloud AI). PDF export, FastAPI router registration, frontend UI, browser automation, and M06 behavior remain excluded at this checkpoint.
 
 ## Next Mission
 
-Complete Checkpoint D verification. Await explicit authorization before implementing assisted/Qwen generation, API routing, and frontend integration for MISSION-05.
+Complete Checkpoint E verification. Await explicit authorization before implementing API routing and frontend integration for MISSION-05.

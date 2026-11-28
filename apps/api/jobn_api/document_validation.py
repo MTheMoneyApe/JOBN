@@ -433,3 +433,312 @@ class DocumentValidator:
             is_valid=True,
             validation_state=ClaimValidationState.verified,
         )
+
+    def validate_assisted_prose(
+        self,
+        *,
+        text: str,
+        section: str,
+        allowed_claims: AllowedClaimSet,
+        snapshot: CandidateEvidenceSnapshot,
+        skill_gaps: list[str] | None = None,
+        job_title: str | None = None,
+        job_company: str | None = None,
+        job_description: str | None = None,
+        is_cover_letter: bool = False,
+        allowed_years_override: set[str] | None = None,
+    ) -> list[str]:
+        """
+        Deterministically audit LLM-proposed wording for hallucinated skills,
+        employers, seniority, years of experience, certifications, metrics,
+        altered dates, or unverified company claims.
+
+        Returns a list of error strings (empty list means prose passed).
+        """
+        errors: list[str] = []
+        if not text or not text.strip():
+            return errors
+
+        # Build authoritative candidate corpus (casefolded) from verified evidence only
+        corpus_parts: list[str] = [
+            snapshot.headline or "",
+            snapshot.summary or "",
+            *snapshot.technical_skills,
+            *snapshot.nontechnical_skills,
+            *allowed_claims.verified_statements,
+            *allowed_claims.employers.keys(),
+            *allowed_claims.titles.keys(),
+            *allowed_claims.certifications.keys(),
+            *allowed_claims.education_institutions.keys(),
+            *allowed_claims.education_credentials.keys(),
+            *allowed_claims.projects.keys(),
+            *allowed_claims.languages.keys(),
+        ]
+        for cert in snapshot.certifications:
+            corpus_parts.append(str(cert.get("name") or ""))
+            corpus_parts.append(str(cert.get("issuer") or ""))
+        for exp in snapshot.work_experience:
+            corpus_parts.append(str(exp.get("employer") or ""))
+            corpus_parts.append(str(exp.get("title") or ""))
+            corpus_parts.append(str(exp.get("description") or ""))
+        for proj in snapshot.projects:
+            corpus_parts.append(str(proj.get("name") or ""))
+            corpus_parts.append(str(proj.get("description") or ""))
+
+        allowed_corpus = " ".join(corpus_parts).casefold()
+        lower_text = text.casefold()
+
+        # For cover letters, strip exact targeting context (target job title & company)
+        # before auditing candidate seniority / employer claims so addressing the target
+        # role is allowed while claiming fake candidate seniority/employers is still caught.
+        candidate_audit_text = text
+        if is_cover_letter:
+            if job_title:
+                candidate_audit_text = re.sub(
+                    re.escape(job_title), "", candidate_audit_text, flags=re.IGNORECASE
+                )
+            if job_company:
+                candidate_audit_text = re.sub(
+                    re.escape(job_company), "", candidate_audit_text, flags=re.IGNORECASE
+                )
+        audit_lower = candidate_audit_text.casefold()
+
+        # 1. Skill-gap injection check (strictly forbidden)
+        for gap in skill_gaps or []:
+            gap_clean = gap.strip()
+            if not gap_clean:
+                continue
+            gap_pattern = rf"(?<![A-Za-z0-9_+#]){re.escape(gap_clean.casefold())}(?![A-Za-z0-9_+#])"
+            if re.search(gap_pattern, audit_lower):
+                errors.append(
+                    f"[{ValidationErrorCode.UNKNOWN_SKILL}] Assisted section '{section}' "
+                    f"introduced unverified skill gap '{gap_clean}'"
+                )
+
+        # 2. High-risk unverified technology/platform terms
+        for tech_term in ASSISTED_TRACKED_TECH_TERMS:
+            term_pattern = rf"(?<![A-Za-z0-9_+#]){re.escape(tech_term)}(?![A-Za-z0-9_+#])"
+            if (
+                re.search(term_pattern, audit_lower)
+                and tech_term not in allowed_claims.skills
+                and not re.search(term_pattern, allowed_corpus)
+            ):
+                errors.append(
+                    f"[{ValidationErrorCode.UNKNOWN_SKILL}] Assisted section '{section}' "
+                    f"introduced unverified technology '{tech_term}'"
+                )
+
+        # 3. Invented employer check (major employers + employment assertion patterns)
+        allowed_employer_set = set(allowed_claims.employers.keys())
+        for employer in ASSISTED_TRACKED_EMPLOYERS:
+            emp_pattern = rf"\b{re.escape(employer)}\b"
+            if (
+                re.search(emp_pattern, audit_lower)
+                and employer not in allowed_employer_set
+                and not re.search(emp_pattern, allowed_corpus)
+            ):
+                errors.append(
+                    f"[{ValidationErrorCode.UNKNOWN_EMPLOYER}] Assisted section '{section}' "
+                    f"introduced unverified employer '{employer}'"
+                )
+
+        for match in EMPLOYER_ASSERTION_PATTERN.finditer(candidate_audit_text):
+            claimed_org = match.group(1).strip()
+            norm_org = claimed_org.casefold()
+            if norm_org in _NON_EMPLOYER_STOPWORDS:
+                continue
+            if (
+                norm_org not in allowed_employer_set
+                and norm_org not in allowed_corpus
+            ):
+                errors.append(
+                    f"[{ValidationErrorCode.UNKNOWN_EMPLOYER}] Assisted section '{section}' "
+                    f"asserted unverified employer '{claimed_org}'"
+                )
+
+        # 4. Seniority inflation check (applies to summary, experience, and cover letter)
+        audit_words = set(re.findall(r"\b[a-z]+\b", audit_lower))
+        for kw in SENIORITY_KEYWORDS:
+            if " " in kw:
+                present_in_audit = kw in audit_lower
+                present_in_corpus = kw in allowed_corpus
+            else:
+                present_in_audit = kw in audit_words
+                present_in_corpus = bool(re.search(rf"\b{re.escape(kw)}\b", allowed_corpus))
+            if present_in_audit and not present_in_corpus:
+                errors.append(
+                    f"[{ValidationErrorCode.UNSUPPORTED_SENIORITY}] Assisted section '{section}' "
+                    f"introduced unsupported seniority '{kw}'"
+                )
+
+        # 5. Experience-year inflation / synthesized numeric years check
+        for pattern in EXPERIENCE_YEARS_PATTERNS:
+            for m in pattern.finditer(text):
+                phrase = m.group(0).strip().casefold()
+                if not any(phrase in stmt.casefold() for stmt in allowed_claims.verified_statements):
+                    errors.append(
+                        f"[{ValidationErrorCode.EXPERIENCE_INFLATION}] Assisted section '{section}' "
+                        f"introduced unverified experience duration '{m.group(0).strip()}'"
+                    )
+
+        # 6. Fake certification check
+        cert_matches = list(CERTIFICATION_ASSERTION_PATTERN.finditer(candidate_audit_text))
+        if cert_matches:
+            verified_cert_names = {
+                str(c.get("name") or "").strip().casefold()
+                for c in snapshot.certifications
+                if c.get("name")
+            }
+            for cm in cert_matches:
+                phrase = cm.group(0).strip().casefold()
+                if not verified_cert_names or (
+                    phrase not in allowed_corpus
+                    and not any(
+                        phrase in cname or cname in lower_text
+                        for cname in verified_cert_names
+                    )
+                ):
+                    errors.append(
+                        f"[{ValidationErrorCode.UNKNOWN_CERTIFICATION}] Assisted section '{section}' "
+                        f"introduced unverified certification '{cm.group(0).strip()}'"
+                    )
+
+        # 7. Altered or invented 4-digit years / dates check
+        if allowed_years_override is not None:
+            allowed_years = set(allowed_years_override)
+        else:
+            allowed_years = set()
+            for d in allowed_claims.dates:
+                allowed_years.update(YEAR_PATTERN.findall(d))
+            for stmt in allowed_claims.verified_statements:
+                allowed_years.update(YEAR_PATTERN.findall(stmt))
+            for cert in snapshot.certifications:
+                for val in cert.values():
+                    if isinstance(val, str):
+                        allowed_years.update(YEAR_PATTERN.findall(val))
+
+        for yr in YEAR_PATTERN.findall(text):
+            if yr not in allowed_years:
+                errors.append(
+                    f"[{ValidationErrorCode.DATE_MISMATCH}] Assisted section '{section}' "
+                    f"introduced unverified year '{yr}'"
+                )
+
+        # 8. Unsupported high-impact metrics ($, %, x)
+        for m in extract_metrics(text):
+            if m in allowed_claims.metrics or m in allowed_years:
+                continue
+            if (
+                PERCENT_PATTERN.search(m)
+                or CURRENCY_PATTERN.search(m)
+                or MULTIPLIER_PATTERN.search(m)
+            ):
+                errors.append(
+                    f"[{ValidationErrorCode.UNSUPPORTED_METRIC}] Assisted section '{section}' "
+                    f"introduced unsupported metric '{m}'"
+                )
+
+        # 9. Cover-letter invented company claims (funding, mission, products not in job text)
+        if is_cover_letter:
+            job_desc_lower = (job_description or "").casefold()
+            for comp_pat in UNVERIFIED_COMPANY_CLAIM_PATTERNS:
+                cm = comp_pat.search(text)
+                if cm and cm.group(0).strip().casefold() not in job_desc_lower:
+                    errors.append(
+                        f"[{ValidationErrorCode.UNSUPPORTED_COMPANY_CLAIM}] Assisted section "
+                        f"'{section}' introduced unverified company claim '{cm.group(0).strip()}'"
+                    )
+
+        return errors
+
+
+ASSISTED_TRACKED_TECH_TERMS: tuple[str, ...] = (
+    "kubernetes",
+    "k8s",
+    "aws",
+    "amazon web services",
+    "gcp",
+    "google cloud",
+    "azure",
+    "terraform",
+    "ansible",
+    "docker",
+    "solidity",
+    "ethereum",
+    "solana",
+    "rust",
+    "python",
+    "golang",
+    "java",
+    "c++",
+    "typescript",
+    "javascript",
+    "react",
+    "angular",
+    "vue",
+    "graphql",
+    "kafka",
+    "spark",
+    "snowflake",
+    "pytorch",
+    "tensorflow",
+    "postgresql",
+    "mysql",
+    "mongodb",
+    "redis",
+    "elasticsearch",
+    "linux",
+)
+
+ASSISTED_TRACKED_EMPLOYERS: tuple[str, ...] = (
+    "google",
+    "meta",
+    "facebook",
+    "amazon",
+    "apple",
+    "microsoft",
+    "netflix",
+    "openai",
+    "anthropic",
+    "stripe",
+    "uber",
+    "airbnb",
+    "tesla",
+    "nvidia",
+    "coinbase",
+    "oracle",
+    "salesforce",
+    "ibm",
+)
+
+EMPLOYER_ASSERTION_PATTERN = re.compile(
+    r"\b(?:worked at|employed at|employed by|previously at|formerly at|joined|founded)\s+"
+    r"([A-Z][A-Za-z0-9&.-]*(?:\s+[A-Z][A-Za-z0-9&.-]*)?)"
+)
+
+_NON_EMPLOYER_STOPWORDS: frozenset[str] = frozenset(
+    {"the", "a", "an", "my", "our", "your", "this", "that"}
+)
+
+EXPERIENCE_YEARS_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(
+        r"\b\d+\+?\s*years?(?:\s+of)?\s+(?:experience|building|developing|working|leading|engineering)\b",
+        re.IGNORECASE,
+    ),
+    re.compile(r"\bover\s+\d+\s+years?\b", re.IGNORECASE),
+    re.compile(r"\b\d+\+\s*years?\b", re.IGNORECASE),
+)
+
+CERTIFICATION_ASSERTION_PATTERN = re.compile(
+    r"\b(?:(?:aws|gcp|google cloud|azure|kubernetes|cisco|oracle|comptia)\s+certified(?:\s+[A-Za-z0-9-]+){0,4}"
+    r"|certified\s+[A-Z][A-Za-z0-9-]+(?:\s+[A-Z][A-Za-z0-9-]+){0,3}"
+    r"|cka|ckad|cks|cissp|pmp|ccna|aws\s+saa)\b",
+    re.IGNORECASE,
+)
+
+UNVERIFIED_COMPANY_CLAIM_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"\bseries\s+[a-f]\b", re.IGNORECASE),
+    re.compile(r"\braised\s+\$\s*\d+", re.IGNORECASE),
+    re.compile(r"\b(?:funding round|valuation|ipo|backed by)\b", re.IGNORECASE),
+    re.compile(r"\byour\s+(?:mission|flagship\s+product|recent\s+acquisition)\b", re.IGNORECASE),
+)
