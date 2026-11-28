@@ -483,8 +483,17 @@ class DocumentRepository:
             clauses.append("state=?")
             params.append(st)
 
-        query = f"SELECT id FROM document_drafts WHERE {' AND '.join(clauses)} ORDER BY created_at DESC"
+        query = (
+            f"SELECT id FROM document_drafts WHERE {' AND '.join(clauses)} "
+            "ORDER BY created_at DESC, rowid DESC"
+        )
         with self.storage.transaction() as conn:
+            profile_row = conn.execute(
+                "SELECT profile_uuid FROM profiles WHERE profile_uuid=?",
+                (profile_id,),
+            ).fetchone()
+            if not profile_row:
+                raise NotFoundError(f"Profile {profile_id} not found")
             rows = conn.execute(query, tuple(params)).fetchall()
 
         return [self.get_document(row["id"]) for row in rows]

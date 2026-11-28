@@ -52,6 +52,10 @@ from .local_document_client import (
 from .storage import EncryptedStorage
 
 
+class DocumentStateTransitionError(RuntimeError):
+    """Raised when an invalid document lifecycle state transition is requested."""
+
+
 class DocumentService:
     """
     Coordinates evidence collection, deterministic generation, optional local Qwen
@@ -396,10 +400,44 @@ class DocumentService:
     def get_document(self, document_id: str) -> DocumentDraft:
         return self.repository.get_document(document_id)
 
-    def list_documents_for_profile(self, profile_id: str) -> list[DocumentDraft]:
-        return self.repository.list_documents_for_profile(profile_id)
+    def list_documents_for_profile(
+        self,
+        profile_id: str,
+        *,
+        job_id: str | None = None,
+        document_type: str | DocumentType | None = None,
+        state: str | DocumentState | None = None,
+    ) -> list[DocumentDraft]:
+        return self.repository.list_documents_for_profile(
+            profile_id,
+            job_id=job_id,
+            document_type=document_type,
+            state=state,
+        )
 
     def approve_document(self, document_id: str) -> DocumentDraft:
+        """
+        Approve document wording only (never authorizes application submission or M06).
+
+        Performs staleness verification before approval and rejects stale or
+        superseded documents.
+        """
+        document = self.repository.get_document(document_id)
+        if document.state == DocumentState.superseded:
+            raise DocumentStateTransitionError(
+                "Superseded documents cannot be approved."
+            )
+        if document.state == DocumentState.stale:
+            raise DocumentStateTransitionError(
+                "Stale documents cannot be approved; generate a fresh draft instead."
+            )
+
+        staleness = self.check_staleness(document_id)
+        if staleness.is_stale:
+            raise DocumentStateTransitionError(
+                "Document is stale because source profile or job changed; approval rejected."
+            )
+
         return self.repository.approve_document(document_id)
 
     def check_staleness(self, document_id: str) -> StalenessCheckResult:
