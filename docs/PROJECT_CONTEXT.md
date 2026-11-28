@@ -5,9 +5,9 @@
 - Project: JOBN
 - Repository: MTheMoneyApe/JOBN
 - Last updated: 2026-11-28
-- Current mission: MISSION-05 — ATS Documents & Tailoring (Checkpoint C: Deterministic Generation & Validation Hardening)
+- Current mission: MISSION-05 — ATS Documents & Tailoring (Checkpoint D: Safe Local TXT & ATS-Friendly DOCX Export)
 - Current branch: `feat/m05-ats-documents`
-- Current implementation commit: `fix(documents): harden deterministic claim provenance`
+- Current implementation commit: `feat(documents): add safe ATS document exports` (base Checkpoint C: `5e11ec05fe6c339f45ee99147e020c2843d41b9a`)
 - Context version: 5
 - Previous context version: 4
 - Last updated by: Antigravity
@@ -21,7 +21,7 @@ Local-first AI career agent for conventional employment, Web3 and freelance work
 
 - IMPLEMENTED: accessible responsive Next.js App Router onboarding connected to the local API.
 - IMPLEMENTED: FastAPI/Pydantic API bound to `127.0.0.1`, restricted CORS, trusted local hosts and ephemeral session header.
-- IMPLEMENTED: SQLCipher database with scrypt-derived key, Alembic revisions through `0004`, foreign keys and transactional repositories.
+- IMPLEMENTED: SQLCipher database with scrypt-derived key, Alembic revisions through `0005` on branch `feat/m05-ats-documents`, foreign keys and transactional repositories.
 - IMPLEMENTED: encrypted professional profiles, preferences, original resumes, extracted text, skills and traceable facts with pending/confirmed/rejected review.
 - IMPLEMENTED: in-memory PDF/DOCX validation and parsing, SHA-256 duplicate detection, compressed-document defenses and upload body limits.
 - IMPLEMENTED: deterministic extraction plus optional local Ollama structured extraction, exclusive request sequencing and model unload.
@@ -29,6 +29,7 @@ Local-first AI career agent for conventional employment, Web3 and freelance work
 - IMPLEMENTED: existing Rust/Anchor localnet workspace; no new Solana functionality and no deployment.
 - IMPLEMENTED: encrypted M03 job repository, Greenhouse/Lever/Ashby/Superteam/Firecrawl adapters, bounded sync orchestration, authenticated discovery API and accessible Jobs workspace.
 - IMPLEMENTED: deterministic explainable M04 matching core, SQLCipher embedding/match persistence, loopback-only local-model clients, authenticated API routes and the `/matches` workspace.
+- IMPLEMENTED (M05 branch `feat/m05-ats-documents`, Checkpoints B–D): encrypted M05 ATS document persistence (`0005`), deterministic evidence-backed resume & cover-letter generation/validation core, and approval-gated in-memory UTF-8 TXT & single-column ATS-friendly DOCX export with exact byte SHA-256 metadata recording (PDF/JSON export explicitly unsupported; no disk writes; no API routes/UI/Qwen yet).
 
 ## Repository Map
 
@@ -142,7 +143,7 @@ curl http://127.0.0.1:11434/api/ps
 | Area | Status | Evidence |
 |---|---|---|
 | Frontend typecheck/lint/build | PASS | Next.js production build; `/matches` 2.78 kB, 108 kB first load |
-| Python lint/tests | PASS | Ruff PASS; `101 passed, 2 skipped, 1 warning in 71.73s` |
+| Python lint/tests | PASS | Ruff PASS; `155 passed, 2 skipped, 1 warning in 100.68s` |
 | SQLCipher/migrations/restart | PASS | Alembic `0005`; ordinary SQLite rejection; real M01–M05 migration/persistence/cascade coverage |
 | Live Greenhouse/Lever/Ashby | PASS | 500/4/500 normalized from public read-only endpoints |
 | Firecrawl v2 Search | PASS | keyless HTTP 200; 3 normalized; exact privacy-boundary test |
@@ -159,10 +160,11 @@ curl http://127.0.0.1:11434/api/ps
 | M04 focused integration tests | PASS | Ruff PASS; `40 passed, 1 warning in 7.42s` |
 | M04 SQLCipher `0003` → `0004` | PASS | M01/M02/M03 data and legacy vector BLOB survive; legacy DDL unchanged |
 | M04 real Ollama embeddings/Qwen | PENDING_LOCAL_VERIFICATION | Final smoke discovered local model tags, but no live M04 inference was executed or claimed |
-| Full Python verifier suite | PASS | `101 passed, 2 skipped, 1 warning in 71.73s`; frontend/Cargo/Anchor PASS |
+| Full Python verifier suite | PASS | `155 passed, 2 skipped, 1 warning in 100.68s`; frontend/Cargo/Anchor PASS |
 | M04 API/UI integration | PASS | Auth/423/OpenAPI regression tests and real-process HTTP smoke pass |
-| M05 persistence & integrity tests | PASS | `test_document_storage.py`: 15 passed in 16.59s (lineage, fact integrity, rollback, whitelist) |
-| M05 generation & validation tests | PASS | `test_document_generation.py`: 19 passed in 19.84s (determinism, validator, gaps, stability, atomicity, identity safety, wall-clock independence, strict evidence resolution) |
+| M05 persistence & integrity tests | PASS | `test_document_storage.py`: 15 passed in 25.20s (lineage, fact integrity, rollback, whitelist) |
+| M05 generation & validation tests | PASS | `test_document_generation.py`: 19 passed in 28.56s (determinism, validator, gaps, stability, atomicity, identity safety, wall-clock independence, strict evidence resolution) |
+| M05 export tests (Checkpoint D) | PASS | `test_document_export.py`: 54 passed in 29.09s (UTF-8 TXT, ATS-friendly DOCX resume & cover letter, approval gate, stale/superseded rejection, filename safety, OOXML macro/embed/external-rel safety, exact byte SHA-256 metadata, in-memory behavior, failure atomicity, PDF/JSON unsupported rejection) |
 
 ## Known Issues
 
@@ -170,6 +172,7 @@ curl http://127.0.0.1:11434/api/ps
 - FastAPI TestClient emits one upstream Starlette/httpx deprecation warning; tests pass.
 - The current UI edits the core profile fields directly; all extended profile fields are supported by the validated API schema, while richer repeated-item editors can be added only in a later authorized refinement.
 - Firecrawl keyless availability is service-controlled; `JOBN_FIRECRAWL_API_KEY` remains supported when required.
+- M05 PDF export is intentionally unsupported at Checkpoint D (explicitly raises `UnsupportedExportFormatError`); only UTF-8 TXT and single-column ATS-friendly DOCX exports are implemented.
 
 ## Pending Local Verification
 
@@ -180,8 +183,8 @@ curl http://127.0.0.1:11434/api/ps
 
 ## Current Mission Boundary
 
-MISSION-04 is merged into `main` (`3cdd2a8c6a3124c28c7f61a45d7a5b04aa318622`). MISSION-05 Checkpoint C implements only the deterministic evidence snapshot, strict claim validation, deterministic ATS resume & cover letter generation, structured diffs, provenance, and transactional persistence on branch `feat/m05-ats-documents`. LLM/Qwen generation, DOCX/TXT export endpoints, API router registration, frontend UI, and M06 behavior remain excluded at this checkpoint.
+MISSION-04 is merged into `main` (`3cdd2a8c6a3124c28c7f61a45d7a5b04aa318622`). MISSION-05 is NOT yet complete. On branch `feat/m05-ats-documents`, Checkpoints B, C, and D implement encrypted M05 persistence (`0005`), deterministic evidence-backed generation/validation, and approval-gated in-memory UTF-8 TXT & single-column ATS-friendly DOCX export (`document_export.py`, integrated in `document_service.py`). PDF export, assisted/Qwen generation, FastAPI router registration, frontend UI, and M06 behavior remain excluded at this checkpoint.
 
 ## Next Mission
 
-Complete Checkpoint C verification. Await explicit authorization before implementing assisted/Qwen generation, DOCX export, API routing, and frontend integration.
+Complete Checkpoint D verification. Await explicit authorization before implementing assisted/Qwen generation, API routing, and frontend integration for MISSION-05.

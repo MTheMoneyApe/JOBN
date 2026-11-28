@@ -659,6 +659,7 @@ class DocumentRepository:
             if is_stale and doc_row["state"] in (
                 DocumentState.draft.value,
                 DocumentState.reviewed.value,
+                DocumentState.approved.value,
             ):
                 conn.execute(
                     "UPDATE document_drafts SET state='stale', updated_at=? WHERE id=?",

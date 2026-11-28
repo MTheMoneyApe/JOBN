@@ -1,9 +1,16 @@
+import uuid
+
 from .document_evidence import (
     CandidateEvidenceSnapshot,
     JobRequirementsSnapshot,
     build_allowed_claims,
     collect_candidate_evidence,
     collect_job_requirements,
+)
+from .document_export import (
+    DocumentExporter,
+    DocumentNotApprovedError,
+    ExportResult,
 )
 from .document_generator import (
     DeterministicCoverLetterGenerator,
@@ -13,7 +20,9 @@ from .document_generator import (
 from .document_models import (
     CreateDocumentDraftRequest,
     DocumentDraft,
+    DocumentState,
     DocumentType,
+    ExportType,
     GenerationMode,
     StalenessCheckResult,
 )
@@ -29,7 +38,7 @@ from .storage import EncryptedStorage
 class DocumentService:
     """
     Coordinates evidence collection, deterministic generation, strict validation,
-    and transactional persistence for ATS resumes and cover letters.
+    transactional persistence, and safe in-memory export for ATS resumes and cover letters.
     """
 
     def __init__(
@@ -37,10 +46,12 @@ class DocumentService:
         storage: EncryptedStorage,
         repository: DocumentRepository | None = None,
         validator: DocumentValidator | None = None,
+        exporter: DocumentExporter | None = None,
     ):
         self.storage = storage
         self.repository = repository or DocumentRepository(storage)
         self.validator = validator or DocumentValidator()
+        self.exporter = exporter or DocumentExporter()
 
     def generate_draft_proposal(
         self,
@@ -103,6 +114,8 @@ class DocumentService:
         if isinstance(document_type, str):
             document_type = DocumentType(document_type)
 
+        resolved_draft_id = draft_id or str(uuid.uuid4())
+
         # Generate and validate proposal
         (
             generated,
@@ -113,7 +126,7 @@ class DocumentService:
             profile_id=profile_id,
             job_id=job_id,
             document_type=document_type,
-            draft_id=draft_id,
+            draft_id=resolved_draft_id,
         )
 
         # If validation fails, abort without persisting anything
@@ -143,7 +156,7 @@ class DocumentService:
         )
 
         # Persist through repository transaction
-        return self.repository.create_document_draft(request, draft_id=draft_id)
+        return self.repository.create_document_draft(request, draft_id=resolved_draft_id)
 
     def get_document(self, document_id: str) -> DocumentDraft:
         return self.repository.get_document(document_id)
@@ -155,7 +168,66 @@ class DocumentService:
         return self.repository.approve_document(document_id)
 
     def check_staleness(self, document_id: str) -> StalenessCheckResult:
-        return self.repository.check_staleness(document_id)
+        document = self.repository.get_document(document_id)
+        cand_snapshot = collect_candidate_evidence(self.storage, document.profile_id)
+        job_snapshot = collect_job_requirements(
+            self.storage, document.job_id, cand_snapshot
+        )
+        return self.repository.detect_stale_source_hashes(
+            document_id,
+            current_profile_hash=cand_snapshot.source_profile_hash,
+            current_job_hash=job_snapshot.source_job_hash,
+        )
+
+    def export_document(
+        self, document_id: str, export_format: ExportType | str
+    ) -> ExportResult:
+        """
+        Export an approved, non-stale document in memory to TXT or ATS-friendly DOCX
+        and record export metadata (SHA-256 of exact returned bytes) in SQLCipher.
+
+        Does not write files to disk, does not mutate document/master records, and
+        records no metadata if rendering fails.
+        """
+        validated_format = self.exporter.validate_format(export_format)
+        document = self.repository.get_document(document_id)
+
+        if document.state != DocumentState.approved or not document.is_document_approved:
+            raise DocumentNotApprovedError(
+                f"Cannot export document '{document_id}' in state "
+                f"'{document.state.value}'. Only approved documents may be exported."
+            )
+
+        # Read-only consistency verification against current persisted sources:
+        # if profile or job changed after approval, reject export without silently
+        # regenerating or mutating the database on failure.
+        cand_snapshot = collect_candidate_evidence(self.storage, document.profile_id)
+        job_snapshot = collect_job_requirements(
+            self.storage, document.job_id, cand_snapshot
+        )
+        if (
+            cand_snapshot.source_profile_hash != document.source_profile_hash
+            or job_snapshot.source_job_hash != document.source_job_hash
+        ):
+            raise DocumentNotApprovedError(
+                f"Cannot export document '{document_id}': source profile or job "
+                "changed after approval, making this document stale."
+            )
+
+        result = self.exporter.export(document, validated_format)
+
+        metadata = self.repository.record_export_metadata(
+            document_id=document.id,
+            export_type=result.format,
+            content_hash=result.content_hash,
+        )
+        return result.model_copy(update={"export_metadata": metadata})
+
+    def export_txt(self, document_id: str) -> ExportResult:
+        return self.export_document(document_id, ExportType.txt)
+
+    def export_docx(self, document_id: str) -> ExportResult:
+        return self.export_document(document_id, ExportType.docx)
 
     def delete_document(self, document_id: str) -> None:
         self.repository.delete_document(document_id)
