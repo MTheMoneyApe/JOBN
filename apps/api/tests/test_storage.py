@@ -11,7 +11,45 @@ def test_sqlcipher_is_not_plain_sqlite(tmp_path):
     conn.execute("INSERT INTO profiles(payload) VALUES(?)", (b"encrypted",)); conn.commit(); store.lock()
     with pytest.raises(sqlite3.DatabaseError): sqlite3.connect(store.db_path).execute("SELECT * FROM profiles").fetchall()
 
+
 def test_foreign_keys_and_cosine(tmp_path):
     store = EncryptedStorage(tmp_path); conn = store.unlock()
     assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
     assert cosine_similarity(encode_vector(np.array([1,0])), encode_vector(np.array([1,0]))) == pytest.approx(1)
+
+
+def test_alembic_schema_persists_across_lock_and_restart(tmp_path):
+    store = EncryptedStorage(tmp_path)
+    connection = store.unlock()
+    assert connection.execute("SELECT version_num FROM alembic_version").fetchone()[0] == "0002"
+    expected_tables = {
+        "master_resumes",
+        "preferences",
+        "profile_skills",
+        "profiles",
+        "resume_facts",
+    }
+    actual_tables = {
+        row[0]
+        for row in connection.execute(
+            "SELECT name FROM sqlite_master WHERE type='table'"
+        ).fetchall()
+    }
+    assert expected_tables <= actual_tables
+    connection.execute(
+        "INSERT INTO profiles(payload,profile_uuid,data_json,created_at,updated_at) "
+        "VALUES(?,?,?,?,?)",
+        (b"ciphertext", "persistent-id", '{"name":"Stored"}', "now", "now"),
+    )
+    connection.commit()
+    store.lock()
+
+    restarted = EncryptedStorage(tmp_path)
+    reopened = restarted.unlock()
+    assert (
+        reopened.execute(
+            "SELECT profile_uuid FROM profiles WHERE profile_uuid='persistent-id'"
+        ).fetchone()[0]
+        == "persistent-id"
+    )
+    restarted.lock()
