@@ -21,12 +21,15 @@ from starlette.formparsers import MultiPartParser
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from .config import settings
+from .document_router import create_document_router
+from .document_service import DocumentService
 from .embedding_client import LocalEmbeddingClient
 from .extraction import ExtractionError, extract_with_ollama, store_deterministic_facts
 from .job_adapters import AdapterError
 from .job_discovery import DiscoveryService
 from .job_models import FirecrawlDiscoverRequest, JobSourceCreate, JobSourceUpdate
 from .job_repository import JobRepository
+from .local_document_client import LocalDocumentClient
 from .matching_repository import MatchingRepository
 from .matching_router import create_matching_router
 from .matching_service import MatchingService
@@ -138,6 +141,10 @@ matching_service = MatchingService(
     matching_repository,
     LocalEmbeddingClient(settings.ollama_url),
 )
+document_service = DocumentService(
+    storage,
+    local_client=LocalDocumentClient(settings.ollama_url),
+)
 
 
 @app.get("/health")
@@ -162,6 +169,7 @@ def require_storage(_: Annotated[None, Depends(require_session)]) -> None:
 
 Secured = Annotated[None, Depends(require_storage)]
 app.include_router(create_matching_router(matching_service, require_storage))
+app.include_router(create_document_router(document_service, require_storage))
 
 
 def require_confirmation(value: str, expected: str) -> None:

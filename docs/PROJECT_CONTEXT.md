@@ -5,9 +5,9 @@
 - Project: JOBN
 - Repository: MTheMoneyApe/JOBN
 - Last updated: 2026-11-28
-- Current mission: MISSION-05 — ATS Documents & Tailoring (Checkpoint F.1: Isolated Documents API Router)
+- Current mission: MISSION-05 — ATS Documents & Tailoring (Checkpoint F.2: Production API Router Registration)
 - Current branch: `feat/m05-ats-documents`
-- Current implementation commit: `feat(documents): add isolated documents api router` (base Checkpoint E: `810dfffa435f6006dc77718c652b052f48faa16a`)
+- Current implementation commit: `feat(documents): register documents router in main app` (base Checkpoint F.1: `fa5555312e4aac1f69ba99640f1576a0fe3e15f8`)
 - Context version: 5
 - Previous context version: 4
 - Last updated by: Antigravity
@@ -29,7 +29,7 @@ Local-first AI career agent for conventional employment, Web3 and freelance work
 - IMPLEMENTED: existing Rust/Anchor localnet workspace; no new Solana functionality and no deployment.
 - IMPLEMENTED: encrypted M03 job repository, Greenhouse/Lever/Ashby/Superteam/Firecrawl adapters, bounded sync orchestration, authenticated discovery API and accessible Jobs workspace.
 - IMPLEMENTED: deterministic explainable M04 matching core, SQLCipher embedding/match persistence, loopback-only local-model clients, authenticated API routes and the `/matches` workspace.
-- IMPLEMENTED (M05 branch `feat/m05-ats-documents`, Checkpoints B–F.1): encrypted M05 ATS document persistence (`0005`), deterministic evidence-backed resume & cover-letter generation/validation core, approval-gated in-memory UTF-8 TXT & single-column ATS-friendly DOCX export, optional loopback-only local Qwen (`qwen3:1.7b`) wording assistance sharing M04's `LOCAL_MODEL_LOCK` with automatic deterministic fallback, and isolated dependency-injected FastAPI router (`document_router.py`, NOT yet registered in `main.py`; delete route, PDF export, frontend UI, external AI, and M06 not implemented).
+- IMPLEMENTED (M05 branch `feat/m05-ats-documents`, Checkpoints B–F.2): encrypted M05 ATS document persistence (`0005`), deterministic evidence-backed resume & cover-letter generation/validation core, approval-gated in-memory UTF-8 TXT & single-column ATS-friendly DOCX export, optional loopback-only local Qwen (`qwen3:1.7b`) wording assistance sharing M04's `LOCAL_MODEL_LOCK` with automatic deterministic fallback, and authenticated M05 FastAPI router registered in `main.py` using existing `storage` and `require_storage` (delete route, PDF export, frontend UI, external AI, and M06 not implemented).
 
 ## Repository Map
 
@@ -143,7 +143,7 @@ curl http://127.0.0.1:11434/api/ps
 | Area | Status | Evidence |
 |---|---|---|
 | Frontend typecheck/lint/build | PASS | Next.js production build; `/matches` 2.78 kB, 108 kB first load |
-| Python lint/tests | PASS | Ruff PASS; `209 passed, 3 skipped, 1 warning in 141.88s` |
+| Python lint/tests | PASS | Ruff PASS; `210 passed, 3 skipped, 1 warning in 142.01s` |
 | SQLCipher/migrations/restart | PASS | Alembic `0005`; ordinary SQLite rejection; real M01–M05 migration/persistence/cascade coverage |
 | Live Greenhouse/Lever/Ashby | PASS | 500/4/500 normalized from public read-only endpoints |
 | Firecrawl v2 Search | PASS | keyless HTTP 200; 3 normalized; exact privacy-boundary test |
@@ -152,7 +152,7 @@ curl http://127.0.0.1:11434/api/ps
 | Synthetic complete API flow | PASS | profile → documents → facts → preferences → lock/unlock → export → cascade delete |
 | Real Ollama MISSION-02 extraction | PASS | `1 passed in 12.14s`; Qwen3 Q4_K_M; `/api/ps` empty |
 | MISSION-01 Ollama regression | PASS | `1 passed in 23.37s`; two gathered calls use exclusive generation lock |
-| OpenAPI | PASS | Schema generated; M02 request bodies/routes present |
+| OpenAPI | PASS | Real `main.app` OpenAPI generated (`38` total paths including all `7` M05 document paths and all M01–M04 routes without collision) |
 | Anchor/SBF/IDL regression | PASS | Cargo check, Anchor 0.32.1 and `anchor build` PASS |
 | Windows 11/WSL2 lifecycle and SQLCipher | PENDING_LOCAL_VERIFICATION | Cloud cannot establish Windows filesystem/runtime behavior |
 | Target 8 GB RAM Ollama memory release | PENDING_LOCAL_VERIFICATION | Cloud hardware differs from Intel i5/8 GB target |
@@ -160,13 +160,14 @@ curl http://127.0.0.1:11434/api/ps
 | M04 focused integration tests | PASS | Ruff PASS; `40 passed, 1 warning in 7.42s` |
 | M04 SQLCipher `0003` → `0004` | PASS | M01/M02/M03 data and legacy vector BLOB survive; legacy DDL unchanged |
 | M04 real Ollama embeddings/Qwen | PENDING_LOCAL_VERIFICATION | Final smoke discovered local model tags, but no live M04 inference was executed or claimed |
-| Full Python verifier suite | PASS | `209 passed, 3 skipped, 1 warning in 141.88s`; frontend/Cargo/Anchor PASS |
+| Full Python verifier suite | PASS | `210 passed, 3 skipped, 1 warning in 142.01s`; frontend/Cargo/Anchor PASS |
 | M04 API/UI integration | PASS | Auth/423/OpenAPI regression tests and real-process HTTP smoke pass |
 | M05 persistence & integrity tests | PASS | `test_document_storage.py`: 15 passed in 25.20s (lineage, fact integrity, rollback, whitelist) |
 | M05 generation & validation tests | PASS | `test_document_generation.py`: 19 passed in 28.56s (determinism, validator, gaps, stability, atomicity, identity safety, wall-clock independence, strict evidence resolution) |
 | M05 export tests (Checkpoint D) | PASS | `test_document_export.py`: 54 passed in 29.09s (UTF-8 TXT, ATS-friendly DOCX resume & cover letter, approval gate, stale/superseded rejection, filename safety, OOXML macro/embed/external-rel safety, exact byte SHA-256 metadata, in-memory behavior, failure atomicity, PDF/JSON unsupported rejection) |
 | M05 assisted generation synthetic tests (Checkpoint E) | PASS | `test_document_assisted_generation.py`: 43 passed, 1 skipped in 34.06s (loopback-only URL, shared M04/M05 `LOCAL_MODEL_LOCK`, PII minimization, untrusted-job prompt isolation, strict JSON schema, evidence-ID resolution, 12 adversarial hallucination attacks, prompt injection neutralization, deterministic fallback, approval gate, TXT/DOCX export compatibility) |
-| M05 isolated router tests (Checkpoint F.1) | PASS | `test_document_router.py`: 11 passed, 1 warning in 14.42s (all 7 routes auth/401/423, deterministic & assisted fallback/success contracts, prompt-injection fallback, staleness/approval 409 gates, match/supersede lineage 409 isolation, TXT/DOCX streaming, Content-Disposition & `Cache-Control: no-store`, unsupported 422, isolated OpenAPI contract; combined M05 suite: `142 passed, 1 skipped, 1 warning in 108.79s`) |
+| M05 isolated router tests (Checkpoint F.1) | PASS | `test_document_router.py`: 11 passed, 1 warning in 14.42s (all 7 routes auth/401/423, deterministic & assisted fallback/success contracts, prompt-injection fallback, staleness/approval 409 gates, match/supersede lineage 409 isolation, TXT/DOCX streaming, Content-Disposition & `Cache-Control: no-store`, unsupported 422, isolated OpenAPI contract) |
+| M05 main.app integration & live HTTP smoke (Checkpoint F.2) | PASS | `test_document_api_integration.py` + M01–M04 API integration (`5 passed in 8.14s`); real `main.app` OpenAPI (`38` paths, `7` M05 paths); real loopback `uvicorn` HTTP smoke passed full M05 lifecycle (401/423/201 deterministic & fallback/409 pre-approval/200 approve/TXT 318 B + DOCX 36832 B reopened via `python-docx`/422 PDF/405 DELETE) |
 | M05 real local Ollama Qwen assistance | PENDING_LOCAL_VERIFICATION | Local Ollama daemon unreachable in Cloud VM (`127.0.0.1:11434`); opt-in `RUN_OLLAMA_INTEGRATION=1` test implemented and skipped |
 
 ## Known Issues
@@ -187,8 +188,8 @@ curl http://127.0.0.1:11434/api/ps
 
 ## Current Mission Boundary
 
-MISSION-04 is merged into `main` (`3cdd2a8c6a3124c28c7f61a45d7a5b04aa318622`). MISSION-05 is NOT yet complete. On branch `feat/m05-ats-documents`, Checkpoints B–F.1 implement encrypted M05 persistence (`0005`), deterministic evidence-backed generation/validation, approval-gated in-memory UTF-8 TXT & single-column ATS-friendly DOCX export, optional loopback-only local Qwen (`qwen3:1.7b`) wording assistance sharing M04's `LOCAL_MODEL_LOCK` with automatic deterministic fallback, and the isolated dependency-injected FastAPI router (`document_router.py`). Authorization blockers before production activation: explicit authorization is required to edit protected `apps/api/jobn_api/main.py` (Checkpoint F.2 router registration) and protected `apps/web/app/**` (frontend integration). Production registration in `main.py`, document deletion endpoint, frontend UI, PDF export, external AI, and M06 remain excluded at this checkpoint.
+MISSION-04 is merged into `main` (`3cdd2a8c6a3124c28c7f61a45d7a5b04aa318622`). MISSION-05 is NOT yet complete. On branch `feat/m05-ats-documents`, Checkpoints B–F.2 implement encrypted M05 persistence (`0005`), deterministic evidence-backed generation/validation, approval-gated in-memory UTF-8 TXT & single-column ATS-friendly DOCX export, optional loopback-only local Qwen (`qwen3:1.7b`) wording assistance sharing M04's `LOCAL_MODEL_LOCK` with automatic deterministic fallback, and explicitly authorized registration of `document_router.py` in `apps/api/jobn_api/main.py` using existing `storage` and `require_storage`. Frontend UI (`apps/web/app/**`), document deletion endpoint, PDF export, external AI, and M06 remain excluded until explicitly authorized.
 
 ## Next Mission
 
-Complete Checkpoint F.1 verification. Await explicit authorization for Checkpoint F.2 (`main.py` router registration) and subsequent frontend integration for MISSION-05.
+Await explicit authorization before implementing frontend UI integration (`apps/web/app/**`) for MISSION-05.
