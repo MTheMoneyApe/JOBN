@@ -5,13 +5,13 @@
 - Project: JOBN
 - Repository: MTheMoneyApe/JOBN
 - Last updated: 2026-11-28
-- Current mission: MISSION-04 — Local AI Matching & Explainable Scoring (CLOUD PASS)
-- Current branch: `feat/m04-ai-matching`
-- Current implementation commit: `c96e933` (`feat(matching): integrate local matching workspace`)
+- Current mission: MISSION-05 — ATS Documents & Tailoring (Checkpoint B: Persistence Foundation)
+- Current branch: `feat/m05-ats-documents`
+- Current implementation commit: `3cdd2a8` (`feat(matching): integrate local matching workspace`)
 - Context version: 4
 - Previous context version: 3
-- Last updated by: Codex — GPT-5
-- Model/agent: Codex — GPT-5
+- Last updated by: Antigravity
+- Model/agent: Antigravity
 
 ## Product
 
@@ -46,7 +46,7 @@ Local-first AI career agent for conventional employment, Web3 and freelance work
 - MISSION-01 — Foundation: PASS; branch `main`; final commit `ee74cc4`; PR not recorded. Monorepo, SQLCipher, local Ollama, frontend/API and Anchor foundation verified in Cloud. Windows behavior remains pending locally.
 - MISSION-02 — Profile, Resume & Encrypted Storage: implemented and Cloud-verified; implementation commit `dccb9ee`; PR [#1](https://github.com/MTheMoneyApe/JOBN/pull/1) was merged as `c6e0012`. Windows 11/WSL2 and target 8 GB hardware remain pending local verification.
 - MISSION-03 — Live Job Discovery & Firecrawl: merged through PR [#2](https://github.com/MTheMoneyApe/JOBN/pull/2) as `ba1770e`; real Greenhouse, Lever, Ashby and keyless Firecrawl requests passed. Superteam remains `PENDING_CREDENTIAL_VERIFICATION`.
-- MISSION-04 — Local AI Matching & Explainable Scoring: Cloud implementation and integration pass on `feat/m04-ai-matching`; PR [#3](https://github.com/MTheMoneyApe/JOBN/pull/3) is open and unmerged. Full verifier and process smoke pass. Real local Ollama inference and target-laptop behavior remain `PENDING_LOCAL_VERIFICATION`.
+- MISSION-04 — Local AI Matching & Explainable Scoring: merged through PR [#3](https://github.com/MTheMoneyApe/JOBN/pull/3) as `3cdd2a8`; Cloud implementation and integration pass. Full verifier and process smoke pass. Real local Ollama inference and target-laptop behavior remain `PENDING_LOCAL_VERIFICATION`.
 
 ## Working Components — PROTECTED
 
@@ -178,8 +178,8 @@ curl http://127.0.0.1:11434/api/ps
 
 ## Current Mission Boundary
 
-MISSION-04 passes in Cloud: its local deterministic core, SQLCipher migration, secured API integration and explainable `/matches` workspace are implemented and verified. Real embedding/Qwen inference and Windows 11/8 GB behavior remain pending local verification. Tailoring and application behavior remain prohibited.
+MISSION-04 is merged into `main` (`3cdd2a8c6a3124c28c7f61a45d7a5b04aa318622`). MISSION-05 Checkpoint B implements only the persistence and domain foundation on `feat/m05-ats-documents`. Generation, export, API registration, and frontend integration are excluded at this checkpoint.
 
 ## Next Mission
 
-Complete target-laptop Ollama and Windows verification when available. Do not begin MISSION-05 without a separately validated mission.
+Complete Checkpoint B persistence verification. Await explicit authorization before implementing document generation/export and API/UI integration.
