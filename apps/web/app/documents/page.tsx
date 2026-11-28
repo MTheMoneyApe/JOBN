@@ -474,6 +474,52 @@ export default function DocumentsPage() {
   const selectedSkillGaps = selectedDoc ? extractSkillGaps(selectedDoc.content_json) : [];
   const activeOutcome =
     selectedDoc && lastOutcome?.document_id === selectedDoc.id ? lastOutcome : null;
+  const prepareApplicationHref = (() => {
+    if (
+      !selectedDoc ||
+      selectedDoc.state !== "approved" ||
+      !selectedDoc.is_document_approved ||
+      staleness?.is_stale ||
+      selectedDoc.profile_id !== selectedProfileId ||
+      selectedDoc.job_id !== selectedJobId
+    ) {
+      return null;
+    }
+    const query = new URLSearchParams({
+      profile_id: selectedDoc.profile_id,
+      job_id: selectedDoc.job_id,
+    });
+    const boundMatchId =
+      selectedDoc.match_id ??
+      (contextMatchId &&
+      contextProfileId === selectedDoc.profile_id &&
+      contextJobId === selectedDoc.job_id
+        ? contextMatchId
+        : null);
+    if (boundMatchId) {
+      query.set("match_id", boundMatchId);
+    }
+    if (selectedDoc.document_type === "resume") {
+      query.set("resume_document_id", selectedDoc.id);
+      return `/applications?${query.toString()}`;
+    }
+    // Cover letter must never be passed as resume_document_id; only attach a compatible approved
+    // resume when unequivocally identified for the same profile and job.
+    const compatibleApprovedResumes = documents.filter(
+      (doc) =>
+        doc.document_type === "resume" &&
+        doc.profile_id === selectedDoc.profile_id &&
+        doc.job_id === selectedDoc.job_id &&
+        doc.state === "approved" &&
+        doc.is_document_approved,
+    );
+    if (compatibleApprovedResumes.length !== 1) {
+      return null;
+    }
+    query.set("resume_document_id", compatibleApprovedResumes[0].id);
+    query.set("cover_letter_document_id", selectedDoc.id);
+    return `/applications?${query.toString()}`;
+  })();
 
   return (
     <>
@@ -734,6 +780,11 @@ export default function DocumentsPage() {
               >
                 Descargar DOCX (ATS)
               </button>
+              {prepareApplicationHref && (
+                <Link className="button-link" href={prepareApplicationHref}>
+                  Preparar candidatura
+                </Link>
+              )}
             </div>
             {!canExport && (
               <p className="hint">

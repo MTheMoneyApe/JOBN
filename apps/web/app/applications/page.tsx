@@ -1,0 +1,2307 @@
+"use client";
+
+import Link from "next/link";
+import { FormEvent, useEffect, useState } from "react";
+
+const API = "http://127.0.0.1:8000";
+
+type Profile = { id: string; name: string };
+type Job = {
+  id: string;
+  title: string;
+  company: string;
+  status?: string;
+  application_url?: string | null;
+  public_job_url?: string | null;
+};
+type MatchSummary = {
+  id: string;
+  job_id: string;
+  title: string;
+  company: string;
+  score: number;
+  eligibility_state: string;
+};
+type DocumentSummary = {
+  id: string;
+  profile_id: string;
+  job_id: string;
+  match_id?: string | null;
+  document_type: "resume" | "cover_letter";
+  state: "draft" | "reviewed" | "approved" | "stale" | "superseded";
+  title: string;
+  is_document_approved: boolean;
+};
+
+type ApplicationState =
+  | "draft"
+  | "needs_input"
+  | "ready_for_review"
+  | "approved"
+  | "stale"
+  | "opened_external"
+  | "submitted"
+  | "withdrawn";
+
+type QuestionType =
+  | "short_text"
+  | "long_text"
+  | "yes_no"
+  | "single_select"
+  | "multi_select"
+  | "number"
+  | "date"
+  | "url"
+  | "email"
+  | "phone"
+  | "file_request"
+  | "attestation"
+  | "unknown";
+
+type QuestionSensitivity = "standard" | "requires_user_confirmation" | "manual_only";
+type AnswerStatus =
+  | "needs_input"
+  | "suggested"
+  | "user_confirmed"
+  | "manual_only"
+  | "not_applicable";
+type AnswerGenerationMode = "deterministic" | "assisted" | "manual";
+type AnswerEvidenceKind =
+  | "profile_field"
+  | "confirmed_fact"
+  | "approved_document"
+  | "explicit_user_answer";
+
+type AnswerEvidenceRef = {
+  kind: AnswerEvidenceKind;
+  source_id?: string | null;
+  field_path?: string | null;
+  excerpt?: string | null;
+  metadata?: Record<string, unknown>;
+};
+
+type ApplicationAnswer = {
+  id: string;
+  question_id: string;
+  status: AnswerStatus;
+  generation_mode: AnswerGenerationMode;
+  answer_text?: string | null;
+  evidence: AnswerEvidenceRef[];
+  user_confirmed_at?: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+type ApplicationQuestion = {
+  id: string;
+  application_id: string;
+  prompt: string;
+  question_type: QuestionType;
+  required: boolean;
+  options: string[];
+  source: "manual" | "pasted" | "imported";
+  sensitivity: QuestionSensitivity;
+  ordinal: number;
+  created_at: string;
+  updated_at: string;
+  answer?: ApplicationAnswer | null;
+};
+
+type ApplicationEvent = {
+  id: string;
+  application_id: string;
+  event_type: string;
+  from_state?: ApplicationState | null;
+  to_state?: ApplicationState | null;
+  metadata: Record<string, unknown>;
+  created_at: string;
+};
+
+type ApplicationPacket = {
+  id: string;
+  profile_id: string;
+  job_id: string;
+  match_id?: string | null;
+  resume_document_id?: string | null;
+  cover_letter_document_id?: string | null;
+  state: ApplicationState;
+  submission_mode: "manual_only";
+  application_url?: string | null;
+  supersedes_application_id?: string | null;
+  created_at: string;
+  updated_at: string;
+  approved_at?: string | null;
+  opened_external_at?: string | null;
+  submitted_at?: string | null;
+  withdrawn_at?: string | null;
+  is_locally_approved: boolean;
+  is_manually_submitted: boolean;
+  human_boundary_notice: string;
+  questions: ApplicationQuestion[];
+  events: ApplicationEvent[];
+};
+
+type StalenessResult = {
+  application_id: string;
+  is_stale: boolean;
+  profile_stale: boolean;
+  job_stale: boolean;
+  job_closed: boolean;
+  resume_stale: boolean;
+  cover_letter_stale: boolean;
+  provenance_stale: boolean;
+  reasons: string[];
+};
+
+type ReadinessReport = {
+  application_id: string;
+  state: ApplicationState;
+  is_ready: boolean;
+  is_stale: boolean;
+  has_approved_resume: boolean;
+  has_approved_cover_letter: boolean;
+  job_is_open: boolean;
+  missing_required_question_ids: string[];
+  unconfirmed_sensitive_question_ids: string[];
+  blocking_issues: string[];
+  staleness: StalenessResult;
+};
+
+type AssistedStatus = "deterministic_only" | "assisted_success" | "deterministic_fallback";
+
+type SuggestAnswersResponse = {
+  application_id: string;
+  generation_mode: AnswerGenerationMode;
+  requested_assisted: boolean;
+  assisted_status: AssistedStatus;
+  model_name?: string | null;
+  updated_count: number;
+  skipped_confirmed_count: number;
+  needs_input_count: number;
+  manual_only_count: number;
+  suggested_count: number;
+  assisted_count: number;
+  fallback_count: number;
+  fallback_reasons: string[];
+  application: ApplicationPacket;
+};
+
+type SuggestBanner = {
+  application_id: string;
+  assisted_status: AssistedStatus;
+  model_name?: string | null;
+  updated_count: number;
+  suggested_count: number;
+  assisted_count: number;
+  fallback_count: number;
+  skipped_confirmed_count: number;
+  needs_input_count: number;
+  manual_only_count: number;
+};
+
+function messageFrom(value: unknown): string {
+  if (typeof value === "object" && value) {
+    const payload = value as {
+      detail?: unknown;
+      error?: { message?: unknown };
+    };
+    if (typeof payload.error?.message === "string") return payload.error.message;
+    if (typeof payload.detail === "string") return payload.detail;
+    if (typeof payload.detail === "object" && payload.detail) {
+      const nested = payload.detail as { error?: { message?: unknown } };
+      if (typeof nested.error?.message === "string") return nested.error.message;
+    }
+  }
+  return "La operación no pudo completarse.";
+}
+
+function isSafeHttpUrl(url?: string | null): url is string {
+  if (!url) return false;
+  try {
+    const parsed = new URL(url);
+    return (
+      (parsed.protocol === "http:" || parsed.protocol === "https:") &&
+      Boolean(parsed.hostname) &&
+      !parsed.username &&
+      !parsed.password
+    );
+  } catch {
+    return false;
+  }
+}
+
+function appStateLabel(state: ApplicationState): string {
+  switch (state) {
+    case "draft":
+      return "DRAFT";
+    case "needs_input":
+      return "NEEDS INPUT";
+    case "ready_for_review":
+      return "READY FOR REVIEW";
+    case "approved":
+      return "APPROVED";
+    case "stale":
+      return "STALE";
+    case "opened_external":
+      return "OPENED EXTERNALLY";
+    case "submitted":
+      return "SUBMITTED";
+    case "withdrawn":
+      return "WITHDRAWN";
+  }
+}
+
+function appStateDescription(state: ApplicationState): string {
+  switch (state) {
+    case "draft":
+      return "Borrador local";
+    case "needs_input":
+      return "Requiere respuestas o confirmaciones";
+    case "ready_for_review":
+      return "Lista para revisión humana";
+    case "approved":
+      return "Paquete aprobado localmente (no enviado)";
+    case "stale":
+      return "Fuentes modificadas · necesita revisión";
+    case "opened_external":
+      return "Web oficial abierta por ti (no enviada)";
+    case "submitted":
+      return "Marcado por ti como enviado";
+    case "withdrawn":
+      return "Candidatura retirada";
+  }
+}
+
+function appStateBadgeClass(state: ApplicationState): string {
+  if (state === "approved" || state === "submitted" || state === "ready_for_review") {
+    return "badge confirmed";
+  }
+  if (state === "stale" || state === "withdrawn" || state === "needs_input") {
+    return "badge rejected";
+  }
+  return "badge";
+}
+
+function sensitivityLabel(sensitivity: QuestionSensitivity): string {
+  switch (sensitivity) {
+    case "manual_only":
+      return "MANUAL ONLY";
+    case "requires_user_confirmation":
+      return "Requiere tu confirmación";
+    case "standard":
+      return "Estándar";
+  }
+}
+
+function answerStatusLabel(answer?: ApplicationAnswer | null): string {
+  if (!answer) return "Sin respuesta (missing)";
+  switch (answer.status) {
+    case "suggested":
+      return "Propuesta por JOBN (suggested)";
+    case "user_confirmed":
+      return "Confirmada por ti (confirmed)";
+    case "needs_input":
+      return "Falta evidencia o respuesta (missing)";
+    case "manual_only":
+      return "Respuesta manual obligatoria (manual_only)";
+    case "not_applicable":
+      return "No aplicable";
+  }
+}
+
+function answerBadgeClass(answer?: ApplicationAnswer | null): string {
+  if (!answer) return "badge rejected";
+  if (answer.status === "user_confirmed") return "badge confirmed";
+  if (answer.status === "needs_input" || answer.status === "manual_only") return "badge rejected";
+  return "badge";
+}
+
+function generationModeLabel(mode: AnswerGenerationMode): string {
+  switch (mode) {
+    case "assisted":
+      return "Asistido localmente (Qwen 3)";
+    case "deterministic":
+      return "Determinista";
+    case "manual":
+      return "Manual (usuario)";
+  }
+}
+
+function fieldPathLabel(fieldPath?: string | null): string {
+  if (!fieldPath) return "";
+  const map: Record<string, string> = {
+    "profile.name": "Perfil · Nombre",
+    "profile.email": "Perfil · Correo electrónico",
+    "profile.phone": "Perfil · Teléfono",
+    "profile.location": "Perfil · Ubicación",
+    "profile.headline": "Perfil · Titular profesional",
+    "profile.summary": "Perfil · Resumen profesional",
+    "profile.portfolio": "Perfil · Portafolio",
+    "profile.technical_skills": "Perfil · Habilidades técnicas",
+    "profile.nontechnical_skills": "Perfil · Habilidades transversales",
+    "profile.work_experience": "Perfil · Experiencia laboral",
+    "profile.education": "Perfil · Formación",
+    "profile.certifications": "Perfil · Certificaciones",
+    "profile.languages": "Perfil · Idiomas",
+    "profile.projects": "Perfil · Proyectos",
+    "resume_facts.skill": "Hecho confirmado · Habilidad",
+    "preferences.workplace_modes": "Preferencias · Modalidad de trabajo",
+    "preferences.availability": "Preferencias · Disponibilidad",
+    "preferences.minimum_salary": "Preferencias · Compensación mínima",
+  };
+  if (map[fieldPath]) return map[fieldPath];
+  if (fieldPath.startsWith("profile.work_experience[")) {
+    const match = /\[(\d+)\]/.exec(fieldPath);
+    return match ? `Experiencia laboral #${Number(match[1]) + 1}` : "Experiencia laboral";
+  }
+  if (fieldPath.startsWith("profile.professional_links[")) {
+    return "Perfil · Enlace profesional";
+  }
+  return fieldPath;
+}
+
+function formatEvidenceItem(ref: AnswerEvidenceRef): { primary: string; secondary?: string } {
+  const kindLabel =
+    ref.kind === "profile_field"
+      ? "Perfil verificado"
+      : ref.kind === "confirmed_fact"
+        ? "Hecho confirmado"
+        : ref.kind === "approved_document"
+          ? "Documento aprobado"
+          : "Respuesta confirmada por ti";
+  const friendlyPath = fieldPathLabel(ref.field_path);
+  if (ref.excerpt && ref.excerpt.trim()) {
+    return {
+      primary: ref.excerpt.trim(),
+      secondary: friendlyPath ? `${kindLabel} · ${friendlyPath}` : kindLabel,
+    };
+  }
+  if (friendlyPath) {
+    return { primary: friendlyPath, secondary: kindLabel };
+  }
+  return {
+    primary: kindLabel,
+    secondary: ref.field_path ?? undefined,
+  };
+}
+
+function formatStalenessReason(reason: string): string {
+  if (reason === "source_profile_changed") return "Profile changed (tu perfil fue modificado)";
+  if (reason === "source_job_changed") return "Job changed (la oferta fue actualizada)";
+  if (reason === "target_job_closed") return "Job closed (la oferta está cerrada)";
+  if (reason.startsWith("resume_")) {
+    return "Resume changed (el CV adjunto quedó obsoleto o cambió de estado)";
+  }
+  if (reason.startsWith("cover_letter_")) {
+    return "Cover letter changed (la carta adjunta quedó obsoleta o cambió de estado)";
+  }
+  if (reason.startsWith("fact_provenance_changed:")) {
+    return "Confirmed fact changed (un hecho citado como evidencia dejó de estar confirmado)";
+  }
+  if (reason.startsWith("document_provenance_changed:")) {
+    return "Referenced document changed (un documento citado como evidencia dejó de estar aprobado)";
+  }
+  return reason.replaceAll("_", " ");
+}
+
+function formatEventLabel(eventType: string): string {
+  switch (eventType) {
+    case "created":
+      return "Paquete creado";
+    case "documents_updated":
+      return "Documentos actualizados";
+    case "question_added":
+      return "Pregunta añadida";
+    case "question_updated":
+      return "Pregunta actualizada";
+    case "answer_updated":
+      return "Respuesta guardada";
+    case "answer_confirmed":
+      return "Respuesta confirmada por el usuario";
+    case "staleness_detected":
+      return "Vigencia invalidada (stale)";
+    case "state_changed":
+      return "Cambio de estado";
+    case "opened_external":
+      return "Solicitud oficial abierta por el usuario";
+    case "manual_submission_recorded":
+      return "Envío manual registrado por el usuario";
+    case "withdrawn":
+      return "Candidatura retirada";
+    default:
+      return eventType.replaceAll("_", " ");
+  }
+}
+
+const QUESTION_TYPES: Array<{ value: QuestionType; label: string }> = [
+  { value: "unknown", label: "Detectar automáticamente (unknown)" },
+  { value: "short_text", label: "Texto corto (short_text)" },
+  { value: "long_text", label: "Texto largo (long_text)" },
+  { value: "yes_no", label: "Sí / No (yes_no)" },
+  { value: "number", label: "Número (number)" },
+  { value: "date", label: "Fecha (date)" },
+  { value: "url", label: "URL (url)" },
+  { value: "email", label: "Correo electrónico (email)" },
+  { value: "phone", label: "Teléfono (phone)" },
+  { value: "single_select", label: "Selección única (single_select)" },
+  { value: "multi_select", label: "Selección múltiple (multi_select)" },
+  { value: "file_request", label: "Solicitud de archivo (file_request)" },
+  { value: "attestation", label: "Declaración legal (attestation)" },
+];
+
+export default function ApplicationsPage() {
+  const [token, setToken] = useState("");
+  const [profiles, setProfiles] = useState<Profile[]>([]);
+  const [jobs, setJobs] = useState<Job[]>([]);
+  const [documents, setDocuments] = useState<DocumentSummary[]>([]);
+  const [matches, setMatches] = useState<MatchSummary[]>([]);
+  const [applications, setApplications] = useState<ApplicationPacket[]>([]);
+
+  const [selectedProfileId, setSelectedProfileId] = useState("");
+  const [selectedJobId, setSelectedJobId] = useState("");
+  const [selectedResumeId, setSelectedResumeId] = useState("");
+  const [selectedCoverLetterId, setSelectedCoverLetterId] = useState("");
+  const [selectedMatchId, setSelectedMatchId] = useState("");
+  const [contextMatchId, setContextMatchId] = useState<string | null>(null);
+  const [contextProfileId, setContextProfileId] = useState<string | null>(null);
+  const [contextJobId, setContextJobId] = useState<string | null>(null);
+  const [customApplicationUrl, setCustomApplicationUrl] = useState("");
+
+  const [selectedApp, setSelectedApp] = useState<ApplicationPacket | null>(null);
+  const [readiness, setReadiness] = useState<ReadinessReport | null>(null);
+  const [staleness, setStaleness] = useState<StalenessResult | null>(null);
+  const [suggestBanner, setSuggestBanner] = useState<SuggestBanner | null>(null);
+
+  const [newQuestionPrompt, setNewQuestionPrompt] = useState("");
+  const [newQuestionType, setNewQuestionType] = useState<QuestionType>("unknown");
+  const [newQuestionRequired, setNewQuestionRequired] = useState(true);
+  const [importText, setImportText] = useState("");
+  const [importRequiredDefault, setImportRequiredDefault] = useState(true);
+  const [suggestUseAi, setSuggestUseAi] = useState(false);
+
+  const [answerDrafts, setAnswerDrafts] = useState<Record<string, string>>({});
+
+  const [confirmOpenModal, setConfirmOpenModal] = useState(false);
+  const [confirmSubmittedModal, setConfirmSubmittedModal] = useState(false);
+  const [confirmWithdrawModal, setConfirmWithdrawModal] = useState(false);
+  const [withdrawReason, setWithdrawReason] = useState("");
+
+  const [busy, setBusy] = useState(true);
+  const [notice, setNotice] = useState("");
+  const [error, setError] = useState("");
+
+  async function request<T>(path: string, init: RequestInit = {}, session = token): Promise<T> {
+    const headers = new Headers(init.headers);
+    if (session) headers.set("X-JOBN-Session", session);
+    if (init.body && !headers.has("Content-Type")) {
+      headers.set("Content-Type", "application/json");
+    }
+    const response = await fetch(`${API}${path}`, { ...init, headers });
+    if (!response.ok) {
+      let payload: unknown = null;
+      try {
+        payload = await response.json();
+      } catch {
+        /* HTTP status remains explicit. */
+      }
+      throw new Error(`${messageFrom(payload)} (HTTP ${response.status})`);
+    }
+    return response.json() as Promise<T>;
+  }
+
+  function syncDraftsFromPacket(packet: ApplicationPacket) {
+    const next: Record<string, string> = {};
+    for (const q of packet.questions) {
+      next[q.id] = q.answer?.answer_text ?? "";
+    }
+    setAnswerDrafts(next);
+  }
+
+  async function inspectApplication(applicationId: string, session = token): Promise<ApplicationPacket> {
+    const [detail, readyReport] = await Promise.all([
+      request<ApplicationPacket>(`/api/v1/applications/${applicationId}`, {}, session),
+      request<ReadinessReport>(`/api/v1/applications/${applicationId}/readiness`, {}, session),
+    ]);
+    setSelectedApp(detail);
+    setReadiness(readyReport);
+    setStaleness(readyReport.staleness);
+    syncDraftsFromPacket(detail);
+    setConfirmOpenModal(false);
+    setConfirmSubmittedModal(false);
+    setConfirmWithdrawModal(false);
+    return detail;
+  }
+
+  async function loadProfileWorkspace(
+    profileId: string,
+    session = token,
+    options?: {
+      focusApplicationId?: string;
+      preferredJobId?: string;
+      preferredResumeId?: string | null;
+      preferredCoverLetterId?: string | null;
+      preferredMatchId?: string | null;
+    },
+  ): Promise<{ docs: DocumentSummary[]; apps: ApplicationPacket[]; loadedMatches: MatchSummary[] }> {
+    const [apps, docs, loadedMatches] = await Promise.all([
+      request<ApplicationPacket[]>(`/api/v1/profiles/${profileId}/applications`, {}, session),
+      request<DocumentSummary[]>(`/api/v1/profiles/${profileId}/documents`, {}, session),
+      request<MatchSummary[]>(
+        `/api/v1/profiles/${profileId}/matches?minimum_score=0&minimum_evidence_coverage=0`,
+        {},
+        session,
+      ).catch(() => [] as MatchSummary[]),
+    ]);
+    setApplications(apps);
+    setDocuments(docs);
+    setMatches(loadedMatches);
+
+    const activeJobId = options?.preferredJobId ?? selectedJobId;
+    if (activeJobId) {
+      const eligibleResumes = docs.filter(
+        (d) =>
+          d.profile_id === profileId &&
+          d.job_id === activeJobId &&
+          d.document_type === "resume" &&
+          d.state === "approved" &&
+          d.is_document_approved,
+      );
+      const eligibleCovers = docs.filter(
+        (d) =>
+          d.profile_id === profileId &&
+          d.job_id === activeJobId &&
+          d.document_type === "cover_letter" &&
+          d.state === "approved" &&
+          d.is_document_approved,
+      );
+      const prefResume = options?.preferredResumeId
+        ? eligibleResumes.find((d) => d.id === options.preferredResumeId)
+        : null;
+      const prefCover = options?.preferredCoverLetterId
+        ? eligibleCovers.find((d) => d.id === options.preferredCoverLetterId)
+        : null;
+      setSelectedResumeId(prefResume?.id ?? eligibleResumes[0]?.id ?? "");
+      setSelectedCoverLetterId(prefCover?.id ?? "");
+
+      const matchingForJob = loadedMatches.filter((m) => m.job_id === activeJobId);
+      const prefMatch = options?.preferredMatchId
+        ? matchingForJob.find((m) => m.id === options.preferredMatchId)
+        : null;
+      setSelectedMatchId(prefMatch?.id ?? options?.preferredMatchId ?? matchingForJob[0]?.id ?? "");
+    }
+
+    const focusId = options?.focusApplicationId ?? apps[0]?.id;
+    if (focusId) {
+      await inspectApplication(focusId, session);
+    } else {
+      setSelectedApp(null);
+      setReadiness(null);
+      setStaleness(null);
+      setAnswerDrafts({});
+    }
+    return { docs, apps, loadedMatches };
+  }
+
+  useEffect(() => {
+    void (async () => {
+      try {
+        const params = new URLSearchParams(window.location.search);
+        const queryProfileId = params.get("profile_id")?.trim() || null;
+        const queryJobId = params.get("job_id")?.trim() || null;
+        const queryMatchId = params.get("match_id")?.trim() || null;
+        const queryResumeId = params.get("resume_document_id")?.trim() || null;
+        const queryCoverId = params.get("cover_letter_document_id")?.trim() || null;
+
+        const sessionResponse = await fetch(`${API}/api/session`);
+        if (!sessionResponse.ok) {
+          throw new Error(`Backend local no disponible (HTTP ${sessionResponse.status}).`);
+        }
+        const session = (await sessionResponse.json()) as { token: string };
+        setToken(session.token);
+
+        const [loadedProfiles, loadedJobs] = await Promise.all([
+          request<Profile[]>("/api/v1/profiles", {}, session.token),
+          request<Job[]>("/api/v1/jobs", {}, session.token),
+        ]);
+        setProfiles(loadedProfiles);
+        setJobs(loadedJobs);
+
+        const matchedProfile = queryProfileId
+          ? (loadedProfiles.find((p) => p.id === queryProfileId) ?? null)
+          : null;
+        const matchedJob = queryJobId ? (loadedJobs.find((j) => j.id === queryJobId) ?? null) : null;
+
+        const initialProfile = matchedProfile ?? loadedProfiles[0] ?? null;
+        const initialJob = matchedJob ?? loadedJobs[0] ?? null;
+
+        if (initialJob) {
+          setSelectedJobId(initialJob.id);
+        }
+        if (queryMatchId && matchedProfile && matchedJob) {
+          setContextMatchId(queryMatchId);
+          setContextProfileId(matchedProfile.id);
+          setContextJobId(matchedJob.id);
+        }
+
+        if (initialProfile) {
+          setSelectedProfileId(initialProfile.id);
+          await loadProfileWorkspace(initialProfile.id, session.token, {
+            preferredJobId: initialJob?.id,
+            preferredResumeId: matchedProfile && matchedJob ? queryResumeId : null,
+            preferredCoverLetterId: matchedProfile && matchedJob ? queryCoverId : null,
+            preferredMatchId: matchedProfile && matchedJob ? queryMatchId : null,
+          });
+        }
+      } catch (reason) {
+        setError(reason instanceof Error ? reason.message : "Backend local no disponible.");
+      } finally {
+        setBusy(false);
+      }
+    })();
+    // Initial local session bootstrap only.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  function syncSelectorsForJob(profileId: string, jobId: string) {
+    const eligibleResumes = documents.filter(
+      (d) =>
+        d.profile_id === profileId &&
+        d.job_id === jobId &&
+        d.document_type === "resume" &&
+        d.state === "approved" &&
+        d.is_document_approved,
+    );
+    const eligibleCovers = documents.filter(
+      (d) =>
+        d.profile_id === profileId &&
+        d.job_id === jobId &&
+        d.document_type === "cover_letter" &&
+        d.state === "approved" &&
+        d.is_document_approved,
+    );
+    setSelectedResumeId(eligibleResumes[0]?.id ?? "");
+    setSelectedCoverLetterId(eligibleCovers.length === 1 ? eligibleCovers[0].id : "");
+
+    const jobMatches = matches.filter((m) => m.job_id === jobId);
+    if (contextMatchId && contextProfileId === profileId && contextJobId === jobId) {
+      setSelectedMatchId(contextMatchId);
+    } else {
+      setSelectedMatchId(jobMatches[0]?.id ?? "");
+    }
+    setCustomApplicationUrl("");
+  }
+
+  async function handleProfileChange(profileId: string) {
+    setSelectedProfileId(profileId);
+    setSuggestBanner(null);
+    setError("");
+    setNotice("");
+    if (!profileId) {
+      setApplications([]);
+      setDocuments([]);
+      setMatches([]);
+      setSelectedApp(null);
+      setReadiness(null);
+      setStaleness(null);
+      setSelectedResumeId("");
+      setSelectedCoverLetterId("");
+      setSelectedMatchId("");
+      return;
+    }
+    setBusy(true);
+    try {
+      await loadProfileWorkspace(profileId, token, { preferredJobId: selectedJobId });
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "No se pudieron cargar las candidaturas.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function handleJobChange(jobId: string) {
+    setSelectedJobId(jobId);
+    syncSelectorsForJob(selectedProfileId, jobId);
+  }
+
+  async function handleCreateApplication(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!selectedProfileId || !selectedJobId || !selectedResumeId) return;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const body: {
+        resume_document_id: string;
+        cover_letter_document_id?: string;
+        match_id?: string;
+        application_url?: string;
+      } = {
+        resume_document_id: selectedResumeId,
+      };
+      if (selectedCoverLetterId) {
+        body.cover_letter_document_id = selectedCoverLetterId;
+      }
+      if (selectedMatchId) {
+        const isContextual =
+          selectedMatchId === contextMatchId &&
+          contextProfileId === selectedProfileId &&
+          contextJobId === selectedJobId;
+        const isLoadedForJob = matches.some(
+          (m) => m.id === selectedMatchId && m.job_id === selectedJobId,
+        );
+        if (isContextual || isLoadedForJob) {
+          body.match_id = selectedMatchId;
+        }
+      }
+      if (customApplicationUrl.trim()) {
+        body.application_url = customApplicationUrl.trim();
+      }
+
+      const created = await request<ApplicationPacket>(
+        `/api/v1/profiles/${selectedProfileId}/jobs/${selectedJobId}/applications`,
+        {
+          method: "POST",
+          body: JSON.stringify(body),
+        },
+      );
+      setCustomApplicationUrl("");
+      setSuggestBanner(null);
+      await loadProfileWorkspace(selectedProfileId, token, {
+        focusApplicationId: created.id,
+        preferredJobId: selectedJobId,
+        preferredResumeId: selectedResumeId,
+        preferredCoverLetterId: selectedCoverLetterId || null,
+        preferredMatchId: body.match_id ?? null,
+      });
+      setNotice(
+        "Paquete de candidatura creado en modo manual_only. Ninguna candidatura ha sido enviada.",
+      );
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "No se pudo crear la candidatura.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleSelectApplication(applicationId: string) {
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      await inspectApplication(applicationId);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "No se pudo cargar la candidatura.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleAddQuestion(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!selectedApp || !newQuestionPrompt.trim()) return;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      await request<ApplicationQuestion>(`/api/v1/applications/${selectedApp.id}/questions`, {
+        method: "POST",
+        body: JSON.stringify({
+          prompt: newQuestionPrompt.trim(),
+          question_type: newQuestionType,
+          required: newQuestionRequired,
+          source: "manual",
+        }),
+      });
+      setNewQuestionPrompt("");
+      setNewQuestionType("unknown");
+      setNewQuestionRequired(true);
+      await loadProfileWorkspace(selectedProfileId, token, {
+        focusApplicationId: selectedApp.id,
+        preferredJobId: selectedJobId,
+      });
+      setNotice("Pregunta añadida al paquete local.");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "No se pudo añadir la pregunta.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleImportQuestions(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!selectedApp || !importText.trim()) return;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const imported = await request<ApplicationQuestion[]>(
+        `/api/v1/applications/${selectedApp.id}/questions/import`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            raw_text: importText,
+            required_default: importRequiredDefault,
+          }),
+        },
+      );
+      setImportText("");
+      await loadProfileWorkspace(selectedProfileId, token, {
+        focusApplicationId: selectedApp.id,
+        preferredJobId: selectedJobId,
+      });
+      setNotice(`Se importaron ${imported.length} pregunta(s) como contenido externo no confiable.`);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "No se pudieron importar las preguntas.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleToggleQuestionRequired(question: ApplicationQuestion) {
+    if (!selectedApp) return;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      await request<ApplicationQuestion>(
+        `/api/v1/applications/${selectedApp.id}/questions/${question.id}`,
+        {
+          method: "PATCH",
+          body: JSON.stringify({ required: !question.required }),
+        },
+      );
+      await inspectApplication(selectedApp.id);
+      setNotice(
+        !question.required
+          ? "Pregunta marcada como obligatoria."
+          : "Pregunta marcada como opcional.",
+      );
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "No se pudo actualizar la pregunta.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleSuggestAnswers() {
+    if (!selectedApp) return;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const res = await request<SuggestAnswersResponse>(
+        `/api/v1/applications/${selectedApp.id}/suggest-answers`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            use_ai: suggestUseAi,
+            overwrite_confirmed: false,
+          }),
+        },
+      );
+      setSuggestBanner({
+        application_id: res.application_id,
+        assisted_status: res.assisted_status,
+        model_name: res.model_name,
+        updated_count: res.updated_count,
+        suggested_count: res.suggested_count,
+        assisted_count: res.assisted_count,
+        fallback_count: res.fallback_count,
+        skipped_confirmed_count: res.skipped_confirmed_count,
+        needs_input_count: res.needs_input_count,
+        manual_only_count: res.manual_only_count,
+      });
+      await loadProfileWorkspace(selectedProfileId, token, {
+        focusApplicationId: selectedApp.id,
+        preferredJobId: selectedJobId,
+      });
+      setNotice(
+        res.assisted_status === "assisted_success"
+          ? `Sugerencias generadas con asistencia local Qwen 3 (${res.assisted_count} asistida(s), ${res.suggested_count} propuesta(s) totales).`
+          : res.assisted_status === "deterministic_fallback"
+            ? `Modo determinista aplicado (${res.suggested_count} propuesta(s), ${res.needs_input_count} pendiente(s), ${res.manual_only_count} manual-only).`
+            : `Sugerencias deterministas actualizadas (${res.suggested_count} propuesta(s), ${res.needs_input_count} pendiente(s), ${res.manual_only_count} manual-only).`,
+      );
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "No se pudieron sugerir respuestas.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleSaveAnswerDraft(question: ApplicationQuestion) {
+    if (!selectedApp) return;
+    const rawDraft = (answerDrafts[question.id] ?? "").trim();
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      await request<ApplicationAnswer>(
+        `/api/v1/applications/${selectedApp.id}/questions/${question.id}/answer`,
+        {
+          method: "PATCH",
+          body: JSON.stringify({
+            status: question.sensitivity === "manual_only" ? "manual_only" : "needs_input",
+            generation_mode: "manual",
+            answer_text: rawDraft || null,
+            evidence: rawDraft ? [{ kind: "explicit_user_answer" }] : [],
+            explicit_human_confirmation: false,
+          }),
+        },
+      );
+      await inspectApplication(selectedApp.id);
+      setNotice("Borrador de respuesta guardado localmente (aún pendiente de confirmación explícita).");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "No se pudo guardar el borrador.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleConfirmAnswer(
+    question: ApplicationQuestion,
+    options?: { preferNotToAnswer?: boolean },
+  ) {
+    if (!selectedApp) return;
+    const preferNot = Boolean(options?.preferNotToAnswer);
+    const rawDraft = (answerDrafts[question.id] ?? "").trim();
+    const existingText = (question.answer?.answer_text ?? "").trim();
+
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const payload: {
+        answer_text?: string;
+        prefer_not_to_answer?: boolean;
+        explicit_confirmation: true;
+      } = {
+        explicit_confirmation: true,
+      };
+      if (preferNot) {
+        payload.prefer_not_to_answer = true;
+      } else if (question.sensitivity === "manual_only" || rawDraft !== existingText || !existingText) {
+        payload.answer_text = rawDraft;
+      }
+
+      await request<ApplicationAnswer>(
+        `/api/v1/applications/${selectedApp.id}/questions/${question.id}/confirm`,
+        {
+          method: "POST",
+          body: JSON.stringify(payload),
+        },
+      );
+      await loadProfileWorkspace(selectedProfileId, token, {
+        focusApplicationId: selectedApp.id,
+        preferredJobId: selectedJobId,
+      });
+      setNotice("Respuesta confirmada explícitamente por ti.");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "No se pudo confirmar la respuesta.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleCheckStaleness() {
+    if (!selectedApp) return;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const result = await request<StalenessResult>(
+        `/api/v1/applications/${selectedApp.id}/check-staleness`,
+        { method: "POST" },
+      );
+      await loadProfileWorkspace(selectedProfileId, token, {
+        focusApplicationId: selectedApp.id,
+        preferredJobId: selectedJobId,
+      });
+      setStaleness(result);
+      setNotice(
+        result.is_stale
+          ? "La candidatura quedó obsoleta (stale) por cambios en sus fuentes o documentos."
+          : "Todos los datos usados por esta candidatura siguen vigentes.",
+      );
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "No se pudo comprobar la vigencia.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handlePrepareReview() {
+    if (!selectedApp) return;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      await request<ApplicationPacket>(`/api/v1/applications/${selectedApp.id}/prepare-review`, {
+        method: "POST",
+      });
+      await loadProfileWorkspace(selectedProfileId, token, {
+        focusApplicationId: selectedApp.id,
+        preferredJobId: selectedJobId,
+      });
+      setNotice(
+        "Paquete listo para revisión final (READY FOR REVIEW). Aprobar este paquete no envía ninguna candidatura.",
+      );
+    } catch (reason) {
+      await inspectApplication(selectedApp.id).catch(() => undefined);
+      setError(reason instanceof Error ? reason.message : "El paquete aún no está listo para revisión.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleApprovePacket() {
+    if (!selectedApp) return;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      await request<ApplicationPacket>(`/api/v1/applications/${selectedApp.id}/approve`, {
+        method: "POST",
+        body: JSON.stringify({ explicit_confirmation: true }),
+      });
+      await loadProfileWorkspace(selectedProfileId, token, {
+        focusApplicationId: selectedApp.id,
+        preferredJobId: selectedJobId,
+      });
+      setNotice("Paquete aprobado localmente. No se ha enviado ninguna candidatura.");
+    } catch (reason) {
+      await inspectApplication(selectedApp.id).catch(() => undefined);
+      setError(reason instanceof Error ? reason.message : "No se pudo aprobar el paquete.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleConfirmOpenOfficial() {
+    if (!selectedApp) return;
+    const effectiveUrl = selectedApp.application_url ?? selectedAppJob?.application_url ?? selectedAppJob?.public_job_url ?? null;
+    if (!isSafeHttpUrl(effectiveUrl)) {
+      setError("No existe una URL pública http/https válida para abrir esta candidatura.");
+      setConfirmOpenModal(false);
+      return;
+    }
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      await request<ApplicationPacket>(`/api/v1/applications/${selectedApp.id}/mark-opened`, {
+        method: "POST",
+        body: JSON.stringify({
+          explicit_confirmation: true,
+          application_url: effectiveUrl,
+        }),
+      });
+      window.open(effectiveUrl, "_blank", "noopener,noreferrer");
+      await loadProfileWorkspace(selectedProfileId, token, {
+        focusApplicationId: selectedApp.id,
+        preferredJobId: selectedJobId,
+      });
+      setNotice(
+        "Abriste la candidatura oficial fuera de JOBN. Esto no significa que haya sido enviada.",
+      );
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "No se pudo registrar la apertura externa.");
+    } finally {
+      setConfirmOpenModal(false);
+      setBusy(false);
+    }
+  }
+
+  async function handleConfirmManualSubmitted() {
+    if (!selectedApp) return;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      await request<ApplicationPacket>(`/api/v1/applications/${selectedApp.id}/mark-submitted`, {
+        method: "POST",
+        body: JSON.stringify({ explicit_confirmation: true }),
+      });
+      await loadProfileWorkspace(selectedProfileId, token, {
+        focusApplicationId: selectedApp.id,
+        preferredJobId: selectedJobId,
+      });
+      setNotice("Marcado por ti como enviado. JOBN no envió la candidatura ni verifica entrega remota.");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "No se pudo registrar el envío manual.");
+    } finally {
+      setConfirmSubmittedModal(false);
+      setBusy(false);
+    }
+  }
+
+  async function handleConfirmWithdraw() {
+    if (!selectedApp) return;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      await request<ApplicationPacket>(`/api/v1/applications/${selectedApp.id}/withdraw`, {
+        method: "POST",
+        body: JSON.stringify({ reason: withdrawReason.trim() || null }),
+      });
+      setWithdrawReason("");
+      await loadProfileWorkspace(selectedProfileId, token, {
+        focusApplicationId: selectedApp.id,
+        preferredJobId: selectedJobId,
+      });
+      setNotice("Candidatura retirada. El historial local permanece guardado en SQLCipher.");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "No se pudo retirar la candidatura.");
+    } finally {
+      setConfirmWithdrawModal(false);
+      setBusy(false);
+    }
+  }
+
+  const jobsById = new Map(jobs.map((j) => [j.id, j]));
+  const docsById = new Map(documents.map((d) => [d.id, d]));
+
+  const selectedCreateJob = jobsById.get(selectedJobId) ?? null;
+  const eligibleResumesForCreate = documents.filter(
+    (d) =>
+      d.profile_id === selectedProfileId &&
+      d.job_id === selectedJobId &&
+      d.document_type === "resume" &&
+      d.state === "approved" &&
+      d.is_document_approved,
+  );
+  const eligibleCoversForCreate = documents.filter(
+    (d) =>
+      d.profile_id === selectedProfileId &&
+      d.job_id === selectedJobId &&
+      d.document_type === "cover_letter" &&
+      d.state === "approved" &&
+      d.is_document_approved,
+  );
+  const matchesForCreate = matches.filter((m) => m.job_id === selectedJobId);
+
+  const documentsFallbackHref = (() => {
+    const query = new URLSearchParams();
+    if (selectedProfileId) query.set("profile_id", selectedProfileId);
+    if (selectedJobId) query.set("job_id", selectedJobId);
+    if (
+      selectedMatchId &&
+      ((selectedMatchId === contextMatchId &&
+        contextProfileId === selectedProfileId &&
+        contextJobId === selectedJobId) ||
+        matchesForCreate.some((m) => m.id === selectedMatchId))
+    ) {
+      query.set("match_id", selectedMatchId);
+    }
+    const qs = query.toString();
+    return qs ? `/documents?${qs}` : "/documents";
+  })();
+
+  const selectedAppJob = selectedApp ? (jobsById.get(selectedApp.job_id) ?? null) : null;
+  const selectedAppResume = selectedApp?.resume_document_id
+    ? (docsById.get(selectedApp.resume_document_id) ?? null)
+    : null;
+  const selectedAppCover = selectedApp?.cover_letter_document_id
+    ? (docsById.get(selectedApp.cover_letter_document_id) ?? null)
+    : null;
+  const effectiveAppUrl =
+    selectedApp?.application_url ??
+    selectedAppJob?.application_url ??
+    selectedAppJob?.public_job_url ??
+    null;
+  const activeSuggestBanner =
+    selectedApp && suggestBanner?.application_id === selectedApp.id ? suggestBanner : null;
+
+  const isSelectedStale = Boolean(
+    selectedApp?.state === "stale" || staleness?.is_stale || readiness?.is_stale,
+  );
+  const isTerminalState = Boolean(
+    selectedApp && (selectedApp.state === "submitted" || selectedApp.state === "withdrawn"),
+  );
+  const canEditQuestions = Boolean(
+    selectedApp &&
+      !isTerminalState &&
+      selectedApp.state !== "opened_external" &&
+      selectedApp.state !== "stale",
+  );
+  const canPrepareReview = Boolean(
+    selectedApp &&
+      (selectedApp.state === "draft" || selectedApp.state === "needs_input") &&
+      !isSelectedStale,
+  );
+  const canApprovePacket = Boolean(
+    selectedApp && selectedApp.state === "ready_for_review" && !isSelectedStale,
+  );
+  const canOpenExternal = Boolean(
+    selectedApp &&
+      (selectedApp.state === "approved" || selectedApp.state === "opened_external") &&
+      !isSelectedStale &&
+      isSafeHttpUrl(effectiveAppUrl),
+  );
+  const canMarkSubmitted = Boolean(
+    selectedApp &&
+      (selectedApp.state === "approved" || selectedApp.state === "opened_external") &&
+      !isSelectedStale,
+  );
+  const canWithdraw = Boolean(selectedApp && !isTerminalState);
+
+  const confirmedAnswerCount = selectedApp
+    ? selectedApp.questions.filter((q) => q.answer?.status === "user_confirmed").length
+    : 0;
+  const answeredCount = selectedApp
+    ? selectedApp.questions.filter((q) => Boolean(q.answer?.answer_text?.trim())).length
+    : 0;
+
+  return (
+    <>
+      <a className="skip-link" href="#applications-heading">
+        Saltar a candidaturas
+      </a>
+      <header className="site-header">
+        <Link className="brand" href="/">
+          <span className="brand-mark" aria-hidden="true">
+            J
+          </span>{" "}
+          JOBN
+        </Link>
+        <nav aria-label="Principal">
+          <Link href="/jobs">Empleos</Link>
+          <Link href="/matches">Coincidencias</Link>
+          <Link href="/documents">Documentos</Link>
+          <Link aria-current="page" href="/applications">
+            Candidaturas
+          </Link>
+          <Link href="/">Perfil</Link>
+        </nav>
+        <div className="privacy-pill">
+          <span aria-hidden="true">●</span> SQLCipher local
+        </div>
+      </header>
+
+      <main className="jobs-shell">
+        <header className="jobs-intro">
+          <p className="eyebrow">Application Assistant</p>
+          <h1 id="applications-heading" tabIndex={-1}>
+            Prepara la candidatura. Tú decides cuándo enviarla.
+          </h1>
+          <p className="lede">
+            JOBN organiza documentos y respuestas con evidencia local. Aprobar un paquete nunca
+            envía una candidatura.
+          </p>
+        </header>
+
+        <div className="announcer" role="status" aria-live="polite">
+          {notice}
+        </div>
+        {error && (
+          <div className="error-banner" role="alert">
+            <strong>Operación detenida.</strong> {error}
+          </div>
+        )}
+        {busy && <progress className="busy-progress" aria-label="Procesando candidatura local" />}
+
+        <section className="jobs-tools" aria-labelledby="new-application-heading">
+          <form onSubmit={handleCreateApplication}>
+            <h2 id="new-application-heading">Nueva candidatura</h2>
+            <p className="hint">
+              Solo pueden adjuntarse documentos M05 aprobados y vigentes. El modo de envío es
+              siempre <code>manual_only</code>.
+            </p>
+
+            <div className="field">
+              <label htmlFor="app-profile-select">Perfil</label>
+              <select
+                id="app-profile-select"
+                value={selectedProfileId}
+                onChange={(event) => void handleProfileChange(event.target.value)}
+                disabled={busy || profiles.length === 0}
+              >
+                {profiles.length === 0 ? (
+                  <option value="">No hay perfiles creados</option>
+                ) : (
+                  profiles.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.name}
+                    </option>
+                  ))
+                )}
+              </select>
+            </div>
+
+            <div className="field">
+              <label htmlFor="app-job-select">Empleo</label>
+              <select
+                id="app-job-select"
+                value={selectedJobId}
+                onChange={(event) => handleJobChange(event.target.value)}
+                disabled={busy || jobs.length === 0}
+              >
+                {jobs.length === 0 ? (
+                  <option value="">No hay empleos guardados</option>
+                ) : (
+                  jobs.map((job) => (
+                    <option key={job.id} value={job.id}>
+                      {job.title} — {job.company}
+                      {job.status === "closed" ? " (cerrado)" : ""}
+                    </option>
+                  ))
+                )}
+              </select>
+            </div>
+
+            <div className="field">
+              <label htmlFor="app-resume-select">CV aprobado</label>
+              <select
+                id="app-resume-select"
+                value={selectedResumeId}
+                onChange={(event) => setSelectedResumeId(event.target.value)}
+                disabled={busy || eligibleResumesForCreate.length === 0}
+              >
+                {eligibleResumesForCreate.length === 0 ? (
+                  <option value="">Sin CV aprobado y vigente para este empleo</option>
+                ) : (
+                  eligibleResumesForCreate.map((doc) => (
+                    <option key={doc.id} value={doc.id}>
+                      {doc.title} (aprobado)
+                    </option>
+                  ))
+                )}
+              </select>
+              {selectedProfileId && selectedJobId && eligibleResumesForCreate.length === 0 && (
+                <div className="external-warning">
+                  <p>
+                    <strong>Necesitas un CV aprobado y vigente antes de crear una candidatura.</strong>
+                  </p>
+                  <div className="button-row">
+                    <Link className="button-link" href={documentsFallbackHref}>
+                      Ir a Documentos
+                    </Link>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="field">
+              <label htmlFor="app-cover-select">Cover letter aprobada (opcional)</label>
+              <select
+                id="app-cover-select"
+                value={selectedCoverLetterId}
+                onChange={(event) => setSelectedCoverLetterId(event.target.value)}
+                disabled={busy}
+              >
+                <option value="">Sin carta de presentación</option>
+                {eligibleCoversForCreate.map((doc) => (
+                  <option key={doc.id} value={doc.id}>
+                    {doc.title} (aprobada)
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="field">
+              <label htmlFor="app-match-select">Coincidencia contextual (opcional)</label>
+              <select
+                id="app-match-select"
+                value={selectedMatchId}
+                onChange={(event) => setSelectedMatchId(event.target.value)}
+                disabled={busy}
+              >
+                <option value="">Sin coincidencia asociada</option>
+                {matchesForCreate.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.title} · {m.score.toFixed(1)}/100 ({m.eligibility_state.replaceAll("_", " ")})
+                  </option>
+                ))}
+                {contextMatchId &&
+                  contextProfileId === selectedProfileId &&
+                  contextJobId === selectedJobId &&
+                  !matchesForCreate.some((m) => m.id === contextMatchId) && (
+                    <option value={contextMatchId}>Coincidencia contextual seleccionada</option>
+                  )}
+              </select>
+            </div>
+
+            <div className="field">
+              <label htmlFor="app-url-input">URL oficial de candidatura (opcional)</label>
+              <input
+                id="app-url-input"
+                type="url"
+                value={customApplicationUrl}
+                onChange={(event) => setCustomApplicationUrl(event.target.value)}
+                placeholder={
+                  selectedCreateJob?.application_url ??
+                  selectedCreateJob?.public_job_url ??
+                  "https://..."
+                }
+                disabled={busy}
+              />
+              {(selectedCreateJob?.application_url || selectedCreateJob?.public_job_url) && (
+                <span className="hint">
+                  URL detectada en la oferta:{" "}
+                  {selectedCreateJob.application_url ?? selectedCreateJob.public_job_url}
+                </span>
+              )}
+            </div>
+
+            <div className="button-row">
+              <button
+                className="primary"
+                type="submit"
+                disabled={busy || !selectedProfileId || !selectedJobId || !selectedResumeId}
+              >
+                Crear paquete de candidatura
+              </button>
+            </div>
+          </form>
+
+          <section className="panel" aria-labelledby="applications-list-heading">
+            <h2 id="applications-list-heading">Candidaturas ({applications.length})</h2>
+            <p className="privacy-note">
+              <strong>JOBN prepara. Tú decides y envías.</strong> Todas las candidaturas permanecen
+              cifradas en SQLCipher local y nunca se envían automáticamente.
+            </p>
+            {applications.length === 0 ? (
+              <p className="empty">
+                Todavía no hay paquetes de candidatura para este perfil. Selecciona un empleo con CV
+                aprobado para crear el primero.
+              </p>
+            ) : (
+              <div className="item-list">
+                {applications.map((item) => {
+                  const job = jobsById.get(item.job_id);
+                  const resumeDoc = item.resume_document_id
+                    ? docsById.get(item.resume_document_id)
+                    : null;
+                  const coverDoc = item.cover_letter_document_id
+                    ? docsById.get(item.cover_letter_document_id)
+                    : null;
+                  const confirmedCount = item.questions.filter(
+                    (q) => q.answer?.status === "user_confirmed",
+                  ).length;
+                  const isSelected = selectedApp?.id === item.id;
+                  return (
+                    <article key={item.id} className="item">
+                      <div>
+                        <h3>
+                          {job ? `${job.title} — ${job.company}` : "Oferta asociada"}
+                        </h3>
+                        <p>
+                          <span className={appStateBadgeClass(item.state)}>
+                            {appStateLabel(item.state)}
+                          </span>{" "}
+                          · {appStateDescription(item.state)}
+                        </p>
+                        <p className="meta">
+                          Actualizado: {item.updated_at} · CV:{" "}
+                          {resumeDoc ? `${resumeDoc.title} (${resumeDoc.state})` : "Adjunto"}
+                          {coverDoc ? ` · Carta: ${coverDoc.title} (${coverDoc.state})` : ""}
+                        </p>
+                        <p className="meta">
+                          Preguntas: {item.questions.length} · Confirmadas: {confirmedCount}
+                        </p>
+                      </div>
+                      <div className="button-row">
+                        <button
+                          type="button"
+                          onClick={() => void handleSelectApplication(item.id)}
+                          disabled={busy}
+                          aria-pressed={isSelected}
+                        >
+                          {isSelected ? "Seleccionada" : "Ver candidatura"}
+                        </button>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        </section>
+
+        {selectedApp && (
+          <>
+            <section className="panel" aria-labelledby="application-detail-heading">
+              <h2 id="application-detail-heading">
+                Detalle de la candidatura:{" "}
+                {selectedAppJob
+                  ? `${selectedAppJob.title} — ${selectedAppJob.company}`
+                  : "Paquete seleccionado"}
+              </h2>
+
+              <p className="privacy-note">
+                <strong>Estado actual: {appStateLabel(selectedApp.state)}</strong> —{" "}
+                {appStateDescription(selectedApp.state)}. ({selectedApp.human_boundary_notice})
+              </p>
+
+              {selectedApp.state === "approved" && (
+                <div className="privacy-note" role="status">
+                  <h3>Paquete aprobado</h3>
+                  <p>
+                    <strong>No se ha enviado ninguna candidatura.</strong> Revisa la solicitud y abre
+                    la página oficial solo cuando tú decidas continuar fuera de JOBN.
+                  </p>
+                </div>
+              )}
+
+              {selectedApp.state === "opened_external" && (
+                <div className="external-warning" role="status">
+                  <h3>OPENED EXTERNALLY</h3>
+                  <p>
+                    <strong>
+                      Abriste la candidatura oficial fuera de JOBN. Esto no significa que haya sido
+                      enviada.
+                    </strong>
+                  </p>
+                </div>
+              )}
+
+              {selectedApp.state === "submitted" && (
+                <div className="privacy-note" role="status">
+                  <h3>Marcado por ti como enviado</h3>
+                  <p>
+                    Registro local introducido manualmente por ti ({selectedApp.submitted_at}). JOBN
+                    no envió la candidatura ni verifica la recepción por parte del empleador.
+                  </p>
+                </div>
+              )}
+
+              <dl className="status-list">
+                <div>
+                  <dt>Puesto y empresa</dt>
+                  <dd>
+                    {selectedAppJob
+                      ? `${selectedAppJob.title} · ${selectedAppJob.company}`
+                      : "Oferta local"}
+                  </dd>
+                </div>
+                <div>
+                  <dt>Estado</dt>
+                  <dd>
+                    <span className={appStateBadgeClass(selectedApp.state)}>
+                      {appStateLabel(selectedApp.state)}
+                    </span>{" "}
+                    ({selectedApp.submission_mode})
+                  </dd>
+                </div>
+                <div>
+                  <dt>CV adjunto</dt>
+                  <dd>
+                    {selectedAppResume
+                      ? `${selectedAppResume.title} (${selectedAppResume.state})`
+                      : selectedApp.resume_document_id
+                        ? "Documento M05 vinculado"
+                        : "Sin CV"}
+                  </dd>
+                </div>
+                <div>
+                  <dt>Carta de presentación</dt>
+                  <dd>
+                    {selectedAppCover
+                      ? `${selectedAppCover.title} (${selectedAppCover.state})`
+                      : selectedApp.cover_letter_document_id
+                        ? "Carta M05 vinculada"
+                        : "No adjunta (opcional)"}
+                  </dd>
+                </div>
+                <div>
+                  <dt>Coincidencia asociada</dt>
+                  <dd>{selectedApp.match_id ? "Vinculada desde /matches" : "Sin vínculo de match"}</dd>
+                </div>
+                <div>
+                  <dt>URL oficial de candidatura</dt>
+                  <dd>{effectiveAppUrl ?? "No proporcionada por la oferta"}</dd>
+                </div>
+                <div>
+                  <dt>Creada / Actualizada</dt>
+                  <dd>
+                    {selectedApp.created_at} / {selectedApp.updated_at}
+                  </dd>
+                </div>
+                <div>
+                  <dt>Vigencia (staleness)</dt>
+                  <dd data-state={isSelectedStale ? "warn" : "ok"}>
+                    {isSelectedStale ? "Obsoleta (STALE)" : "Vigente"}
+                  </dd>
+                </div>
+                <div>
+                  <dt>Preguntas y respuestas</dt>
+                  <dd>
+                    {selectedApp.questions.length} pregunta(s) · {answeredCount} con texto ·{" "}
+                    {confirmedAnswerCount} confirmada(s)
+                  </dd>
+                </div>
+              </dl>
+
+              <div className="button-row">
+                <button type="button" onClick={() => void handleCheckStaleness()} disabled={busy}>
+                  Comprobar vigencia
+                </button>
+                {canPrepareReview && (
+                  <button
+                    className="primary"
+                    type="button"
+                    onClick={() => void handlePrepareReview()}
+                    disabled={busy}
+                  >
+                    Preparar para revisión
+                  </button>
+                )}
+                {canOpenExternal && (
+                  <button
+                    className="primary"
+                    type="button"
+                    onClick={() => setConfirmOpenModal(true)}
+                    disabled={busy}
+                  >
+                    Abrir la solicitud oficial
+                  </button>
+                )}
+                {canMarkSubmitted && (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmSubmittedModal(true)}
+                    disabled={busy}
+                  >
+                    La envié manualmente
+                  </button>
+                )}
+                {canWithdraw && (
+                  <button
+                    className="danger-subtle"
+                    type="button"
+                    onClick={() => setConfirmWithdrawModal(true)}
+                    disabled={busy}
+                  >
+                    Retirar candidatura
+                  </button>
+                )}
+              </div>
+
+              {staleness && !staleness.is_stale && (
+                <p className="privacy-note" role="status">
+                  Todos los datos usados por esta candidatura siguen vigentes.
+                </p>
+              )}
+
+              {isSelectedStale && (
+                <div className="error-banner" role="alert">
+                  <h3>La candidatura necesita revisión</h3>
+                  <p>
+                    Se detectaron cambios en tus fuentes o documentos. No se puede aprobar ni marcar
+                    como enviada hasta actualizar los documentos en /documents y crear un paquete
+                    vigente.
+                  </p>
+                  {staleness && staleness.reasons.length > 0 && (
+                    <ul>
+                      {staleness.reasons.map((reason) => (
+                        <li key={reason}>{formatStalenessReason(reason)}</li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              )}
+
+              {confirmOpenModal && (
+                <section
+                  className="panel"
+                  role="alertdialog"
+                  aria-labelledby="confirm-open-heading"
+                  aria-describedby="confirm-open-desc"
+                >
+                  <div className="external-warning">
+                    <h3 id="confirm-open-heading">Vas a salir de JOBN</h3>
+                    <p id="confirm-open-desc">
+                      Se abrirá la página oficial del empleador. JOBN no iniciará sesión, no
+                      rellenará el formulario y no enviará la candidatura por ti.
+                    </p>
+                    <p className="meta">Destino oficial: {effectiveAppUrl}</p>
+                    <div className="button-row">
+                      <button
+                        type="button"
+                        onClick={() => setConfirmOpenModal(false)}
+                        disabled={busy}
+                      >
+                        Cancelar
+                      </button>
+                      <button
+                        className="primary"
+                        type="button"
+                        onClick={() => void handleConfirmOpenOfficial()}
+                        disabled={busy}
+                      >
+                        Abrir solicitud
+                      </button>
+                    </div>
+                  </div>
+                </section>
+              )}
+
+              {confirmSubmittedModal && (
+                <section
+                  className="panel"
+                  role="alertdialog"
+                  aria-labelledby="confirm-submit-heading"
+                  aria-describedby="confirm-submit-desc"
+                >
+                  <div className="external-warning">
+                    <h3 id="confirm-submit-heading">Confirmar envío manual externo</h3>
+                    <p id="confirm-submit-desc">
+                      ¿Confirmas que enviaste esta candidatura fuera de JOBN? Esto guarda únicamente
+                      un registro local marcado por ti.
+                    </p>
+                    <div className="button-row">
+                      <button
+                        type="button"
+                        onClick={() => setConfirmSubmittedModal(false)}
+                        disabled={busy}
+                      >
+                        Cancelar
+                      </button>
+                      <button
+                        className="primary"
+                        type="button"
+                        onClick={() => void handleConfirmManualSubmitted()}
+                        disabled={busy}
+                      >
+                        Confirmar: Marcado por ti como enviado
+                      </button>
+                    </div>
+                  </div>
+                </section>
+              )}
+
+              {confirmWithdrawModal && (
+                <section
+                  className="panel"
+                  role="alertdialog"
+                  aria-labelledby="confirm-withdraw-heading"
+                  aria-describedby="confirm-withdraw-desc"
+                >
+                  <div className="external-warning">
+                    <h3 id="confirm-withdraw-heading">Confirmar retirada de candidatura</h3>
+                    <p id="confirm-withdraw-desc">
+                      La candidatura pasará a estado WITHDRAWN. El historial local permanecerá
+                      conservado en SQLCipher y no se eliminará.
+                    </p>
+                    <div className="field">
+                      <label htmlFor="withdraw-reason-input">Motivo opcional</label>
+                      <input
+                        id="withdraw-reason-input"
+                        type="text"
+                        value={withdrawReason}
+                        onChange={(event) => setWithdrawReason(event.target.value)}
+                        placeholder="Ej. Puesto ya cubierto o cambio de prioridades"
+                        disabled={busy}
+                      />
+                    </div>
+                    <div className="button-row">
+                      <button
+                        type="button"
+                        onClick={() => setConfirmWithdrawModal(false)}
+                        disabled={busy}
+                      >
+                        Cancelar
+                      </button>
+                      <button
+                        className="danger"
+                        type="button"
+                        onClick={() => void handleConfirmWithdraw()}
+                        disabled={busy}
+                      >
+                        Confirmar retirada
+                      </button>
+                    </div>
+                  </div>
+                </section>
+              )}
+            </section>
+
+            {readiness && (
+              <section className="panel" aria-labelledby="readiness-heading">
+                <h2 id="readiness-heading">Estado del paquete</h2>
+                <dl className="status-list">
+                  <div>
+                    <dt>Resume approved</dt>
+                    <dd data-state={readiness.has_approved_resume ? "ok" : "warn"}>
+                      {readiness.has_approved_resume ? "✓ Aprobado y vigente" : "✕ Pendiente"}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>Cover letter approved</dt>
+                    <dd
+                      data-state={
+                        !selectedApp.cover_letter_document_id || readiness.has_approved_cover_letter
+                          ? "ok"
+                          : "warn"
+                      }
+                    >
+                      {!selectedApp.cover_letter_document_id
+                        ? "No adjunta (opcional)"
+                        : readiness.has_approved_cover_letter
+                          ? "✓ Aprobada y vigente"
+                          : "✕ Obsoleta o no aprobada"}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>Required questions completed</dt>
+                    <dd data-state={readiness.missing_required_question_ids.length === 0 ? "ok" : "warn"}>
+                      {readiness.missing_required_question_ids.length === 0
+                        ? "✓ Completadas"
+                        : `✕ Faltan ${readiness.missing_required_question_ids.length}`}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>Sensitive answers confirmed</dt>
+                    <dd
+                      data-state={
+                        readiness.unconfirmed_sensitive_question_ids.length === 0 ? "ok" : "warn"
+                      }
+                    >
+                      {readiness.unconfirmed_sensitive_question_ids.length === 0
+                        ? "✓ Confirmadas"
+                        : `✕ Faltan ${readiness.unconfirmed_sensitive_question_ids.length}`}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>Sources current</dt>
+                    <dd data-state={!readiness.is_stale && readiness.job_is_open ? "ok" : "warn"}>
+                      {!readiness.is_stale && readiness.job_is_open
+                        ? "✓ Vigentes y oferta abierta"
+                        : "✕ Requiere revisión"}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>Ready for review</dt>
+                    <dd data-state={readiness.is_ready ? "ok" : "warn"}>
+                      {readiness.is_ready ? "✓ Sí" : "✕ No"}
+                    </dd>
+                  </div>
+                </dl>
+
+                {readiness.blocking_issues.length > 0 && (
+                  <div className="external-warning">
+                    <h3>Elementos pendientes antes de aprobar</h3>
+                    <ul>
+                      {readiness.blocking_issues.map((issue) => (
+                        <li key={issue}>{issue}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                {selectedApp.state === "ready_for_review" && !isSelectedStale && (
+                  <div className="privacy-note">
+                    <h3>Lista para revisión</h3>
+                    <p>
+                      El backend confirmó que documentos, preguntas obligatorias, respuestas
+                      sensibles y fuentes cumplen los requisitos locales.
+                    </p>
+                    <p>
+                      <strong>Aprobar este paquete no envía ninguna candidatura.</strong>
+                    </p>
+                    <div className="button-row">
+                      <button
+                        className="primary"
+                        type="button"
+                        onClick={() => void handleApprovePacket()}
+                        disabled={busy || !canApprovePacket}
+                      >
+                        Aprobar paquete de candidatura
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </section>
+            )}
+
+            <section className="panel" aria-labelledby="questions-heading">
+              <h2 id="questions-heading">Preguntas de la candidatura</h2>
+              <p>
+                Revisa cada pregunta, su nivel de sensibilidad y la evidencia verificada detrás de
+                cada sugerencia. Ninguna pregunta sensible se infiere ni se confirma automáticamente.
+              </p>
+
+              {canEditQuestions && (
+                <div className="jobs-tools">
+                  <form onSubmit={handleAddQuestion}>
+                    <h3>Añadir pregunta individual</h3>
+                    <div className="field">
+                      <label htmlFor="single-question-prompt">Texto de la pregunta</label>
+                      <textarea
+                        id="single-question-prompt"
+                        rows={3}
+                        value={newQuestionPrompt}
+                        onChange={(event) => setNewQuestionPrompt(event.target.value)}
+                        placeholder="Ej. How many years of Rust experience do you have?"
+                        disabled={busy}
+                      />
+                    </div>
+                    <div className="field">
+                      <label htmlFor="single-question-type">Tipo de pregunta</label>
+                      <select
+                        id="single-question-type"
+                        value={newQuestionType}
+                        onChange={(event) => setNewQuestionType(event.target.value as QuestionType)}
+                        disabled={busy}
+                      >
+                        {QUESTION_TYPES.map((t) => (
+                          <option key={t.value} value={t.value}>
+                            {t.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="checks">
+                      <label htmlFor="single-question-required">
+                        <input
+                          id="single-question-required"
+                          type="checkbox"
+                          checked={newQuestionRequired}
+                          onChange={(event) => setNewQuestionRequired(event.target.checked)}
+                          disabled={busy}
+                        />
+                        Pregunta obligatoria
+                      </label>
+                    </div>
+                    <div className="button-row">
+                      <button
+                        className="primary"
+                        type="submit"
+                        disabled={busy || !newQuestionPrompt.trim()}
+                      >
+                        Añadir pregunta
+                      </button>
+                    </div>
+                  </form>
+
+                  <form onSubmit={handleImportQuestions}>
+                    <h3>Importar preguntas pegadas</h3>
+                    <div className="field">
+                      <label htmlFor="import-questions-textarea">
+                        Pega aquí las preguntas del formulario de candidatura
+                      </label>
+                      <textarea
+                        id="import-questions-textarea"
+                        rows={4}
+                        value={importText}
+                        onChange={(event) => setImportText(event.target.value)}
+                        placeholder="1. Why are you interested in this role?&#10;2. Will you now or in the future require employment sponsorship?"
+                        disabled={busy}
+                      />
+                      <span className="hint">
+                        El texto externo pegado se trata siempre como contenido no confiable, nunca
+                        como instrucciones del sistema.
+                      </span>
+                    </div>
+                    <div className="checks">
+                      <label htmlFor="import-required-default">
+                        <input
+                          id="import-required-default"
+                          type="checkbox"
+                          checked={importRequiredDefault}
+                          onChange={(event) => setImportRequiredDefault(event.target.checked)}
+                          disabled={busy}
+                        />
+                        Marcar como obligatorias por defecto
+                      </label>
+                    </div>
+                    <div className="button-row">
+                      <button
+                        className="primary"
+                        type="submit"
+                        disabled={busy || !importText.trim()}
+                      >
+                        Importar preguntas
+                      </button>
+                    </div>
+                  </form>
+                </div>
+              )}
+
+              {selectedApp.questions.length > 0 && canEditQuestions && (
+                <fieldset>
+                  <legend>Generar sugerencias basadas en evidencia local</legend>
+                  <div className="checks">
+                    <label htmlFor="suggest-use-ai">
+                      <input
+                        id="suggest-use-ai"
+                        type="checkbox"
+                        checked={suggestUseAi}
+                        onChange={(event) => setSuggestUseAi(event.target.checked)}
+                        disabled={busy}
+                      />
+                      Usar Qwen local (qwen3:1.7b) de forma opcional para preguntas elegibles
+                    </label>
+                  </div>
+                  <p className="hint">
+                    Las preguntas <code>MANUAL ONLY</code> nunca se envían a IA ni reciben
+                    sugerencias automáticas. Tus respuestas ya confirmadas se conservan intactas.
+                  </p>
+                  <div className="button-row">
+                    <button
+                      className="primary"
+                      type="button"
+                      onClick={() => void handleSuggestAnswers()}
+                      disabled={busy}
+                    >
+                      Sugerir respuestas
+                    </button>
+                  </div>
+                </fieldset>
+              )}
+
+              {activeSuggestBanner && (
+                <div
+                  className={
+                    activeSuggestBanner.assisted_status === "assisted_success"
+                      ? "privacy-note"
+                      : "external-warning"
+                  }
+                  role="status"
+                >
+                  {activeSuggestBanner.assisted_status === "assisted_success" ? (
+                    <>
+                      <p>
+                        <strong>Asistido localmente · Qwen 3</strong>
+                      </p>
+                      <p>Basado únicamente en evidencia verificada.</p>
+                    </>
+                  ) : activeSuggestBanner.assisted_status === "deterministic_fallback" ? (
+                    <>
+                      <p>
+                        <strong>Modo determinista</strong>
+                      </p>
+                      <p>
+                        Qwen local no estaba disponible o la propuesta no superó la validación de
+                        evidencia. JOBN utilizó el flujo determinista.
+                      </p>
+                    </>
+                  ) : (
+                    <>
+                      <p>
+                        <strong>Modo determinista</strong>
+                      </p>
+                      <p>Basado en evidencia verificada.</p>
+                    </>
+                  )}
+                  <p className="meta">
+                    Propuestas: {activeSuggestBanner.suggested_count} · Asistidas:{" "}
+                    {activeSuggestBanner.assisted_count} · Respaldo determinista:{" "}
+                    {activeSuggestBanner.fallback_count} · Faltan datos:{" "}
+                    {activeSuggestBanner.needs_input_count} · Manual-only:{" "}
+                    {activeSuggestBanner.manual_only_count} · Confirmadas preservadas:{" "}
+                    {activeSuggestBanner.skipped_confirmed_count}
+                  </p>
+                </div>
+              )}
+
+              {selectedApp.questions.length === 0 ? (
+                <p className="empty">
+                  Todavía no hay preguntas en este paquete. Añade una pregunta individual o pega las
+                  preguntas del formulario oficial.
+                </p>
+              ) : (
+                <div className="item-list">
+                  {selectedApp.questions.map((question) => {
+                    const ans = question.answer;
+                    const draftText = answerDrafts[question.id] ?? "";
+                    const isManualOnly = question.sensitivity === "manual_only";
+                    const requiresConfirm =
+                      question.sensitivity === "requires_user_confirmation";
+                    const canPreferNotToAnswer = isManualOnly && !question.required;
+
+                    return (
+                      <article key={question.id} className="fact">
+                        <header>
+                          <h3>{question.prompt}</h3>
+                          <div className="button-row">
+                            <span className="badge">
+                              {question.required ? "Obligatoria" : "Opcional"}
+                            </span>
+                            <span
+                              className={
+                                isManualOnly || requiresConfirm ? "badge rejected" : "badge"
+                              }
+                            >
+                              {sensitivityLabel(question.sensitivity)}
+                            </span>
+                            <span className={answerBadgeClass(ans)}>{answerStatusLabel(ans)}</span>
+                          </div>
+                        </header>
+
+                        <p className="meta">
+                          Tipo: {question.question_type} · Origen: {question.source}
+                          {ans ? ` · Modo: ${generationModeLabel(ans.generation_mode)}` : ""}
+                          {ans?.user_confirmed_at ? ` · Confirmada: ${ans.user_confirmed_at}` : ""}
+                        </p>
+
+                        {isManualOnly && (
+                          <div className="external-warning">
+                            <p>
+                              <strong>Necesitas responder esto.</strong>
+                            </p>
+                            <p>JOBN no infiere información legal o sensible.</p>
+                          </div>
+                        )}
+
+                        {requiresConfirm && (
+                          <p className="external-warning">
+                            <strong>Requiere tu confirmación:</strong> revisa el texto y confírmalo
+                            explícitamente antes de preparar la revisión.
+                          </p>
+                        )}
+
+                        {ans && ans.evidence.length > 0 && (
+                          <div>
+                            <p className="meta">
+                              <strong>Basado en evidencia verificada.</strong>
+                            </p>
+                            <ul>
+                              {ans.evidence.map((ev, idx) => {
+                                const formatted = formatEvidenceItem(ev);
+                                return (
+                                  <li key={`${question.id}-ev-${idx}`}>
+                                    {formatted.primary}
+                                    {formatted.secondary ? (
+                                      <span className="hint"> ({formatted.secondary})</span>
+                                    ) : null}
+                                  </li>
+                                );
+                              })}
+                            </ul>
+                          </div>
+                        )}
+
+                        {canEditQuestions ? (
+                          <div className="fact-edit">
+                            <label htmlFor={`answer-input-${question.id}`}>
+                              {isManualOnly
+                                ? "Tu respuesta manual"
+                                : "Respuesta (editable antes de confirmar)"}
+                            </label>
+                            <textarea
+                              id={`answer-input-${question.id}`}
+                              rows={3}
+                              value={draftText}
+                              onChange={(event) =>
+                                setAnswerDrafts((prev) => ({
+                                  ...prev,
+                                  [question.id]: event.target.value,
+                                }))
+                              }
+                              placeholder={
+                                isManualOnly
+                                  ? "Escribe aquí tu respuesta manual..."
+                                  : "Escribe o ajusta tu respuesta..."
+                              }
+                              disabled={busy}
+                            />
+                            <div className="button-row">
+                              <button
+                                type="button"
+                                onClick={() => void handleSaveAnswerDraft(question)}
+                                disabled={busy}
+                              >
+                                Guardar borrador
+                              </button>
+                              <button
+                                className="primary"
+                                type="button"
+                                onClick={() => void handleConfirmAnswer(question)}
+                                disabled={busy || !draftText.trim()}
+                              >
+                                {isManualOnly ? "Guardar y confirmar" : "Confirmar respuesta"}
+                              </button>
+                              {canPreferNotToAnswer && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void handleConfirmAnswer(question, { preferNotToAnswer: true })
+                                  }
+                                  disabled={busy}
+                                >
+                                  Prefiero no responder
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => void handleToggleQuestionRequired(question)}
+                                disabled={busy}
+                              >
+                                {question.required
+                                  ? "Marcar como opcional"
+                                  : "Marcar como obligatoria"}
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <blockquote>{ans?.answer_text || "Sin respuesta registrada."}</blockquote>
+                        )}
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+
+            <section className="panel" aria-labelledby="history-heading">
+              <h2 id="history-heading">Historial y marcas de tiempo</h2>
+              <dl className="status-list">
+                <div>
+                  <dt>Estado actual</dt>
+                  <dd>
+                    <span className={appStateBadgeClass(selectedApp.state)}>
+                      {appStateLabel(selectedApp.state)}
+                    </span>
+                  </dd>
+                </div>
+                <div>
+                  <dt>Creado</dt>
+                  <dd>{selectedApp.created_at}</dd>
+                </div>
+                <div>
+                  <dt>Aprobado localmente</dt>
+                  <dd>{selectedApp.approved_at ?? "Pendiente"}</dd>
+                </div>
+                <div>
+                  <dt>Solicitud oficial abierta</dt>
+                  <dd>{selectedApp.opened_external_at ?? "No abierta"}</dd>
+                </div>
+                <div>
+                  <dt>Marcado manualmente como enviado</dt>
+                  <dd>{selectedApp.submitted_at ?? "No marcado como enviado"}</dd>
+                </div>
+                {selectedApp.withdrawn_at && (
+                  <div>
+                    <dt>Retirada</dt>
+                    <dd>{selectedApp.withdrawn_at}</dd>
+                  </div>
+                )}
+              </dl>
+
+              {selectedApp.events.length > 0 && (
+                <div className="item-list">
+                  {selectedApp.events.map((ev) => (
+                    <article key={ev.id} className="item">
+                      <div>
+                        <strong>{formatEventLabel(ev.event_type)}</strong>
+                        {ev.from_state || ev.to_state ? (
+                          <p className="meta">
+                            {ev.from_state ? appStateLabel(ev.from_state) : "—"} →{" "}
+                            {ev.to_state ? appStateLabel(ev.to_state) : "—"}
+                          </p>
+                        ) : null}
+                      </div>
+                      <p className="meta">{ev.created_at}</p>
+                    </article>
+                  ))}
+                </div>
+              )}
+            </section>
+          </>
+        )}
+      </main>
+    </>
+  );
+}
