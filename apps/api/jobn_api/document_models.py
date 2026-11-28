@@ -84,6 +84,7 @@ class DocumentClaim(BaseModel):
     evidence: list[EvidenceReference] = Field(default_factory=list)
     validation_state: ClaimValidationState = ClaimValidationState.unverified
     created_at: str
+    metadata: dict[str, Any] = Field(default_factory=dict)
 
 
 class DocumentDiff(BaseModel):

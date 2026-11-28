@@ -5,11 +5,11 @@
 - Project: JOBN
 - Repository: MTheMoneyApe/JOBN
 - Last updated: 2026-11-28
-- Current mission: MISSION-05 — ATS Documents & Tailoring (Checkpoint B: Persistence Foundation)
+- Current mission: MISSION-05 — ATS Documents & Tailoring (Checkpoint C: Deterministic Generation & Validation Core)
 - Current branch: `feat/m05-ats-documents`
-- Current implementation commit: `41e7e5a` (`feat(documents): add encrypted ATS document persistence`)
-- Context version: 4
-- Previous context version: 3
+- Current implementation commit: `128e31c` (`fix(documents): enforce document provenance integrity`)
+- Context version: 5
+- Previous context version: 4
 - Last updated by: Antigravity
 - Model/agent: Antigravity
 
@@ -142,8 +142,8 @@ curl http://127.0.0.1:11434/api/ps
 | Area | Status | Evidence |
 |---|---|---|
 | Frontend typecheck/lint/build | PASS | Next.js production build; `/matches` 2.78 kB, 108 kB first load |
-| Python lint/tests | PASS | Ruff PASS; `67 passed, 2 skipped, 1 warning in 9.92s` |
-| SQLCipher/migrations/restart | PASS | Alembic `0004`; ordinary SQLite rejection; real M01–M04 migration/persistence/cascade coverage |
+| Python lint/tests | PASS | Ruff PASS; `94 passed, 2 skipped, 1 warning in 70.34s` |
+| SQLCipher/migrations/restart | PASS | Alembic `0005`; ordinary SQLite rejection; real M01–M05 migration/persistence/cascade coverage |
 | Live Greenhouse/Lever/Ashby | PASS | 500/4/500 normalized from public read-only endpoints |
 | Firecrawl v2 Search | PASS | keyless HTTP 200; 3 normalized; exact privacy-boundary test |
 | Superteam Agent API | PENDING_CREDENTIAL_VERIFICATION | authorized key absent; no fake request or registration |
@@ -159,8 +159,10 @@ curl http://127.0.0.1:11434/api/ps
 | M04 focused integration tests | PASS | Ruff PASS; `40 passed, 1 warning in 7.42s` |
 | M04 SQLCipher `0003` → `0004` | PASS | M01/M02/M03 data and legacy vector BLOB survive; legacy DDL unchanged |
 | M04 real Ollama embeddings/Qwen | PENDING_LOCAL_VERIFICATION | Final smoke discovered local model tags, but no live M04 inference was executed or claimed |
-| Full M01–M04 verifier | PASS | `67 passed, 2 skipped, 1 warning in 9.92s`; frontend/Cargo/Anchor PASS |
+| Full Python verifier suite | PASS | `94 passed, 2 skipped, 1 warning in 70.34s`; frontend/Cargo/Anchor PASS |
 | M04 API/UI integration | PASS | Auth/423/OpenAPI regression tests and real-process HTTP smoke pass |
+| M05 persistence & integrity tests | PASS | `test_document_storage.py`: 15 passed in 18.25s (lineage, fact integrity, rollback, whitelist) |
+| M05 generation & validation tests | PASS | `test_document_generation.py`: 12 passed in 14.07s (determinism, validator, gaps, stability, atomicity) |
 
 ## Known Issues
 
@@ -178,8 +180,8 @@ curl http://127.0.0.1:11434/api/ps
 
 ## Current Mission Boundary
 
-MISSION-04 is merged into `main` (`3cdd2a8c6a3124c28c7f61a45d7a5b04aa318622`). MISSION-05 Checkpoint B implements only the persistence, domain foundation, and strict provenance/lineage integrity on `feat/m05-ats-documents`. Generation, export, API registration, and frontend integration are excluded at this checkpoint.
+MISSION-04 is merged into `main` (`3cdd2a8c6a3124c28c7f61a45d7a5b04aa318622`). MISSION-05 Checkpoint C implements only the deterministic evidence snapshot, strict claim validation, deterministic ATS resume & cover letter generation, structured diffs, provenance, and transactional persistence on branch `feat/m05-ats-documents`. LLM/Qwen generation, DOCX/TXT export endpoints, API router registration, frontend UI, and M06 behavior remain excluded at this checkpoint.
 
 ## Next Mission
 
-Complete Checkpoint B persistence verification. Await explicit authorization before implementing document generation/export and API/UI integration.
+Complete Checkpoint C verification. Await explicit authorization before implementing assisted/Qwen generation, DOCX export, API routing, and frontend integration.
