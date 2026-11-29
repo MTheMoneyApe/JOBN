@@ -2,6 +2,7 @@ import secrets
 from contextlib import asynccontextmanager
 from typing import Annotated
 
+import httpx
 import psutil
 from fastapi import (
     Depends,
@@ -22,9 +23,10 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from .application_router import create_application_router
 from .application_service import ApplicationService
-from .config import settings
+from .config import Settings, settings
 from .document_router import create_document_router
 from .document_service import DocumentService
+from .elevenlabs_client import ElevenLabsClient, ElevenLabsConfigurationError
 from .embedding_client import LocalEmbeddingClient
 from .extraction import ExtractionError, extract_with_ollama, store_deterministic_facts
 from .job_adapters import AdapterError
@@ -49,6 +51,8 @@ from .ollama import OllamaClient
 from .repository import DuplicateResumeError, NotFoundError, Repository
 from .resume_parser import ResumeValidationError, parse_resume
 from .storage import EncryptedStorage, StorageLockedError
+from .voice_briefing_service import VoiceBriefingService
+from .voice_router import create_voice_router
 
 
 class UploadTooLargeError(RuntimeError):
@@ -154,6 +158,41 @@ application_service = ApplicationService(
 )
 
 
+def build_optional_elevenlabs_client(
+    app_settings: Settings,
+    *,
+    transport: httpx.AsyncBaseTransport | None = None,
+) -> ElevenLabsClient | None:
+    """
+    Build an optional ElevenLabs client strictly when opted-in (`JOBN_ELEVENLABS_ENABLED=true`)
+    and valid credentials/model are provided. Missing or invalid configuration degrades cleanly
+    to `None` (transcript-only mode) without blocking startup or making network calls.
+    """
+    if not app_settings.elevenlabs_enabled:
+        return None
+    raw_api_key = (
+        app_settings.elevenlabs_api_key.get_secret_value()
+        if app_settings.elevenlabs_api_key is not None
+        else None
+    )
+    try:
+        client = ElevenLabsClient(
+            api_key=raw_api_key,
+            voice_id=app_settings.elevenlabs_voice_id,
+            model_id=app_settings.elevenlabs_model_id,
+            transport=transport,
+        )
+    except ElevenLabsConfigurationError:
+        return None
+    return client if client.is_configured else None
+
+
+voice_briefing_service = VoiceBriefingService(
+    storage,
+    elevenlabs_client=build_optional_elevenlabs_client(settings),
+)
+
+
 @app.get("/health")
 def health():
     return {"status": "ok"}
@@ -178,6 +217,7 @@ Secured = Annotated[None, Depends(require_storage)]
 app.include_router(create_matching_router(matching_service, require_storage))
 app.include_router(create_document_router(document_service, require_storage))
 app.include_router(create_application_router(application_service, require_storage))
+app.include_router(create_voice_router(voice_briefing_service, require_storage))
 
 
 def require_confirmation(value: str, expected: str) -> None:
