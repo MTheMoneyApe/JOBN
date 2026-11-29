@@ -1,0 +1,545 @@
+"use client";
+
+import { useCallback, useEffect, useId, useRef, useState } from "react";
+
+const API = "http://127.0.0.1:8000";
+
+export type VoiceBriefingLanguage = "en" | "es" | "zh";
+
+export type VoiceBriefingTarget =
+  | {
+      kind: "match";
+      profileId: string;
+      jobId: string;
+    }
+  | {
+      kind: "application";
+      profileId: string;
+      applicationId: string;
+    };
+
+export type PreparedVoiceBriefing = {
+  kind: "match" | "application";
+  language: VoiceBriefingLanguage;
+  profile_id: string;
+  job_id?: string | null;
+  application_id?: string | null;
+  transcript: string;
+  character_count: number;
+  transcript_digest: string;
+  contains_sensitive_data: false;
+  metadata: Record<string, unknown>;
+  external_tts_available: boolean;
+  external_synthesis_disclosure: string;
+  human_boundary_notice: string;
+};
+
+export type SynthesizedAudioPayload = {
+  content_type: string;
+  encoding: "base64";
+  audio_base64: string;
+  byte_length: number;
+  model_id: string;
+  output_format: string;
+  request_id?: string | null;
+};
+
+export type VoiceBriefingSynthesisResult = {
+  status: "audio_generated" | "transcript_fallback";
+  audio_generated: boolean;
+  provider: "elevenlabs";
+  fallback_reason?: string | null;
+  fallback_message?: string | null;
+  briefing: PreparedVoiceBriefing;
+  audio?: SynthesizedAudioPayload | null;
+};
+
+type VoiceBriefingPanelProps = {
+  target: VoiceBriefingTarget;
+  sessionToken: string;
+  contextLabel?: string;
+};
+
+type ParsedApiError = {
+  code: string | null;
+  message: string;
+};
+
+const LANGUAGE_OPTIONS: ReadonlyArray<{ value: VoiceBriefingLanguage; label: string }> = [
+  { value: "es", label: "Español" },
+  { value: "en", label: "English" },
+  { value: "zh", label: "中文" },
+];
+
+function extractApiError(payload: unknown): ParsedApiError {
+  if (typeof payload === "object" && payload !== null) {
+    const root = payload as {
+      error?: { code?: unknown; message?: unknown };
+      detail?: unknown;
+    };
+    if (typeof root.error === "object" && root.error !== null) {
+      const code = typeof root.error.code === "string" ? root.error.code : null;
+      const message =
+        typeof root.error.message === "string"
+          ? root.error.message
+          : "No se pudo completar la operación.";
+      return { code, message };
+    }
+    if (typeof root.detail === "object" && root.detail !== null) {
+      const nested = root.detail as { error?: { code?: unknown; message?: unknown } };
+      if (typeof nested.error === "object" && nested.error !== null) {
+        const code = typeof nested.error.code === "string" ? nested.error.code : null;
+        const message =
+          typeof nested.error.message === "string"
+            ? nested.error.message
+            : "No se pudo completar la operación.";
+        return { code, message };
+      }
+    }
+    if (typeof root.detail === "string" && root.detail.trim()) {
+      return { code: null, message: root.detail.trim() };
+    }
+  }
+  return { code: null, message: "No se pudo completar la operación." };
+}
+
+function base64AudioToObjectUrl(audio: SynthesizedAudioPayload): string {
+  const binary = window.atob(audio.audio_base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  const mimeType = audio.content_type.trim() || "audio/mpeg";
+  const blob = new Blob([bytes], { type: mimeType });
+  return URL.createObjectURL(blob);
+}
+
+function targetKeyOf(target: VoiceBriefingTarget): string {
+  return target.kind === "match"
+    ? `match:${target.profileId}:${target.jobId}`
+    : `application:${target.profileId}:${target.applicationId}`;
+}
+
+export function VoiceBriefingPanel({
+  target,
+  sessionToken,
+  contextLabel,
+}: VoiceBriefingPanelProps) {
+  const baseId = useId();
+  const headingId = `${baseId}-heading`;
+  const languageId = `${baseId}-language`;
+  const consentId = `${baseId}-consent`;
+
+  const [language, setLanguage] = useState<VoiceBriefingLanguage>("es");
+  const [briefing, setBriefing] = useState<PreparedVoiceBriefing | null>(null);
+  const [consentChecked, setConsentChecked] = useState(false);
+  const [audioUrl, setAudioUrl] = useState<string | null>(null);
+  const [audioGeneratedByProvider, setAudioGeneratedByProvider] = useState(false);
+  const [fallbackMessage, setFallbackMessage] = useState<string | null>(null);
+  const [preparingTranscript, setPreparingTranscript] = useState(false);
+  const [synthesizingAudio, setSynthesizingAudio] = useState(false);
+  const [statusMessage, setStatusMessage] = useState("");
+  const [errorMessage, setErrorMessage] = useState("");
+
+  const audioUrlRef = useRef<string | null>(null);
+  const requestVersionRef = useRef(0);
+
+  const revokeCurrentAudioUrl = useCallback(() => {
+    if (audioUrlRef.current) {
+      URL.revokeObjectURL(audioUrlRef.current);
+      audioUrlRef.current = null;
+    }
+    setAudioUrl(null);
+    setAudioGeneratedByProvider(false);
+  }, []);
+
+  const clearPreparedState = useCallback(() => {
+    requestVersionRef.current += 1;
+    revokeCurrentAudioUrl();
+    setBriefing(null);
+    setConsentChecked(false);
+    setFallbackMessage(null);
+    setErrorMessage("");
+    setStatusMessage("");
+  }, [revokeCurrentAudioUrl]);
+
+  const resourceKey = targetKeyOf(target);
+
+  useEffect(() => {
+    clearPreparedState();
+  }, [resourceKey, clearPreparedState]);
+
+  useEffect(() => {
+    return () => {
+      if (audioUrlRef.current) {
+        URL.revokeObjectURL(audioUrlRef.current);
+        audioUrlRef.current = null;
+      }
+    };
+  }, []);
+
+  function handleLanguageChange(nextLanguage: VoiceBriefingLanguage) {
+    setLanguage(nextLanguage);
+    clearPreparedState();
+  }
+
+  async function handlePrepareTranscript() {
+    if (!sessionToken || preparingTranscript || synthesizingAudio) return;
+
+    const currentVersion = requestVersionRef.current + 1;
+    requestVersionRef.current = currentVersion;
+
+    revokeCurrentAudioUrl();
+    setConsentChecked(false);
+    setFallbackMessage(null);
+    setErrorMessage("");
+    setStatusMessage("Preparando resumen local…");
+    setPreparingTranscript(true);
+
+    const endpoint =
+      target.kind === "match"
+        ? `/api/v1/profiles/${encodeURIComponent(target.profileId)}/matches/${encodeURIComponent(target.jobId)}/voice-briefing`
+        : `/api/v1/profiles/${encodeURIComponent(target.profileId)}/applications/${encodeURIComponent(target.applicationId)}/voice-briefing`;
+
+    try {
+      const response = await fetch(`${API}${endpoint}`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-JOBN-Session": sessionToken,
+        },
+        body: JSON.stringify({ language }),
+      });
+
+      if (requestVersionRef.current !== currentVersion) return;
+
+      if (!response.ok) {
+        let errorPayload: unknown = null;
+        try {
+          errorPayload = await response.json();
+        } catch {
+          /* Non-JSON error body remains sanitized. */
+        }
+        const parsed = extractApiError(errorPayload);
+        if (response.status === 401) {
+          setErrorMessage("Sesión local no válida. Recarga la página para volver a intentarlo.");
+        } else if (response.status === 423) {
+          setErrorMessage("El almacenamiento cifrado está bloqueado.");
+        } else {
+          setErrorMessage(parsed.message);
+        }
+        setStatusMessage("");
+        return;
+      }
+
+      const prepared = (await response.json()) as PreparedVoiceBriefing;
+      if (requestVersionRef.current !== currentVersion) return;
+
+      setBriefing(prepared);
+      setConsentChecked(false);
+      setStatusMessage("Resumen local preparado. Revísalo antes de cualquier paso adicional.");
+    } catch {
+      if (requestVersionRef.current !== currentVersion) return;
+      setErrorMessage("No se pudo conectar con el backend local para preparar el resumen.");
+      setStatusMessage("");
+    } finally {
+      if (requestVersionRef.current === currentVersion) {
+        setPreparingTranscript(false);
+      }
+    }
+  }
+
+  async function handleSynthesizeAudio() {
+    if (
+      !sessionToken ||
+      !briefing ||
+      !briefing.external_tts_available ||
+      !consentChecked ||
+      preparingTranscript ||
+      synthesizingAudio
+    ) {
+      return;
+    }
+
+    const currentVersion = requestVersionRef.current + 1;
+    requestVersionRef.current = currentVersion;
+
+    revokeCurrentAudioUrl();
+    setFallbackMessage(null);
+    setErrorMessage("");
+    setStatusMessage("Generando audio con ElevenLabs…");
+    setSynthesizingAudio(true);
+
+    const requestBody =
+      target.kind === "match"
+        ? {
+            kind: "match" as const,
+            job_id: target.jobId,
+            language: briefing.language,
+            reviewed_transcript_digest: briefing.transcript_digest,
+            explicit_user_authorization: true as const,
+          }
+        : {
+            kind: "application" as const,
+            application_id: target.applicationId,
+            language: briefing.language,
+            reviewed_transcript_digest: briefing.transcript_digest,
+            explicit_user_authorization: true as const,
+          };
+
+    try {
+      const response = await fetch(
+        `${API}/api/v1/profiles/${encodeURIComponent(target.profileId)}/voice-briefings/synthesize`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-JOBN-Session": sessionToken,
+          },
+          body: JSON.stringify(requestBody),
+        },
+      );
+
+      if (requestVersionRef.current !== currentVersion) return;
+
+      if (!response.ok) {
+        let errorPayload: unknown = null;
+        try {
+          errorPayload = await response.json();
+        } catch {
+          /* Non-JSON error body remains sanitized. */
+        }
+        const parsed = extractApiError(errorPayload);
+
+        if (response.status === 409 && parsed.code === "stale_briefing_digest") {
+          revokeCurrentAudioUrl();
+          setBriefing(null);
+          setConsentChecked(false);
+          setFallbackMessage(null);
+          setErrorMessage(
+            "El resumen cambió porque los datos de JOBN fueron actualizados. Prepáralo de nuevo antes de generar audio.",
+          );
+          setStatusMessage("");
+          return;
+        }
+        if (parsed.code === "duplicate_synthesis_in_progress") {
+          setErrorMessage("Este audio ya se está generando.");
+          setStatusMessage("");
+          return;
+        }
+        if (parsed.code === "synthesis_concurrency_limit_reached") {
+          setErrorMessage(
+            "Hay otras generaciones de voz en curso. Inténtalo de nuevo en unos segundos.",
+          );
+          setStatusMessage("");
+          return;
+        }
+        if (response.status === 401) {
+          setErrorMessage("Sesión local no válida. Recarga la página para volver a intentarlo.");
+        } else if (response.status === 423) {
+          setErrorMessage("El almacenamiento cifrado está bloqueado.");
+        } else {
+          setErrorMessage(parsed.message);
+        }
+        setStatusMessage("");
+        return;
+      }
+
+      const result = (await response.json()) as VoiceBriefingSynthesisResult;
+      if (requestVersionRef.current !== currentVersion) return;
+
+      setBriefing(result.briefing);
+
+      if (
+        result.status === "audio_generated" &&
+        result.audio_generated === true &&
+        result.audio != null &&
+        result.audio.encoding === "base64" &&
+        result.audio.audio_base64.length > 0
+      ) {
+        try {
+          const nextUrl = base64AudioToObjectUrl(result.audio);
+          if (requestVersionRef.current !== currentVersion) {
+            URL.revokeObjectURL(nextUrl);
+            return;
+          }
+          revokeCurrentAudioUrl();
+          audioUrlRef.current = nextUrl;
+          setAudioUrl(nextUrl);
+          setAudioGeneratedByProvider(true);
+          setFallbackMessage(null);
+          setStatusMessage("Audio generado con ElevenLabs. Listo para reproducir manualmente.");
+        } catch {
+          revokeCurrentAudioUrl();
+          setFallbackMessage(
+            "No se pudo decodificar el audio recibido. El resumen local sigue disponible.",
+          );
+          setStatusMessage("");
+        }
+        return;
+      }
+
+      revokeCurrentAudioUrl();
+      setFallbackMessage(result.fallback_message?.trim() || "");
+      setStatusMessage("No se pudo generar audio. El resumen local sigue disponible.");
+    } catch {
+      if (requestVersionRef.current !== currentVersion) return;
+      revokeCurrentAudioUrl();
+      setFallbackMessage("");
+      setErrorMessage(
+        "No se pudo completar la generación de audio. El resumen local sigue disponible.",
+      );
+      setStatusMessage("");
+    } finally {
+      if (requestVersionRef.current === currentVersion) {
+        setSynthesizingAudio(false);
+      }
+    }
+  }
+
+  const headingText =
+    target.kind === "match" ? "Resumen de voz" : "Resumen de voz de la candidatura";
+
+  return (
+    <section className="panel" aria-labelledby={headingId}>
+      <h3 id={headingId}>{headingText}</h3>
+      {contextLabel && <p className="hint">{contextLabel}</p>}
+
+      <div className="field">
+        <label htmlFor={languageId}>Idioma del resumen</label>
+        <select
+          id={languageId}
+          value={language}
+          onChange={(event) => handleLanguageChange(event.target.value as VoiceBriefingLanguage)}
+          disabled={preparingTranscript || synthesizingAudio}
+        >
+          {LANGUAGE_OPTIONS.map((option) => (
+            <option key={option.value} value={option.value}>
+              {option.label}
+            </option>
+          ))}
+        </select>
+      </div>
+
+      <div className="button-row">
+        <button
+          type="button"
+          onClick={() => void handlePrepareTranscript()}
+          disabled={!sessionToken || preparingTranscript || synthesizingAudio}
+        >
+          {preparingTranscript ? "Preparando resumen local…" : "Preparar resumen de voz"}
+        </button>
+      </div>
+
+      <div className="announcer" role="status" aria-live="polite">
+        {statusMessage}
+      </div>
+
+      {errorMessage && (
+        <div className="error-banner" role="alert">
+          {errorMessage}
+        </div>
+      )}
+
+      {briefing && (
+        <div className="fact">
+          <header>
+            <h4>Resumen preparado</h4>
+            <span className="meta">{briefing.character_count} caracteres</span>
+          </header>
+
+          <blockquote>{briefing.transcript}</blockquote>
+
+          <p className="hint">
+            Este texto fue generado localmente a partir de evidencia validada por JOBN.
+          </p>
+
+          <p className="privacy-note">
+            <strong>JOBN prepara. Tú decides y envías.</strong> El audio nunca autoriza ni ejecuta
+            acciones de candidatura. ({briefing.human_boundary_notice})
+          </p>
+
+          {!briefing.external_tts_available ? (
+            <div className="privacy-note" role="status">
+              <p>
+                <strong>Audio de ElevenLabs no disponible</strong>
+              </p>
+              <p className="hint">
+                El resumen local sigue disponible y el resto de JOBN funciona normalmente.
+              </p>
+            </div>
+          ) : (
+            <div>
+              <div className="external-warning">
+                <p>
+                  <strong>Aviso de privacidad externa:</strong> Para generar audio, JOBN enviará
+                  únicamente este resumen minimizado a ElevenLabs. Solo se envía el resumen
+                  minimizado que acabas de revisar.
+                </p>
+                <p className="hint">{briefing.external_synthesis_disclosure}</p>
+              </div>
+
+              <div className="checks">
+                <label htmlFor={consentId}>
+                  <input
+                    id={consentId}
+                    type="checkbox"
+                    checked={consentChecked}
+                    onChange={(event) => setConsentChecked(event.target.checked)}
+                    disabled={preparingTranscript || synthesizingAudio}
+                  />
+                  Autorizo enviar este resumen minimizado a ElevenLabs para generar audio.
+                </label>
+              </div>
+
+              <div className="button-row">
+                <button
+                  className="primary"
+                  type="button"
+                  onClick={() => void handleSynthesizeAudio()}
+                  disabled={
+                    !sessionToken ||
+                    !consentChecked ||
+                    preparingTranscript ||
+                    synthesizingAudio
+                  }
+                >
+                  {synthesizingAudio
+                    ? "Generando audio con ElevenLabs…"
+                    : "Generar audio con ElevenLabs"}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {fallbackMessage !== null && (
+            <div className="external-warning" role="status">
+              <p>
+                <strong>No se pudo generar audio. El resumen local sigue disponible.</strong>
+              </p>
+              {fallbackMessage && <p className="hint">{fallbackMessage}</p>}
+            </div>
+          )}
+
+          {audioGeneratedByProvider && audioUrl && (
+            <div>
+              <p>
+                <span className="badge confirmed">Audio generado con ElevenLabs</span>
+              </p>
+              <audio
+                controls
+                preload="none"
+                src={audioUrl}
+                aria-label={
+                  target.kind === "match"
+                    ? "Audio generado con ElevenLabs para el resumen de coincidencia"
+                    : "Audio generado con ElevenLabs para el resumen de candidatura"
+                }
+              />
+            </div>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}

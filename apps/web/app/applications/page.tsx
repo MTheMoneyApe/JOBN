@@ -3,6 +3,8 @@
 import Link from "next/link";
 import { FormEvent, useEffect, useState } from "react";
 
+import { VoiceBriefingPanel } from "../_components/voice-briefing-panel";
+
 const API = "http://127.0.0.1:8000";
 
 type Profile = { id: string; name: string };
@@ -1816,6 +1818,20 @@ export default function ApplicationsPage() {
                 </section>
               )}
             </section>
+
+            <VoiceBriefingPanel
+              target={{
+                kind: "application",
+                profileId: selectedApp.profile_id,
+                applicationId: selectedApp.id,
+              }}
+              sessionToken={token}
+              contextLabel={
+                selectedAppJob
+                  ? `${selectedAppJob.title} · ${selectedAppJob.company}`
+                  : undefined
+              }
+            />
 
             {readiness && (
               <section className="panel" aria-labelledby="readiness-heading">
