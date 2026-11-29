@@ -4,12 +4,12 @@
 
 - Project: JOBN
 - Repository: MTheMoneyApe/JOBN
-- Last updated: 2026-11-28
-- Current mission: MISSION-06 — Application Assistant (Human-in-the-loop) — Cloud implementation complete (Checkpoints A–G PASS); PR open against `main`; not merged
-- Current branch: `feat/m06-application-assistant`
-- Current implementation commit: `0f3d905ae850b4fc25a09c28477c1a467c612e8b` (Checkpoint F; Checkpoint G docs closure committed next on `feat/m06-application-assistant`)
-- Context version: 12
-- Previous context version: 11
+- Last updated: 2026-11-29
+- Current mission: MISSION-07A — Evidence-Backed Voice Briefings — Checkpoints A & B PASS in Cloud (live ElevenLabs synthesis `PENDING_EXTERNAL_VERIFICATION`; MISSION-06 PR #5 MERGED into `main`)
+- Current branch: `feat/m07-elevenlabs-voice-briefing`
+- Current implementation commit: `bc06e32545b4bd8c906e40ac9ef06fd54fbbe73c` (Checkpoint A; Checkpoint B committed next on `feat/m07-elevenlabs-voice-briefing`)
+- Context version: 13
+- Previous context version: 12
 - Last updated by: Antigravity
 - Model/agent: Antigravity
 
@@ -21,7 +21,7 @@ Local-first AI career agent for conventional employment, Web3 and freelance work
 
 - IMPLEMENTED: accessible responsive Next.js App Router onboarding connected to the local API.
 - IMPLEMENTED: FastAPI/Pydantic API bound to `127.0.0.1`, restricted CORS, trusted local hosts and ephemeral session header.
-- IMPLEMENTED: SQLCipher database with scrypt-derived key, Alembic revisions through `0005` on `main` and `0006` on `feat/m06-application-assistant`, foreign keys and transactional repositories.
+- IMPLEMENTED: SQLCipher database with scrypt-derived key, Alembic revisions through `0006` on `main`, foreign keys and transactional repositories.
 - IMPLEMENTED: encrypted professional profiles, preferences, original resumes, extracted text, skills and traceable facts with pending/confirmed/rejected review.
 - IMPLEMENTED: in-memory PDF/DOCX validation and parsing, SHA-256 duplicate detection, compressed-document defenses and upload body limits.
 - IMPLEMENTED: deterministic extraction plus optional local Ollama structured extraction, exclusive request sequencing and model unload.
@@ -30,18 +30,19 @@ Local-first AI career agent for conventional employment, Web3 and freelance work
 - IMPLEMENTED: encrypted M03 job repository, Greenhouse/Lever/Ashby/Superteam/Firecrawl adapters, bounded sync orchestration, authenticated discovery API and accessible Jobs workspace.
 - IMPLEMENTED: deterministic explainable M04 matching core, SQLCipher embedding/match persistence, loopback-only local-model clients, authenticated API routes and the `/matches` workspace.
 - IMPLEMENTED: encrypted M05 ATS document persistence (`0005`), deterministic evidence-backed resume & cover-letter generation/validation core, approval-gated in-memory UTF-8 TXT & single-column ATS-friendly DOCX export, optional loopback-only local Qwen (`qwen3:1.7b`) wording assistance sharing M04's `LOCAL_MODEL_LOCK` with automatic deterministic fallback, authenticated M05 FastAPI router registered in `main.py`, `/matches` document-preparation link, and `/documents` workspace (delete route, PDF export, external AI, application submission, and M06 intentionally excluded).
-- IMPLEMENTED (M06 Checkpoints A–G on `feat/m06-application-assistant`; PR open; not merged): encrypted M06 Application Assistant persistence (`0006` — `applications`, `application_questions`, `application_answers`, `application_events`), `manual_only` submission invariant, approved/current M05 document & match/supersedes lineage integrity (with dedicated M05 canonical document hash compatibility helpers in `application_repository.py` preserving separate M06 packet hashes), closed-job rejection, conservative sensitive-question classification, DB-authoritative `confirmed_fact` & `approved_document` provenance verification, target URL safety validation, strict 8-state human-in-the-loop state machine, safe non-PII audit events, upstream staleness detection/invalidation/recovery, untrusted pasted-question deterministic parsing, strictly evidence-backed deterministic answer drafting, optional loopback-only local Qwen (`qwen3:1.7b`) wording assistance sharing `LOCAL_MODEL_LOCK` with automatic deterministic fallback, authenticated M06 FastAPI router (`application_router.py`, 16 `/api/v1` routes with `Cache-Control: no-store`, strict `extra="forbid"` DTOs, and sanitized error mapping) integrated into `main.py`, accessible `/applications` review workspace (`apps/web/app/applications/page.tsx`) plus minimal `Preparar candidatura` CTAs in `/matches` and `/documents`, and closure report (`docs/MISSION-06-REPORT.md`); real OpenAPI `54` paths & live `uvicorn` + Next.js E2E PASS; no automated submission.
+- IMPLEMENTED (MISSION-06 merged into `main` via PR [#5](https://github.com/MTheMoneyApe/JOBN/pull/5) at `0ffb83d697c4f8a6b5747df7fa3fa1b8b2ecb93e`): encrypted M06 Application Assistant persistence (`0006` — `applications`, `application_questions`, `application_answers`, `application_events`), `manual_only` submission invariant, approved/current M05 document & match/supersedes lineage integrity (with dedicated M05 canonical document hash compatibility helpers in `application_repository.py` preserving separate M06 packet hashes), closed-job rejection, conservative sensitive-question classification, DB-authoritative `confirmed_fact` & `approved_document` provenance verification, target URL safety validation, strict 8-state human-in-the-loop state machine, safe non-PII audit events, upstream staleness detection/invalidation/recovery, untrusted pasted-question deterministic parsing, strictly evidence-backed deterministic answer drafting, optional loopback-only local Qwen (`qwen3:1.7b`) wording assistance sharing `LOCAL_MODEL_LOCK` with automatic deterministic fallback, authenticated M06 FastAPI router (`application_router.py`, 16 `/api/v1` routes with `Cache-Control: no-store`, strict `extra="forbid"` DTOs, and sanitized error mapping) integrated into `main.py`, accessible `/applications` review workspace (`apps/web/app/applications/page.tsx`) plus minimal `Preparar candidatura` CTAs in `/matches` and `/documents`, and closure report (`docs/MISSION-06-REPORT.md`); real OpenAPI `54` paths & live `uvicorn` + Next.js E2E PASS; no automated submission.
+- IMPLEMENTED (M07A Checkpoints A–B on `feat/m07-elevenlabs-voice-briefing`; isolated modules only — not yet wired to FastAPI router, `main.py`, `config.py`, or frontend): deterministic evidence-backed multilingual (`en`/`es`/`zh`) voice briefing transcript builder (`voice_briefing.py`) for `match` and `application` workflows with strict `extra="forbid"` privacy minimization and defense-in-depth PII redaction, plus optional asynchronous ElevenLabs TTS client (`elevenlabs_client.py`) using existing `httpx` with explicit user authorization gate, trusted `https://api.elevenlabs.io` allowlist, zero automatic retries, redirect blocking, bounded in-memory MP3 streaming, and sanitized typed errors; no Vonage/telephony (deferred to M07B).
 
 ## Repository Map
 
 - `apps/web`: local onboarding, job discovery/filter/source-health, explainable matching (`/matches`), ATS documents (`/documents`), and human-in-the-loop application review (`/applications`) workspaces.
-- `apps/api/jobn_api`: API, schemas, repositories, public-source adapters/orchestration, parsing, extraction, matching, ATS document generation/validation/export/assistance, M06 application persistence/validation/evidence/service/assisted/client/router (`application_models.py`, `application_validation.py`, `application_repository.py`, `application_evidence.py`, `application_service.py`, `application_assisted.py`, `local_application_client.py`, `application_router.py`), storage and Ollama clients.
+- `apps/api/jobn_api`: API, schemas, repositories, public-source adapters/orchestration, parsing, extraction, matching, ATS document generation/validation/export/assistance, M06 application persistence/validation/evidence/service/assisted/client/router (`application_models.py`, `application_validation.py`, `application_repository.py`, `application_evidence.py`, `application_service.py`, `application_assisted.py`, `local_application_client.py`, `application_router.py`), M07A voice briefing builder & optional ElevenLabs TTS client (`voice_briefing.py`, `elevenlabs_client.py`), storage and Ollama clients.
 - `apps/api/migrations`: SQLCipher-compatible Alembic revisions (`0001`–`0006`).
-- `apps/api/tests`: backend, storage, security, parsing, extraction, matching, ATS documents, M06 application tests (`test_application_storage.py`, `test_application_service.py`, `test_application_assisted_generation.py`, `test_application_router.py`, `test_application_main_integration.py`), and real Ollama opt-in tests.
+- `apps/api/tests`: backend, storage, security, parsing, extraction, matching, ATS documents, M06 application tests (`test_application_storage.py`, `test_application_service.py`, `test_application_assisted_generation.py`, `test_application_router.py`, `test_application_main_integration.py`), M07A voice briefing & ElevenLabs tests (`test_voice_briefing.py`, `test_elevenlabs_client.py`), and real Ollama / opt-in external tests.
 - `programs/license-registry`: protected MISSION-01 Anchor program.
 - `packages/contracts`, `packages/solana-sdk`, `services/commerce`: existing mission boundaries; unchanged by MISSION-02.
 - `scripts`: protected start, stop and full verification lifecycle.
-- `docs`: canonical context and mission evidence (including `docs/MISSION-06-REPORT.md`).
+- `docs`: canonical context and mission evidence (including `docs/MISSION-06-REPORT.md` and `docs/missions/MISSION-07.md`).
 
 ## Implemented Missions
 
@@ -50,12 +51,13 @@ Local-first AI career agent for conventional employment, Web3 and freelance work
 - MISSION-03 — Live Job Discovery & Firecrawl: merged through PR [#2](https://github.com/MTheMoneyApe/JOBN/pull/2) as `ba1770e`; real Greenhouse, Lever, Ashby and keyless Firecrawl requests passed. Superteam remains `PENDING_CREDENTIAL_VERIFICATION`.
 - MISSION-04 — Local AI Matching & Explainable Scoring: merged through PR [#3](https://github.com/MTheMoneyApe/JOBN/pull/3) as `3cdd2a8`; Cloud implementation and integration pass. Full verifier and process smoke pass. Real local Ollama inference and target-laptop behavior remain `PENDING_LOCAL_VERIFICATION`.
 - MISSION-05 — ATS Documents & Tailoring: merged through PR [#4](https://github.com/MTheMoneyApe/JOBN/pull/4) into `main` as squash commit `517458460c5fdf08b2870b53b11d75445e7bee6e`; persistence (`0005`), deterministic generation/validation, approval-gated TXT/DOCX export, optional local Qwen assistance with shared lock & deterministic fallback, `main.py` router registration, `/matches` entry, and `/documents` UI pass typecheck/lint/build, 210 Python tests, real OpenAPI, and live web+API E2E smoke. Live local Ollama `qwen3:1.7b` inference, Windows 11/WSL2, 8 GB RAM residency, and manual accessibility checks remain `PENDING_LOCAL_VERIFICATION`.
+- MISSION-06 — Application Assistant (Human-in-the-loop): merged through PR [#5](https://github.com/MTheMoneyApe/JOBN/pull/5) into `main` as squash commit `0ffb83d697c4f8a6b5747df7fa3fa1b8b2ecb93e`; Checkpoints A–G PASS in Cloud (`270 passed, 4 skipped, 1 warning`, `pnpm typecheck/lint/build` PASS, real `main.app` OpenAPI `54` paths, live `uvicorn` + Next.js E2E PASS, `docs/MISSION-06-REPORT.md` published). Real local Ollama `qwen3:1.7b` inference, `/api/ps` unload, Windows 11/WSL2, 8 GB RAM residency, and manual keyboard/screen-reader accessibility checks remain `PENDING_LOCAL_VERIFICATION`.
 
 ## Working Components — PROTECTED
 
 - Encrypted storage and migrations
   - Files: `apps/api/jobn_api/storage.py`, `apps/api/migrations`, `apps/api/tests/test_storage.py`.
-  - Stable interface: SQLCipher only; scrypt-derived 256-bit key; manual lock/unlock; active foreign keys; protected M01–M04 baseline ended at Alembic `0004`, while current `main` Alembic head after M05 is `0005`; encrypted BLOB vectors.
+  - Stable interface: SQLCipher only; scrypt-derived 256-bit key; manual lock/unlock; active foreign keys; protected M01–M04 baseline ended at Alembic `0004`, M05 advanced to `0005`, and current `main` Alembic head after M06 merge is `0006`; encrypted BLOB vectors.
   - Evidence: ordinary `sqlite3` rejects the file; migration/restart tests pass.
 - Professional identity repository
   - Files: `apps/api/jobn_api/models.py`, `repository.py`, revisions `0001`/`0002`.
@@ -110,7 +112,7 @@ Local-first AI career agent for conventional employment, Web3 and freelance work
 
 ## Database State
 
-- Current Alembic revision: `0006` on `feat/m06-application-assistant` (`0005` on `main`); `test_storage.py` and `test_application_storage.py` migration persistence and schema expectations pass.
+- Current Alembic revision: `0006` on `main` (merged via MISSION-06 PR [#5](https://github.com/MTheMoneyApe/JOBN/pull/5) at `0ffb83d697c4f8a6b5747df7fa3fa1b8b2ecb93e`; unchanged by M07A Checkpoints A–B); `test_storage.py` and `test_application_storage.py` migration persistence and schema expectations pass.
 - Tables: existing M02/M03/M04/M05 tables plus M06 `applications`, `application_questions`, `application_answers`, `application_events`.
 - Encryption: SQLCipher using a 256-bit key derived by scrypt (`N=32768`, `r=8`, `p=1`) from local random key material and salt.
 - Invariants: foreign keys on; profile UUID unique; resume hash unique per profile; review-state check; dependent profile/match/application data cascades; deleted resume sources become null while source hash remains; deleted M05 documents set M06 document FK to null (`ON DELETE SET NULL`) and trigger staleness; `applications.submission_mode = 'manual_only'` enforced by DB CHECK; `application_events` store safe metadata without PII answer bodies; deleting a job source removes only normalized jobs left with zero source references; legacy `vectors` remains unchanged.
@@ -126,6 +128,7 @@ Local-first AI career agent for conventional employment, Web3 and freelance work
 - No Mainnet action, cloud sync or commercial AI integration exists.
 - External job descriptions are sanitized untrusted text. Firecrawl never receives profile, CV, facts, database content or encryption material.
 - M06 Application Assistant enforces `submission_mode = 'manual_only'` at schema, model, and validation layers; no automated submission exists; only approved/current M05 documents matching `(profile_id, job_id)` and `document_type` can be attached; closed jobs are rejected; sensitive questions cannot be downgraded; `approved`, `opened_external`, and `submitted` each require explicit human confirmation and fresh sources (`approved` means local packet review only; `opened_external` never implies `submitted`).
+- M07A Voice Briefings (`voice_briefing.py`) operate strictly on minimized, non-PII, non-sensitive summary DTOs (`extra="forbid"`, `<= 2000` chars) with defense-in-depth PII redaction. Optional ElevenLabs synthesis (`elevenlabs_client.py`) requires `explicit_user_authorization=True`, restricts outbound HTTPS strictly to `https://api.elevenlabs.io`, disables redirects and automatic retries, caps streamed MP3 audio in memory (zero disk writes), sanitizes all exceptions without leaking keys/transcripts/provider bodies, and never impairs offline JOBN usage when unconfigured.
 
 ## Verified Commands
 
@@ -147,7 +150,7 @@ curl http://127.0.0.1:11434/api/ps
 |---|---|---|
 | Frontend typecheck/lint/build | PASS | `pnpm typecheck`, `pnpm lint`, `pnpm build` PASS; `/applications` 11.6 kB (117 kB first load), `/documents` 5.38 kB (111 kB first load), `/matches` 2.89 kB (108 kB first load), `/jobs` 3.48 kB (109 kB first load), `/` 6.53 kB (112 kB first load) |
 | Python lint/tests (M05 baseline on `main`) | PASS | Ruff PASS; `210 passed, 3 skipped, 1 warning in 154.23s` |
-| SQLCipher/migrations/restart | PASS | Alembic `0006` on `feat/m06-application-assistant`; ordinary SQLite rejection; real M01–M06 migration/persistence/cascade coverage |
+| SQLCipher/migrations/restart | PASS | Alembic `0006` on `main`; ordinary SQLite rejection; real M01–M06 migration/persistence/cascade coverage |
 | Live Greenhouse/Lever/Ashby | PASS | 500/4/500 normalized from public read-only endpoints |
 | Firecrawl v2 Search | PASS | keyless HTTP 200; 3 normalized; exact privacy-boundary test |
 | Superteam Agent API | PENDING_CREDENTIAL_VERIFICATION | authorized key absent; no fake request or registration |
@@ -155,7 +158,7 @@ curl http://127.0.0.1:11434/api/ps
 | Synthetic complete API flow | PASS | profile → documents → facts → preferences → lock/unlock → export → cascade delete |
 | Real Ollama MISSION-02 extraction | PASS | `1 passed in 12.14s`; Qwen3 Q4_K_M; `/api/ps` empty |
 | MISSION-01 Ollama regression | PASS | `1 passed in 23.37s`; two gathered calls use exclusive generation lock |
-| OpenAPI | PASS | Real `main.app` OpenAPI generated (`54` total paths on `feat/m06-application-assistant`: `38` M01–M05 + `16` M06 application paths without collision; `38` on `main`) |
+| OpenAPI | PASS | Real `main.app` OpenAPI generated (`54` total paths on `main`: `38` M01–M05 + `16` M06 application paths without collision) |
 | Anchor/SBF/IDL regression | PASS | Cargo check, Anchor 0.32.1 and `anchor build` PASS |
 | Windows 11/WSL2 lifecycle and SQLCipher | PENDING_LOCAL_VERIFICATION | Cloud cannot establish Windows filesystem/runtime behavior |
 | Target 8 GB RAM Ollama memory release | PENDING_LOCAL_VERIFICATION | Cloud hardware differs from Intel i5/8 GB target |
@@ -178,8 +181,11 @@ curl http://127.0.0.1:11434/api/ps
 | M06 Checkpoint D isolated API router | PASS | Commit `26106ea199b2631b34747a1b98e63765920f2d86`: Ruff PASS; `test_application_router.py`: `6 passed, 1 warning in 12.40s` (all 16 `/api/v1` routes auth/401/423, `Cache-Control: no-store`, strict `extra="forbid"` DTOs, sanitized error mapping, cross-application isolation, deterministic/assisted/fallback contracts, sensitive/explicit-confirmation/staleness/approval/opened/submitted/withdraw flows, zero DELETE/submit/employer HTTP, isolated OpenAPI contract, failure atomicity, M01–M05 immutability); M06 A+B+C+D suite: `56 passed, 1 skipped, 1 warning in 75.16s`; full backend regression: `266 passed, 4 skipped, 1 warning in 239.68s` |
 | M06 Checkpoint E protected backend integration & M05→M06 hash bridge | PASS | Commit `2275420a807b1f785e678519db34b586706f1046`: Ruff PASS; `test_application_main_integration.py`: `4 passed, 1 warning in 7.40s` (`main.py` minimal `+8/-0` wiring, shared `storage`/`LOCAL_MODEL_LOCK`, real `main.app` OpenAPI `54` paths = `38` M01–M05 + `16` M06, exact parity between `ApplicationRepository` M05 document hash helpers and protected M05 `collect_candidate_evidence`/`collect_job_requirements`, real M02→M03→M05 generate/approve→M06 create `201` + offline fallback + lifecycle, real profile/job/M06-links staleness & cross-entity `409` rejections); M06 A+B+C+D+E suite: `60 passed, 1 skipped, 1 warning in 86.67s`; M01–M05 API regression (`test_api.py` + `test_document_api_integration.py`): `3 passed, 1 warning in 6.95s`; full backend regression: `270 passed, 4 skipped, 1 warning in 248.93s`; live loopback `uvicorn jobn_api.main:app` HTTP smoke PASS |
 | M06 Checkpoint F frontend `/applications` & live E2E | PASS | Commit `0f3d905ae850b4fc25a09c28477c1a467c612e8b`: `pnpm typecheck`, `pnpm lint`, `pnpm build` PASS (`/applications` 11.6 kB / 117 kB first load, `/documents` 5.38 kB / 111 kB, `/matches` 2.89 kB / 108 kB; zero `globals.css` or `apps/api/**` edits); full backend regression `270 passed, 4 skipped, 1 warning in 265.67s`; real-process E2E (`uvicorn jobn_api.main:app` + live Next.js `next start`) PASS |
-| M06 Checkpoint G final audit, report & PR closure | PASS | Full `origin/main...HEAD` diff audit (24 files including `docs/MISSION-06-REPORT.md`, `MERGE_CLEAN: NO CONFLICTS` vs `origin/main` `e530d3bca93438c6bb1780c77d459d98ef40d0ac`), zero scope creep, zero M01–M05 production edits, zero forbidden automation/PII logging; final Ruff PASS; final full backend regression `270 passed, 4 skipped, 1 warning in 245.99s`; final `pnpm typecheck`/`lint`/`build` PASS (`4.2s`); final real-process `uvicorn` + Next.js E2E PASS (`/` `/jobs` `/matches` `/documents` `/applications` HTTP 200, full M02→M06 lifecycle, `0` uvicorn error lines); `git diff --check` PASS; PR open against `main` (`Merged: NO`) |
+| M06 Checkpoint G final audit, report & PR closure | PASS | Full `origin/main...HEAD` diff audit (24 files including `docs/MISSION-06-REPORT.md`), zero scope creep, zero M01–M05 production edits, zero forbidden automation/PII logging; final Ruff PASS; final full backend regression `270 passed, 4 skipped, 1 warning in 245.99s`; final `pnpm typecheck`/`lint`/`build` PASS (`4.2s`); final real-process `uvicorn` + Next.js E2E PASS (`/` `/jobs` `/matches` `/documents` `/applications` HTTP 200, full M02→M06 lifecycle, `0` uvicorn error lines); `git diff --check` PASS; PR [#5](https://github.com/MTheMoneyApe/JOBN/pull/5) MERGED into `main` as squash commit `0ffb83d697c4f8a6b5747df7fa3fa1b8b2ecb93e` |
 | M06 real local Ollama `qwen3:1.7b` assistance & `/api/ps` unload | PENDING_LOCAL_VERIFICATION | Opt-in `RUN_OLLAMA_INTEGRATION=1` test (`test_live_local_ollama_qwen_application_assistance_and_unload`) skipped by default in Cloud; MockTransport PASS does not claim real local Qwen inference or 8 GB RAM residency |
+| M07A Checkpoint A deterministic evidence-backed voice briefings | PASS | Commit `bc06e32545b4bd8c906e40ac9ef06fd54fbbe73c`: Ruff PASS; `test_voice_briefing.py`: `18 passed in 0.39s` (re-verified `18 passed in 0.27s`); full backend regression `288 passed, 4 skipped, 1 warning in 269.10s`; zero network/LLM/provider dependencies |
+| M07A Checkpoint B optional ElevenLabs TTS client (MockTransport) | PASS | Branch `feat/m07-elevenlabs-voice-briefing`: Ruff PASS; `test_elevenlabs_client.py`: `77 passed, 1 skipped in 0.66s` (official `POST /v1/text-to-speech/{voice_id}` contract, EN/ES/ZH, model-aware `language_code`, explicit authorization gate, missing-credentials graceful fallback, PII/length/sensitive blocking, trusted HTTPS host allowlist, voice ID/model/format guards, 3xx redirect blocking, 401/403/404/400/422/429/5xx sanitized mapping, timeouts/connect errors, Content-Type/empty/Content-Length/chunked streaming caps, zero retries, zero secret/transcript/provider-body leakage, zero disk writes, zero ambient env reads); full backend regression `365 passed, 5 skipped, 1 warning in 202.45s` |
+| M07A live ElevenLabs external TTS synthesis | PENDING_EXTERNAL_VERIFICATION | Opt-in test `test_live_elevenlabs_tts_synthesis_opt_in` skipped by default (requires explicit `RUN_ELEVENLABS_INTEGRATION=1`, `ELEVENLABS_LIVE_AUTHORIZED=1`, `ELEVENLABS_API_KEY`, and `JOBN_ELEVENLABS_VOICE_ID`); MockTransport PASS does not claim live external ElevenLabs synthesis |
 
 ## Known Issues
 
@@ -200,8 +206,8 @@ curl http://127.0.0.1:11434/api/ps
 
 ## Current Mission Boundary
 
-MISSION-04 (`3cdd2a8c6a3124c28c7f61a45d7a5b04aa318622`) and MISSION-05 (`517458460c5fdf08b2870b53b11d75445e7bee6e`) are merged into `main`. **MISSION-06 Cloud implementation complete; PR open; not merged.** Checkpoints A–G are complete and 100% green in Cloud on branch `feat/m06-application-assistant` (`270 passed, 4 skipped, 1 warning`, `pnpm typecheck/lint/build` PASS, real `main.app` OpenAPI `54` paths, live `uvicorn` + Next.js E2E PASS, `docs/MISSION-06-REPORT.md` published); real local `qwen3:1.7b` inference, `/api/ps` unload, Windows 11/WSL2, 8 GB RAM residency, and manual keyboard/screen-reader UI verification remain `PENDING_LOCAL_VERIFICATION`. Automated external submission is permanently prohibited.
+MISSION-04 (`3cdd2a8c6a3124c28c7f61a45d7a5b04aa318622`), MISSION-05 (`517458460c5fdf08b2870b53b11d75445e7bee6e`), and MISSION-06 (PR [#5](https://github.com/MTheMoneyApe/JOBN/pull/5), squash commit `0ffb83d697c4f8a6b5747df7fa3fa1b8b2ecb93e`) are merged into `main`. **MISSION-07A Checkpoints A & B are PASS in Cloud on branch `feat/m07-elevenlabs-voice-briefing`** (`voice_briefing.py`, `elevenlabs_client.py`, `test_voice_briefing.py`, `test_elevenlabs_client.py`; Ruff PASS; `365 passed, 5 skipped, 1 warning`); live ElevenLabs TTS synthesis remains `PENDING_EXTERNAL_VERIFICATION`, while real local `qwen3:1.7b` inference, `/api/ps` unload, Windows 11/WSL2, 8 GB RAM residency, and manual keyboard/screen-reader UI verification remain `PENDING_LOCAL_VERIFICATION`. Automated external submission is permanently prohibited; Vonage telephony remains out of scope (M07B).
 
 ## Next Mission
 
-Review and merge the open MISSION-06 Pull Request into `main`, then complete pending local hardware/Ollama/accessibility verifications before starting MISSION-07.
+Await explicit authorization for MISSION-07A Checkpoint C (isolated voice briefing FastAPI router and contract tests) on `feat/m07-elevenlabs-voice-briefing`, keeping `main.py`, `config.py`, frontend, M01–M06, and M07B Vonage untouched until separately authorized.
