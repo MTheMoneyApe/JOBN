@@ -5,11 +5,11 @@
 - Project: JOBN
 - Repository: MTheMoneyApe/JOBN
 - Last updated: 2026-11-28
-- Current mission: No active implementation mission — MISSION-05 merged; MISSION-06 specification pending
-- Current branch: `main`
-- Current implementation commit: `517458460c5fdf08b2870b53b11d75445e7bee6e` (`MISSION-05 — ATS Documents & Tailoring`)
-- Context version: 5
-- Previous context version: 4
+- Current mission: MISSION-06 — Application Assistant (Human-in-the-loop) — Cloud implementation complete (Checkpoints A–G PASS); PR open against `main`; not merged
+- Current branch: `feat/m06-application-assistant`
+- Current implementation commit: `0f3d905ae850b4fc25a09c28477c1a467c612e8b` (Checkpoint F; Checkpoint G docs closure committed next on `feat/m06-application-assistant`)
+- Context version: 12
+- Previous context version: 11
 - Last updated by: Antigravity
 - Model/agent: Antigravity
 
@@ -21,7 +21,7 @@ Local-first AI career agent for conventional employment, Web3 and freelance work
 
 - IMPLEMENTED: accessible responsive Next.js App Router onboarding connected to the local API.
 - IMPLEMENTED: FastAPI/Pydantic API bound to `127.0.0.1`, restricted CORS, trusted local hosts and ephemeral session header.
-- IMPLEMENTED: SQLCipher database with scrypt-derived key, Alembic revisions through `0005` on `main`, foreign keys and transactional repositories.
+- IMPLEMENTED: SQLCipher database with scrypt-derived key, Alembic revisions through `0005` on `main` and `0006` on `feat/m06-application-assistant`, foreign keys and transactional repositories.
 - IMPLEMENTED: encrypted professional profiles, preferences, original resumes, extracted text, skills and traceable facts with pending/confirmed/rejected review.
 - IMPLEMENTED: in-memory PDF/DOCX validation and parsing, SHA-256 duplicate detection, compressed-document defenses and upload body limits.
 - IMPLEMENTED: deterministic extraction plus optional local Ollama structured extraction, exclusive request sequencing and model unload.
@@ -30,17 +30,18 @@ Local-first AI career agent for conventional employment, Web3 and freelance work
 - IMPLEMENTED: encrypted M03 job repository, Greenhouse/Lever/Ashby/Superteam/Firecrawl adapters, bounded sync orchestration, authenticated discovery API and accessible Jobs workspace.
 - IMPLEMENTED: deterministic explainable M04 matching core, SQLCipher embedding/match persistence, loopback-only local-model clients, authenticated API routes and the `/matches` workspace.
 - IMPLEMENTED: encrypted M05 ATS document persistence (`0005`), deterministic evidence-backed resume & cover-letter generation/validation core, approval-gated in-memory UTF-8 TXT & single-column ATS-friendly DOCX export, optional loopback-only local Qwen (`qwen3:1.7b`) wording assistance sharing M04's `LOCAL_MODEL_LOCK` with automatic deterministic fallback, authenticated M05 FastAPI router registered in `main.py`, `/matches` document-preparation link, and `/documents` workspace (delete route, PDF export, external AI, application submission, and M06 intentionally excluded).
+- IMPLEMENTED (M06 Checkpoints A–G on `feat/m06-application-assistant`; PR open; not merged): encrypted M06 Application Assistant persistence (`0006` — `applications`, `application_questions`, `application_answers`, `application_events`), `manual_only` submission invariant, approved/current M05 document & match/supersedes lineage integrity (with dedicated M05 canonical document hash compatibility helpers in `application_repository.py` preserving separate M06 packet hashes), closed-job rejection, conservative sensitive-question classification, DB-authoritative `confirmed_fact` & `approved_document` provenance verification, target URL safety validation, strict 8-state human-in-the-loop state machine, safe non-PII audit events, upstream staleness detection/invalidation/recovery, untrusted pasted-question deterministic parsing, strictly evidence-backed deterministic answer drafting, optional loopback-only local Qwen (`qwen3:1.7b`) wording assistance sharing `LOCAL_MODEL_LOCK` with automatic deterministic fallback, authenticated M06 FastAPI router (`application_router.py`, 16 `/api/v1` routes with `Cache-Control: no-store`, strict `extra="forbid"` DTOs, and sanitized error mapping) integrated into `main.py`, accessible `/applications` review workspace (`apps/web/app/applications/page.tsx`) plus minimal `Preparar candidatura` CTAs in `/matches` and `/documents`, and closure report (`docs/MISSION-06-REPORT.md`); real OpenAPI `54` paths & live `uvicorn` + Next.js E2E PASS; no automated submission.
 
 ## Repository Map
 
-- `apps/web`: local onboarding, job discovery/filter/source-health, explainable matching (`/matches`), and ATS documents (`/documents`) workspaces.
-- `apps/api/jobn_api`: API, schemas, repositories, public-source adapters/orchestration, parsing, extraction, matching, ATS document generation/validation/export/assistance, storage and Ollama clients.
-- `apps/api/migrations`: SQLCipher-compatible Alembic revisions.
-- `apps/api/tests`: backend, storage, security, parsing, extraction, matching, ATS documents and real Ollama opt-in tests.
+- `apps/web`: local onboarding, job discovery/filter/source-health, explainable matching (`/matches`), ATS documents (`/documents`), and human-in-the-loop application review (`/applications`) workspaces.
+- `apps/api/jobn_api`: API, schemas, repositories, public-source adapters/orchestration, parsing, extraction, matching, ATS document generation/validation/export/assistance, M06 application persistence/validation/evidence/service/assisted/client/router (`application_models.py`, `application_validation.py`, `application_repository.py`, `application_evidence.py`, `application_service.py`, `application_assisted.py`, `local_application_client.py`, `application_router.py`), storage and Ollama clients.
+- `apps/api/migrations`: SQLCipher-compatible Alembic revisions (`0001`–`0006`).
+- `apps/api/tests`: backend, storage, security, parsing, extraction, matching, ATS documents, M06 application tests (`test_application_storage.py`, `test_application_service.py`, `test_application_assisted_generation.py`, `test_application_router.py`, `test_application_main_integration.py`), and real Ollama opt-in tests.
 - `programs/license-registry`: protected MISSION-01 Anchor program.
 - `packages/contracts`, `packages/solana-sdk`, `services/commerce`: existing mission boundaries; unchanged by MISSION-02.
 - `scripts`: protected start, stop and full verification lifecycle.
-- `docs`: canonical context and mission evidence.
+- `docs`: canonical context and mission evidence (including `docs/MISSION-06-REPORT.md`).
 
 ## Implemented Missions
 
@@ -109,10 +110,10 @@ Local-first AI career agent for conventional employment, Web3 and freelance work
 
 ## Database State
 
-- Current Alembic revision: `0005`; migration persistence and the complete schema expectation pass.
-- Tables: existing M02/M03/M04 tables plus M05 `document_drafts`, `document_claims`, `document_diffs`, `document_exports`.
+- Current Alembic revision: `0006` on `feat/m06-application-assistant` (`0005` on `main`); `test_storage.py` and `test_application_storage.py` migration persistence and schema expectations pass.
+- Tables: existing M02/M03/M04/M05 tables plus M06 `applications`, `application_questions`, `application_answers`, `application_events`.
 - Encryption: SQLCipher using a 256-bit key derived by scrypt (`N=32768`, `r=8`, `p=1`) from local random key material and salt.
-- Invariants: foreign keys on; profile UUID unique; resume hash unique per profile; review-state check; dependent profile/match data cascades; deleted resume sources become null while source hash remains; deleting a job source removes only normalized jobs left with zero source references; legacy `vectors` remains unchanged.
+- Invariants: foreign keys on; profile UUID unique; resume hash unique per profile; review-state check; dependent profile/match/application data cascades; deleted resume sources become null while source hash remains; deleted M05 documents set M06 document FK to null (`ON DELETE SET NULL`) and trigger staleness; `applications.submission_mode = 'manual_only'` enforced by DB CHECK; `application_events` store safe metadata without PII answer bodies; deleting a job source removes only normalized jobs left with zero source references; legacy `vectors` remains unchanged.
 
 ## Security Invariants
 
@@ -124,6 +125,7 @@ Local-first AI career agent for conventional employment, Web3 and freelance work
 - Logs contain request metadata only, not request bodies, profile values, document text, secrets or tokens.
 - No Mainnet action, cloud sync or commercial AI integration exists.
 - External job descriptions are sanitized untrusted text. Firecrawl never receives profile, CV, facts, database content or encryption material.
+- M06 Application Assistant enforces `submission_mode = 'manual_only'` at schema, model, and validation layers; no automated submission exists; only approved/current M05 documents matching `(profile_id, job_id)` and `document_type` can be attached; closed jobs are rejected; sensitive questions cannot be downgraded; `approved`, `opened_external`, and `submitted` each require explicit human confirmation and fresh sources (`approved` means local packet review only; `opened_external` never implies `submitted`).
 
 ## Verified Commands
 
@@ -143,9 +145,9 @@ curl http://127.0.0.1:11434/api/ps
 
 | Area | Status | Evidence |
 |---|---|---|
-| Frontend typecheck/lint/build | PASS | `pnpm typecheck`, `pnpm lint`, `pnpm build` PASS; `/documents` 5.16 kB (111 kB first load), `/matches` 2.86 kB (108 kB first load) |
-| Python lint/tests | PASS | Ruff PASS; `210 passed, 3 skipped, 1 warning in 154.23s` |
-| SQLCipher/migrations/restart | PASS | Alembic `0005`; ordinary SQLite rejection; real M01–M05 migration/persistence/cascade coverage |
+| Frontend typecheck/lint/build | PASS | `pnpm typecheck`, `pnpm lint`, `pnpm build` PASS; `/applications` 11.6 kB (117 kB first load), `/documents` 5.38 kB (111 kB first load), `/matches` 2.89 kB (108 kB first load), `/jobs` 3.48 kB (109 kB first load), `/` 6.53 kB (112 kB first load) |
+| Python lint/tests (M05 baseline on `main`) | PASS | Ruff PASS; `210 passed, 3 skipped, 1 warning in 154.23s` |
+| SQLCipher/migrations/restart | PASS | Alembic `0006` on `feat/m06-application-assistant`; ordinary SQLite rejection; real M01–M06 migration/persistence/cascade coverage |
 | Live Greenhouse/Lever/Ashby | PASS | 500/4/500 normalized from public read-only endpoints |
 | Firecrawl v2 Search | PASS | keyless HTTP 200; 3 normalized; exact privacy-boundary test |
 | Superteam Agent API | PENDING_CREDENTIAL_VERIFICATION | authorized key absent; no fake request or registration |
@@ -153,7 +155,7 @@ curl http://127.0.0.1:11434/api/ps
 | Synthetic complete API flow | PASS | profile → documents → facts → preferences → lock/unlock → export → cascade delete |
 | Real Ollama MISSION-02 extraction | PASS | `1 passed in 12.14s`; Qwen3 Q4_K_M; `/api/ps` empty |
 | MISSION-01 Ollama regression | PASS | `1 passed in 23.37s`; two gathered calls use exclusive generation lock |
-| OpenAPI | PASS | Real `main.app` OpenAPI generated (`38` total paths including all `7` M05 document paths and all M01–M04 routes without collision) |
+| OpenAPI | PASS | Real `main.app` OpenAPI generated (`54` total paths on `feat/m06-application-assistant`: `38` M01–M05 + `16` M06 application paths without collision; `38` on `main`) |
 | Anchor/SBF/IDL regression | PASS | Cargo check, Anchor 0.32.1 and `anchor build` PASS |
 | Windows 11/WSL2 lifecycle and SQLCipher | PENDING_LOCAL_VERIFICATION | Cloud cannot establish Windows filesystem/runtime behavior |
 | Target 8 GB RAM Ollama memory release | PENDING_LOCAL_VERIFICATION | Cloud hardware differs from Intel i5/8 GB target |
@@ -161,7 +163,6 @@ curl http://127.0.0.1:11434/api/ps
 | M04 focused integration tests | PASS | Ruff PASS; `40 passed, 1 warning in 7.42s` |
 | M04 SQLCipher `0003` → `0004` | PASS | M01/M02/M03 data and legacy vector BLOB survive; legacy DDL unchanged |
 | M04 real Ollama embeddings/Qwen | PENDING_LOCAL_VERIFICATION | Final smoke discovered local model tags, but no live M04 inference was executed or claimed |
-| Full Python verifier suite | PASS | `210 passed, 3 skipped, 1 warning in 154.23s`; frontend/Cargo/Anchor PASS |
 | M04 API/UI integration | PASS | Auth/423/OpenAPI regression tests and real-process HTTP smoke pass |
 | M05 persistence & integrity tests | PASS | `test_document_storage.py`: 15 passed in 25.20s (lineage, fact integrity, rollback, whitelist) |
 | M05 generation & validation tests | PASS | `test_document_generation.py`: 19 passed in 28.56s (determinism, validator, gaps, stability, atomicity, identity safety, wall-clock independence, strict evidence resolution) |
@@ -171,6 +172,14 @@ curl http://127.0.0.1:11434/api/ps
 | M05 main.app integration & live HTTP smoke (Checkpoint F.2) | PASS | `test_document_api_integration.py` + M01–M04 API integration (`5 passed in 8.14s`); real `main.app` OpenAPI (`38` paths, `7` M05 paths); real loopback `uvicorn` HTTP smoke passed full M05 lifecycle |
 | M05 frontend & E2E smoke (Checkpoint F.3) | PASS | `pnpm typecheck`, `pnpm lint`, `pnpm build` PASS; live Next.js production server (`/`, `/jobs`, `/matches`, `/documents` HTTP 200) + live `uvicorn` E2E smoke passed M02 profile → M03 ingest → M04 matching refresh → M05 generate (deterministic & `deterministic_fallback`) → diff → staleness → 409 pre-approval → approve → TXT (316 B) + DOCX (36832 B, reopened via `python-docx`) → 422 PDF / 405 DELETE |
 | M05 real local Ollama Qwen assistance | PENDING_LOCAL_VERIFICATION | Local Ollama daemon unreachable in Cloud VM (`127.0.0.1:11434`); opt-in `RUN_OLLAMA_INTEGRATION=1` test implemented and skipped |
+| M06 Checkpoint A closure (protected Alembic `0006` tests + full backend suite) | PASS | Commit `95ade59631f754f69c01d582e03e729f9f6c0f0e`: Ruff PASS; targeted storage/job/matching/document/application suite `47 passed in 60.67s`; full backend regression `220 passed, 3 skipped, 1 warning in 181.75s` (all 19 previous `0005` assertion items resolved) |
+| M06 Checkpoint B deterministic packet & answer engine | PASS | Commit `4abf9b26d17bc267776e06d565adc2d493f2ce7b`: Ruff PASS; `test_application_storage.py` (10) + `test_application_service.py` (8): `18 passed in 25.87s`; full backend regression `228 passed, 3 skipped, 1 warning in 193.78s` |
+| M06 Checkpoint C synthetic/mock Qwen assistance tests | PASS | Commit `1bbc14396f01210faad985e31fd229dce3cf0e59`: Ruff PASS; `test_application_assisted_generation.py`: `32 passed, 1 skipped in 37.52s`; M06 A+B+C suite: `50 passed, 1 skipped in 60.33s`; full backend regression: `260 passed, 4 skipped, 1 warning in 219.08s` |
+| M06 Checkpoint D isolated API router | PASS | Commit `26106ea199b2631b34747a1b98e63765920f2d86`: Ruff PASS; `test_application_router.py`: `6 passed, 1 warning in 12.40s` (all 16 `/api/v1` routes auth/401/423, `Cache-Control: no-store`, strict `extra="forbid"` DTOs, sanitized error mapping, cross-application isolation, deterministic/assisted/fallback contracts, sensitive/explicit-confirmation/staleness/approval/opened/submitted/withdraw flows, zero DELETE/submit/employer HTTP, isolated OpenAPI contract, failure atomicity, M01–M05 immutability); M06 A+B+C+D suite: `56 passed, 1 skipped, 1 warning in 75.16s`; full backend regression: `266 passed, 4 skipped, 1 warning in 239.68s` |
+| M06 Checkpoint E protected backend integration & M05→M06 hash bridge | PASS | Commit `2275420a807b1f785e678519db34b586706f1046`: Ruff PASS; `test_application_main_integration.py`: `4 passed, 1 warning in 7.40s` (`main.py` minimal `+8/-0` wiring, shared `storage`/`LOCAL_MODEL_LOCK`, real `main.app` OpenAPI `54` paths = `38` M01–M05 + `16` M06, exact parity between `ApplicationRepository` M05 document hash helpers and protected M05 `collect_candidate_evidence`/`collect_job_requirements`, real M02→M03→M05 generate/approve→M06 create `201` + offline fallback + lifecycle, real profile/job/M06-links staleness & cross-entity `409` rejections); M06 A+B+C+D+E suite: `60 passed, 1 skipped, 1 warning in 86.67s`; M01–M05 API regression (`test_api.py` + `test_document_api_integration.py`): `3 passed, 1 warning in 6.95s`; full backend regression: `270 passed, 4 skipped, 1 warning in 248.93s`; live loopback `uvicorn jobn_api.main:app` HTTP smoke PASS |
+| M06 Checkpoint F frontend `/applications` & live E2E | PASS | Commit `0f3d905ae850b4fc25a09c28477c1a467c612e8b`: `pnpm typecheck`, `pnpm lint`, `pnpm build` PASS (`/applications` 11.6 kB / 117 kB first load, `/documents` 5.38 kB / 111 kB, `/matches` 2.89 kB / 108 kB; zero `globals.css` or `apps/api/**` edits); full backend regression `270 passed, 4 skipped, 1 warning in 265.67s`; real-process E2E (`uvicorn jobn_api.main:app` + live Next.js `next start`) PASS |
+| M06 Checkpoint G final audit, report & PR closure | PASS | Full `origin/main...HEAD` diff audit (24 files including `docs/MISSION-06-REPORT.md`, `MERGE_CLEAN: NO CONFLICTS` vs `origin/main` `e530d3bca93438c6bb1780c77d459d98ef40d0ac`), zero scope creep, zero M01–M05 production edits, zero forbidden automation/PII logging; final Ruff PASS; final full backend regression `270 passed, 4 skipped, 1 warning in 245.99s`; final `pnpm typecheck`/`lint`/`build` PASS (`4.2s`); final real-process `uvicorn` + Next.js E2E PASS (`/` `/jobs` `/matches` `/documents` `/applications` HTTP 200, full M02→M06 lifecycle, `0` uvicorn error lines); `git diff --check` PASS; PR open against `main` (`Merged: NO`) |
+| M06 real local Ollama `qwen3:1.7b` assistance & `/api/ps` unload | PENDING_LOCAL_VERIFICATION | Opt-in `RUN_OLLAMA_INTEGRATION=1` test (`test_live_local_ollama_qwen_application_assistance_and_unload`) skipped by default in Cloud; MockTransport PASS does not claim real local Qwen inference or 8 GB RAM residency |
 
 ## Known Issues
 
@@ -184,14 +193,15 @@ curl http://127.0.0.1:11434/api/ps
 
 - Run start/stop, SQLCipher persistence/permissions and deletion flow in Windows 11 + WSL2.
 - Confirm Qwen3 inference speed, peak memory and empty `ollama ps` on the target 8 GB laptop.
-- Perform keyboard-only, mobile-device and screen-reader usability checks.
+- Perform keyboard-only, mobile-device and screen-reader usability checks (including `/applications`).
 - Run real `nomic-embed-text` and optional Qwen matching, unload/residency and performance checks on the target laptop.
 - Run live local `qwen3:1.7b` M05 assisted document generation (`RUN_OLLAMA_INTEGRATION=1`) and verify `/api/ps` model unload on a local machine with Ollama running.
+- Run live local `qwen3:1.7b` M06 assisted application answer generation (`RUN_OLLAMA_INTEGRATION=1`) and verify `/api/ps` is empty after inference on an 8 GB RAM target laptop.
 
 ## Current Mission Boundary
 
-MISSION-04 is merged into `main` (`3cdd2a8c6a3124c28c7f61a45d7a5b04aa318622`). MISSION-05 is also merged into `main` through PR #4 as squash commit `517458460c5fdf08b2870b53b11d75445e7bee6e`. Its Cloud implementation is complete and verified; live local Ollama `qwen3:1.7b` inference, Windows 11/WSL2, 8 GB RAM residency, and manual accessibility remain `PENDING_LOCAL_VERIFICATION`. Document deletion route, PDF export, external AI, and automated application submission remain excluded from M05. MISSION-06 has not started.
+MISSION-04 (`3cdd2a8c6a3124c28c7f61a45d7a5b04aa318622`) and MISSION-05 (`517458460c5fdf08b2870b53b11d75445e7bee6e`) are merged into `main`. **MISSION-06 Cloud implementation complete; PR open; not merged.** Checkpoints A–G are complete and 100% green in Cloud on branch `feat/m06-application-assistant` (`270 passed, 4 skipped, 1 warning`, `pnpm typecheck/lint/build` PASS, real `main.app` OpenAPI `54` paths, live `uvicorn` + Next.js E2E PASS, `docs/MISSION-06-REPORT.md` published); real local `qwen3:1.7b` inference, `/api/ps` unload, Windows 11/WSL2, 8 GB RAM residency, and manual keyboard/screen-reader UI verification remain `PENDING_LOCAL_VERIFICATION`. Automated external submission is permanently prohibited.
 
 ## Next Mission
 
-MISSION-06 — Application Assistant (Human-in-the-loop) is the proposed next mission. Specification is pending explicit approval before any implementation begins.
+Review and merge the open MISSION-06 Pull Request into `main`, then complete pending local hardware/Ollama/accessibility verifications before starting MISSION-07.
