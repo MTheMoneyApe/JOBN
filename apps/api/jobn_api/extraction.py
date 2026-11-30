@@ -288,33 +288,51 @@ def _split_skills(raw: str | None) -> tuple[list[str], list[str]]:
 
 
 def _parse_work_experience(lines: list[str]) -> list[WorkExperience]:
+    """Parse only high-confidence deterministic employment rows.
+
+    PDF text extraction often flattens unrelated columns into pipe-separated
+    lines. A generic `Title | Employer` rule therefore turns education,
+    languages and dates into fabricated jobs. Deterministic mode deliberately
+    optimizes for precision over recall; richer layouts can be handled by the
+    optional local-assisted extractor after review.
+    """
     results: list[WorkExperience] = []
     patterns = (
         re.compile(
-            r"(?i)^(?:experience|work experience|employment)\s*:\s*"
-            r"(?P<title>.+?)\s+at\s+(?P<employer>.+?)"
-            r"(?:\s*\((?P<start>[^()]+?)\s+(?:to|–|—|-)\s+(?P<end>[^()]+?)\))?$"
+            r"(?i)^(?:experience|work experience|employment|experiencia|experiencia laboral)"
+            r"\s*:\s*(?P<title>.+?)\s+(?:at|en)\s+(?P<employer>.+?)"
+            r"(?:\s*\((?P<start>[^()]+?)\s+(?:to|hasta|–|—|-)\s+(?P<end>[^()]+?)\))?$"
         ),
         re.compile(
-            r"^(?P<title>[^|]{2,200})\s*\|\s*(?P<employer>[^|]{2,200})"
-            r"(?:\s*\|\s*(?P<start>[^|]+?)\s+(?:to|–|—|-)\s+(?P<end>[^|]+))?$"
+            r"(?i)^(?:job|role|position|puesto|cargo)\s*:\s*(?P<title>[^|]{2,200})"
+            r"\s*\|\s*(?:company|employer|empresa)\s*:\s*(?P<employer>[^|]{2,200})"
+            r"(?:\s*\|\s*(?P<start>[^|]+?)\s+(?:to|hasta|–|—|-)\s+(?P<end>[^|]+))?$"
         ),
     )
+
     for line in lines:
         lowered = line.casefold()
-        is_explicit_experience = re.match(
-            r"(?i)^(?:experience|work experience|employment)\s*:",
-            line,
-        )
         if (
-            not is_explicit_experience
-            and (
-                "@" in line
-                or lowered.startswith(("email:", "phone:", "tel:", "telephone:", "mobile:"))
-                or "linkedin.com" in lowered
-                or "http://" in lowered
-                or "https://" in lowered
+            "@" in line
+            or lowered.startswith(
+                (
+                    "email:",
+                    "phone:",
+                    "tel:",
+                    "telephone:",
+                    "mobile:",
+                    "education:",
+                    "educación:",
+                    "educacion:",
+                    "languages:",
+                    "idiomas:",
+                    "skills:",
+                    "habilidades:",
+                )
             )
+            or "linkedin.com" in lowered
+            or "http://" in lowered
+            or "https://" in lowered
         ):
             continue
 
@@ -335,6 +353,7 @@ def _parse_work_experience(lines: list[str]) -> list[WorkExperience]:
             if item not in results:
                 results.append(item)
             break
+
     return results[:50]
 
 
