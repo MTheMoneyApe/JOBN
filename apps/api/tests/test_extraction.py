@@ -117,6 +117,22 @@ Languages: Spanish (native), English (professional)
     }
 
 
+def test_profile_draft_ignores_contact_pipe_line_as_work_experience():
+    draft = build_profile_draft(
+        """Elena Vega - Senior Product Manager
+Email: elena.vega@example.com | Phone: +34 611 222 333
+Experience: Senior Product Manager at DataFlow Inc (2021-01 to 2026-01)
+""",
+        file_name="resume.docx",
+        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        sha256="contact-pipe",
+    )
+
+    assert len(draft.work_experience) == 1
+    assert draft.work_experience[0].title == "Senior Product Manager"
+    assert draft.work_experience[0].employer == "DataFlow Inc"
+
+
 def test_profile_draft_never_invents_missing_required_identity():
     draft = build_profile_draft(
         "Skills: Python, SQL\nExperience: Engineer at Example Labs",
