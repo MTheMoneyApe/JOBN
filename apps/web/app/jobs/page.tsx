@@ -3,7 +3,7 @@
 import { FormEvent, useEffect, useState } from "react";
 import Link from "next/link";
 
-const API = "http://127.0.0.1:8000";
+import { bootstrapLocalSession, localFetch } from "../_lib/local-api";
 
 type Job = {
   id: string; title: string; company: string; description?: string | null;
@@ -37,7 +37,7 @@ export default function JobsPage() {
     const headers = new Headers(init.headers);
     if (session) headers.set("X-JOBN-Session", session);
     if (init.body) headers.set("Content-Type", "application/json");
-    const response = await fetch(`${API}${path}`, { ...init, headers });
+    const response = await localFetch(path, { ...init, headers });
     if (!response.ok) {
       let payload: unknown;
       try { payload = await response.json(); } catch { payload = null; }
@@ -58,10 +58,8 @@ export default function JobsPage() {
   useEffect(() => {
     void (async () => {
       try {
-        const response = await fetch(`${API}/api/session`);
-        if (!response.ok) throw new Error(`Backend local no disponible (HTTP ${response.status}).`);
-        const session = await response.json() as { token: string };
-        setToken(session.token); await load(session.token);
+        const sessionToken = await bootstrapLocalSession();
+        setToken(sessionToken); await load(sessionToken);
       } catch (reason) { setError(reason instanceof Error ? reason.message : "Backend local no disponible."); }
     })();
     // Initial local session bootstrap only.
