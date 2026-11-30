@@ -10,7 +10,7 @@ PREFERRED_LINE = re.compile(
 )
 YEARS = re.compile(
     r"(?i)\b(?:at least\s+|minimum(?:\s+of)?\s+|min\.?\s+)?"
-    r"(\d{1,2})(?:\+)?\s+years?(?:['’])?\s+"
+    r"(\d{1,2})(?:\s*(?:\+|[-–—]\s*\d{1,2}))?\s+years?(?:['’])?\s+"
     r"(?:of\s+)?(?:relevant\s+)?experience\b"
 )
 
@@ -91,18 +91,14 @@ def deterministic_requirements(description: str | None) -> RequirementAnalysis:
 
     _parse_bullet_sections(text, required, preferred, evidence)
 
-    years_matches = list(YEARS.finditer(text))
-    years = None
-    if years_matches:
-        # If a listing mentions several experience thresholds, use the highest
-        # explicit minimum rather than silently weakening the requirement.
-        best = max(years_matches, key=lambda match: int(match.group(1)))
-        years = float(best.group(1))
+    years_match = YEARS.search(text)
+    years = float(years_match.group(1)) if years_match else None
+    if years_match:
         evidence.append(
             RequirementEvidence(
                 kind="minimum_experience_years",
-                value=best.group(1),
-                excerpt=best.group(0),
+                value=years_match.group(1),
+                excerpt=years_match.group(0),
             )
         )
 
