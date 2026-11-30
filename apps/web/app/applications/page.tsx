@@ -4,6 +4,7 @@ import Link from "next/link";
 import { FormEvent, useEffect, useState } from "react";
 
 import { VoiceBriefingPanel } from "../_components/voice-briefing-panel";
+import { MainNav } from "../_components/main-nav";
 import { bootstrapLocalSession, localFetch } from "../_lib/local-api";
 
 type Profile = { id: string; name: string };
@@ -1262,15 +1263,7 @@ export default function ApplicationsPage() {
           </span>{" "}
           JOBN
         </Link>
-        <nav aria-label="Principal">
-          <Link href="/jobs">Empleos</Link>
-          <Link href="/matches">Coincidencias</Link>
-          <Link href="/documents">Documentos</Link>
-          <Link aria-current="page" href="/applications">
-            Candidaturas
-          </Link>
-          <Link href="/">Perfil</Link>
-        </nav>
+        <MainNav current="applications" />
         <div className="privacy-pill">
           <span aria-hidden="true">●</span> SQLCipher local
         </div>
