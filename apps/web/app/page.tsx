@@ -84,6 +84,48 @@ type SystemStatus = {
   blockers: string[];
 };
 
+type DashboardJob = {
+  id: string;
+  title: string;
+  company: string;
+  status: string;
+  last_verified: string;
+};
+
+type DashboardMatch = {
+  id: string;
+  job_id: string;
+  title: string;
+  company: string;
+  score: number;
+  evidence_coverage: number;
+  eligibility_state: string;
+};
+
+type DashboardDocument = {
+  id: string;
+  job_id: string;
+  document_type: "resume" | "cover_letter";
+  state: "draft" | "reviewed" | "approved" | "stale" | "superseded";
+  updated_at: string;
+  is_document_approved: boolean;
+};
+
+type DashboardApplication = {
+  id: string;
+  job_id: string;
+  state:
+    | "draft"
+    | "needs_input"
+    | "ready_for_review"
+    | "approved"
+    | "stale"
+    | "opened_external"
+    | "submitted"
+    | "withdrawn";
+  updated_at: string;
+};
+
 type DraftEvidence = {
   field: string;
   source_excerpt: string;
@@ -204,6 +246,10 @@ export default function Home() {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [resumes, setResumes] = useState<Resume[]>([]);
   const [preferences, setPreferences] = useState<Preferences | null>(null);
+  const [dashboardJobs, setDashboardJobs] = useState<DashboardJob[]>([]);
+  const [dashboardMatches, setDashboardMatches] = useState<DashboardMatch[]>([]);
+  const [dashboardDocuments, setDashboardDocuments] = useState<DashboardDocument[]>([]);
+  const [dashboardApplications, setDashboardApplications] = useState<DashboardApplication[]>([]);
   const [setupActive, setSetupActive] = useState(true);
   const [step, setStep] = useState(0);
   const [draft, setDraft] = useState<EditableDraft | null>(null);
@@ -232,12 +278,31 @@ export default function Home() {
   }
 
   async function loadProfileData(profileId: string, session = token) {
-    const [loadedResumes, loadedPreferences] = await Promise.all([
+    const [
+      loadedResumes,
+      loadedPreferences,
+      loadedJobs,
+      loadedMatches,
+      loadedDocuments,
+      loadedApplications,
+    ] = await Promise.all([
       request<Resume[]>(`/api/v1/profiles/${profileId}/resumes`, {}, session),
       request<Preferences>(`/api/v1/profiles/${profileId}/preferences`, {}, session),
+      request<DashboardJob[]>("/api/v1/jobs?status=open", {}, session),
+      request<DashboardMatch[]>(
+        `/api/v1/profiles/${profileId}/matches?minimum_score=0&minimum_evidence_coverage=0`,
+        {},
+        session,
+      ),
+      request<DashboardDocument[]>(`/api/v1/profiles/${profileId}/documents`, {}, session),
+      request<DashboardApplication[]>(`/api/v1/profiles/${profileId}/applications`, {}, session),
     ]);
     setResumes(loadedResumes);
     setPreferences(loadedPreferences);
+    setDashboardJobs(loadedJobs);
+    setDashboardMatches(loadedMatches);
+    setDashboardDocuments(loadedDocuments);
+    setDashboardApplications(loadedApplications);
   }
 
   useEffect(() => {
@@ -521,6 +586,10 @@ export default function Home() {
         setProfile(null);
         setResumes([]);
         setPreferences(null);
+        setDashboardJobs([]);
+        setDashboardMatches([]);
+        setDashboardDocuments([]);
+        setDashboardApplications([]);
       } else {
         const refreshedStatus = await request<SystemStatus>("/api/status");
         setSystem(refreshedStatus);
@@ -540,6 +609,75 @@ export default function Home() {
 
   const evidenceFields = new Set(draft?.evidence.map((item) => item.field) ?? []);
   const storageLocked = system ? !system.storage.unlocked : false;
+
+  const topMatches = [...dashboardMatches]
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 3);
+  const staleDocuments = dashboardDocuments.filter((item) => item.state === "stale");
+  const staleApplications = dashboardApplications.filter((item) => item.state === "stale");
+  const activeApplications = dashboardApplications.filter(
+    (item) => item.state !== "submitted" && item.state !== "withdrawn",
+  );
+  const applicationsNeedingInput = activeApplications.filter(
+    (item) => item.state === "draft" || item.state === "needs_input" || item.state === "stale",
+  );
+  const approvedDocuments = dashboardDocuments.filter(
+    (item) => item.state === "approved" && item.is_document_approved,
+  );
+  const topMatch = topMatches[0] ?? null;
+
+  const nextAction = (() => {
+    if (dashboardJobs.length === 0) {
+      return {
+        href: "/jobs",
+        label: "Añadir o sincronizar empleos",
+        description: "Conecta una fuente pública para traer oportunidades reales.",
+      };
+    }
+    if (dashboardMatches.length === 0) {
+      return {
+        href: "/matches",
+        label: "Calcular coincidencias",
+        description: "Analiza tus empleos guardados contra el perfil confirmado.",
+      };
+    }
+    if (approvedDocuments.length === 0 && topMatch) {
+      const query = new URLSearchParams({
+        profile_id: profile?.id ?? "",
+        job_id: topMatch.job_id,
+        match_id: topMatch.id,
+      });
+      return {
+        href: `/documents?${query.toString()}`,
+        label: "Preparar documentos para tu mejor match",
+        description: `${topMatch.title} · ${topMatch.company} · ${topMatch.score.toFixed(1)}/100`,
+      };
+    }
+    if (activeApplications.length === 0 && topMatch) {
+      const query = new URLSearchParams({
+        profile_id: profile?.id ?? "",
+        job_id: topMatch.job_id,
+        match_id: topMatch.id,
+      });
+      return {
+        href: `/applications?${query.toString()}`,
+        label: "Preparar una candidatura",
+        description: "Crea el paquete local y revisa cada respuesta antes de abrir la solicitud oficial.",
+      };
+    }
+    if (applicationsNeedingInput.length > 0) {
+      return {
+        href: "/applications",
+        label: "Continuar candidaturas pendientes",
+        description: `${applicationsNeedingInput.length} candidatura(s) requieren revisión o datos.`,
+      };
+    }
+    return {
+      href: "/matches",
+      label: "Revisar mejores coincidencias",
+      description: "Explora nuevos matches y decide cuál preparar después.",
+    };
+  })();
 
   return (
     <>
@@ -1050,14 +1188,91 @@ export default function Home() {
           )}
 
           {system && !storageLocked && !setupActive && profile && (
-            <section className="panel">
-              <p className="step-kicker">Perfil local listo</p>
-              <h2>Tu información profesional</h2>
-              <p>
-                JOBN ya puede usar este perfil para analizar empleos. Puedes corregir los datos esenciales aquí.
-              </p>
+            <>
+              <section className="panel" aria-labelledby="dashboard-title">
+                <p className="step-kicker">Dashboard</p>
+                <h2 id="dashboard-title">Hola, {profile.name.split(" ")[0]}. ¿Qué sigue?</h2>
+                <p>
+                  JOBN reúne aquí lo importante para que avances sin volver a recorrer el onboarding.
+                </p>
 
-              <form key={profile.updated_at ?? profile.id} onSubmit={saveExistingProfile}>
+                <div className="item-list">
+                  <article className="item">
+                    <h3>Empleos abiertos</h3>
+                    <p><strong>{dashboardJobs.length}</strong> guardados y verificados localmente.</p>
+                  </article>
+                  <article className="item">
+                    <h3>Coincidencias</h3>
+                    <p><strong>{dashboardMatches.length}</strong> análisis disponibles.</p>
+                  </article>
+                  <article className="item">
+                    <h3>Documentos aprobados</h3>
+                    <p><strong>{approvedDocuments.length}</strong> listos para una candidatura.</p>
+                  </article>
+                  <article className="item">
+                    <h3>Candidaturas activas</h3>
+                    <p><strong>{activeApplications.length}</strong> en preparación o revisión.</p>
+                  </article>
+                </div>
+
+                {(staleDocuments.length > 0 || staleApplications.length > 0) && (
+                  <div className="error-banner" role="status">
+                    <strong>Hay elementos que necesitan revisión.</strong>{" "}
+                    {staleDocuments.length} documento(s) y {staleApplications.length} candidatura(s)
+                    quedaron desactualizados por cambios en sus fuentes.
+                  </div>
+                )}
+
+                <article className="item">
+                  <p className="step-kicker">Siguiente mejor acción</p>
+                  <h3>{nextAction.label}</h3>
+                  <p>{nextAction.description}</p>
+                  <Link className="primary" href={nextAction.href}>Continuar</Link>
+                </article>
+
+                <h3>Mejores coincidencias</h3>
+                {topMatches.length === 0 ? (
+                  <p className="empty">Aún no hay coincidencias calculadas.</p>
+                ) : (
+                  <div className="item-list">
+                    {topMatches.map((match) => (
+                      <article className="item" key={match.id}>
+                        <h4>{match.title}</h4>
+                        <p>{match.company}</p>
+                        <p>
+                          <strong>{match.score.toFixed(1)} / 100</strong> · evidencia{" "}
+                          {match.evidence_coverage.toFixed(0)}% · {match.eligibility_state.replaceAll("_", " ")}
+                        </p>
+                        <div className="button-row">
+                          <Link href="/matches">Ver análisis</Link>
+                          <Link
+                            href={`/documents?profile_id=${encodeURIComponent(profile.id)}&job_id=${encodeURIComponent(match.job_id)}&match_id=${encodeURIComponent(match.id)}`}
+                          >
+                            Preparar documentos
+                          </Link>
+                        </div>
+                      </article>
+                    ))}
+                  </div>
+                )}
+
+                <div className="button-row">
+                  <Link href="/jobs">Empleos</Link>
+                  <Link href="/matches">Coincidencias</Link>
+                  <Link href="/documents">Documentos</Link>
+                  <Link href="/applications">Candidaturas</Link>
+                </div>
+              </section>
+
+              <details className="panel" id="profile">
+                <summary><strong>Perfil y datos personales</strong></summary>
+                <p className="step-kicker">Perfil local listo</p>
+                <h2>Tu información profesional</h2>
+                <p>
+                  JOBN usa este perfil confirmado para matching y documentos. Puedes corregirlo cuando lo necesites.
+                </p>
+
+                <form key={profile.updated_at ?? profile.id} onSubmit={saveExistingProfile}>
                 <div className="field-grid">
                   <div className="field">
                     <label htmlFor="profile-name">Nombre</label>
@@ -1140,14 +1355,13 @@ export default function Home() {
               </form>
 
               <div className="button-row">
-                <Link className="primary" href="/jobs">Ver empleos</Link>
-                <Link href="/matches">Ver coincidencias</Link>
                 <button type="button" onClick={() => void exportProfile()} disabled={busy}>Exportar mis datos</button>
                 <button className="danger-subtle" type="button" onClick={() => void deleteProfile()} disabled={busy}>
                   Eliminar perfil
                 </button>
               </div>
-            </section>
+              </details>
+            </>
           )}
         </div>
       </main>
