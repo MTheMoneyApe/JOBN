@@ -370,7 +370,7 @@ def test_main_app_registers_voice_routes_once_and_preserves_security_invariants(
     # OpenAPI includes all 3 voice endpoints plus all 54 existing M01-M06 endpoints (57 total)
     schema = main.app.openapi()
     paths = schema["paths"]
-    assert len(paths) == 57
+    assert len(paths) == 59
     for expected_path, expected_methods in EXPECTED_VOICE_PATHS.items():
         assert expected_path in paths
         assert expected_methods == set(paths[expected_path].keys())

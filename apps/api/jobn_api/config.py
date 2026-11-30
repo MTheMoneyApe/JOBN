@@ -33,11 +33,36 @@ class Settings(BaseSettings):
     )
     elevenlabs_voice_id: str | None = None
     elevenlabs_model_id: str = DEFAULT_ELEVENLABS_MODEL_ID
+    vonage_enabled: bool = False
+    vonage_application_id: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "VONAGE_APPLICATION_ID",
+            "JOBN_VONAGE_APPLICATION_ID",
+            "vonage_application_id",
+        ),
+    )
+    vonage_private_key: SecretStr | None = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "VONAGE_PRIVATE_KEY",
+            "JOBN_VONAGE_PRIVATE_KEY",
+            "vonage_private_key",
+        ),
+    )
+    vonage_virtual_number: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "VONAGE_VIRTUAL_NUMBER",
+            "JOBN_VONAGE_VIRTUAL_NUMBER",
+            "vonage_virtual_number",
+        ),
+    )
     data_dir: Path = ROOT / ".local"
 
-    @field_validator("elevenlabs_enabled", mode="before")
+    @field_validator("elevenlabs_enabled", "vonage_enabled", mode="before")
     @classmethod
-    def _coerce_elevenlabs_enabled(cls, value: Any) -> bool:
+    def _coerce_optional_provider_enabled(cls, value: Any) -> bool:
         if isinstance(value, bool):
             return value
         if isinstance(value, int) and value in (0, 1):
@@ -48,12 +73,18 @@ class Settings(BaseSettings):
                 return True
             if normalized in ("", "0", "false", "no", "off"):
                 return False
-        # Invalid opt-in configuration degrades safely to disabled (transcript-only mode).
+        # Invalid opt-in configuration degrades safely to disabled.
         return False
 
-    @field_validator("elevenlabs_api_key", mode="before")
+    @field_validator(
+        "elevenlabs_api_key",
+        "vonage_application_id",
+        "vonage_private_key",
+        "vonage_virtual_number",
+        mode="before",
+    )
     @classmethod
-    def _normalize_elevenlabs_api_key(cls, value: Any) -> Any:
+    def _normalize_optional_provider_secret(cls, value: Any) -> Any:
         if value is None:
             return None
         if isinstance(value, str) and not value.strip():
