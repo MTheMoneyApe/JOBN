@@ -218,6 +218,21 @@ Nice to Haves:
     assert any("CRM" in item for item in extracted.preferred_skills)
 
 
+def test_confirmed_language_can_satisfy_explicit_language_requirement():
+    result = score_match(
+        candidate(
+            technical_skills=[],
+            languages=[{"name": "English", "proficiency": "professional"}],
+        ),
+        job(),
+        PreferenceSnapshot(),
+        RequirementAnalysis(required_skills=["English"]),
+    )
+    assert result.skills.score == 100
+    assert result.matched_skills == ["English"]
+    assert result.skill_gaps == []
+
+
 def test_desired_role_is_part_of_preference_score():
     aligned = score_match(
         candidate(),
