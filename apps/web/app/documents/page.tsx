@@ -412,7 +412,7 @@ export default function DocumentsPage() {
     setError("");
     setNotice("");
     try {
-      const response = await fetch(`${API}/api/v1/documents/${selectedDoc.id}/export/${format}`, {
+      const response = await localFetch(`/api/v1/documents/${selectedDoc.id}/export/${format}`, {
         method: "GET",
         headers: { "X-JOBN-Session": token },
       });
