@@ -190,6 +190,13 @@ function splitLinks(value: string): string[] {
     .filter(Boolean);
 }
 
+function splitLines(value: string): string[] {
+  return value
+    .split(/\r?\n/)
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
+
 export default function Home() {
   const [token, setToken] = useState("");
   const [system, setSystem] = useState<SystemStatus | null>(null);
@@ -433,8 +440,8 @@ export default function Home() {
           location: String(form.get("location") ?? "") || null,
           headline: String(form.get("headline") ?? "") || null,
           summary: String(form.get("summary") ?? "") || null,
-          technical_skills: splitList(String(form.get("technical_skills") ?? "")),
-          nontechnical_skills: splitList(String(form.get("nontechnical_skills") ?? "")),
+          technical_skills: splitLines(String(form.get("technical_skills") ?? "")),
+          nontechnical_skills: splitLines(String(form.get("nontechnical_skills") ?? "")),
           professional_links: splitLinks(String(form.get("professional_links") ?? "")),
         }),
       });
@@ -766,14 +773,17 @@ export default function Home() {
 
                       <div className="field">
                         <label htmlFor="draft-technical-skills">Habilidades técnicas</label>
-                        {evidenceFields.has("technical_skills") && <span className="hint">Detectadas del CV · separadas por comas</span>}
-                        <input
+                        {evidenceFields.has("technical_skills") && (
+                          <span className="hint">Detectadas del CV · una por línea</span>
+                        )}
+                        <textarea
                           id="draft-technical-skills"
-                          value={draft.technical_skills.join(", ")}
+                          rows={6}
+                          value={draft.technical_skills.join("\n")}
                           onChange={(event) =>
                             setDraft((current) =>
                               current
-                                ? { ...current, technical_skills: splitList(event.target.value) }
+                                ? { ...current, technical_skills: splitLines(event.target.value) }
                                 : current,
                             )
                           }
@@ -782,13 +792,14 @@ export default function Home() {
 
                       <div className="field">
                         <label htmlFor="draft-nontechnical-skills">Otras habilidades</label>
-                        <input
+                        <textarea
                           id="draft-nontechnical-skills"
-                          value={draft.nontechnical_skills.join(", ")}
+                          rows={4}
+                          value={draft.nontechnical_skills.join("\n")}
                           onChange={(event) =>
                             setDraft((current) =>
                               current
-                                ? { ...current, nontechnical_skills: splitList(event.target.value) }
+                                ? { ...current, nontechnical_skills: splitLines(event.target.value) }
                                 : current,
                             )
                           }
@@ -1076,19 +1087,21 @@ export default function Home() {
                   <textarea id="profile-summary" name="summary" rows={4} defaultValue={profile.summary ?? ""} />
                 </div>
                 <div className="field">
-                  <label htmlFor="profile-technical-skills">Habilidades técnicas</label>
-                  <input
+                  <label htmlFor="profile-technical-skills">Habilidades técnicas · una por línea</label>
+                  <textarea
                     id="profile-technical-skills"
                     name="technical_skills"
-                    defaultValue={profile.technical_skills.join(", ")}
+                    rows={6}
+                    defaultValue={profile.technical_skills.join("\n")}
                   />
                 </div>
                 <div className="field">
-                  <label htmlFor="profile-nontechnical-skills">Otras habilidades</label>
-                  <input
+                  <label htmlFor="profile-nontechnical-skills">Otras habilidades · una por línea</label>
+                  <textarea
                     id="profile-nontechnical-skills"
                     name="nontechnical_skills"
-                    defaultValue={profile.nontechnical_skills.join(", ")}
+                    rows={4}
+                    defaultValue={profile.nontechnical_skills.join("\n")}
                   />
                 </div>
                 <div className="field">
