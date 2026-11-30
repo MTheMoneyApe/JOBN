@@ -3,7 +3,7 @@
 import { FormEvent, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 
-const API = "http://127.0.0.1:8000";
+import { bootstrapLocalSession, localFetch } from "./_lib/local-api";
 const steps = ["Perfil", "Currículum", "Hechos", "Preferencias y privacidad"];
 
 type Profile = {
@@ -69,7 +69,7 @@ export default function Home() {
     const headers = new Headers(init.headers);
     if (session) headers.set("X-JOBN-Session", session);
     if (init.body && !(init.body instanceof FormData)) headers.set("Content-Type", "application/json");
-    const response = await fetch(`${API}${path}`, { ...init, headers });
+    const response = await localFetch(path, { ...init, headers });
     if (!response.ok) {
       let payload: unknown = null;
       try { payload = await response.json(); } catch { /* status code is sufficient */ }
@@ -93,18 +93,16 @@ export default function Home() {
   useEffect(() => {
     void (async () => {
       try {
-        const response = await fetch(`${API}/api/session`);
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        const session = await response.json() as { token: string };
-        setToken(session.token);
-        const [status, profiles] = await Promise.all([
-          request<SystemStatus>("/api/status", {}, session.token),
-          request<Profile[]>("/api/v1/profiles", {}, session.token),
-        ]);
+        const sessionToken = await bootstrapLocalSession();
+        setToken(sessionToken);
+        const status = await request<SystemStatus>("/api/status", {}, sessionToken);
         setSystem(status);
+        if (!status.storage.unlocked) return;
+
+        const profiles = await request<Profile[]>("/api/v1/profiles", {}, sessionToken);
         if (profiles[0]) {
           setProfile(profiles[0]);
-          await refreshProfileData(profiles[0].id, session.token);
+          await refreshProfileData(profiles[0].id, sessionToken);
         }
       } catch (reason) {
         setError(reason instanceof Error ? reason.message : "Backend local no disponible.");
@@ -274,10 +272,12 @@ export default function Home() {
     const isUnlocked = system?.storage.unlocked ?? false;
     await run(async () => {
       const state = await request<{ unlocked: boolean }>(`/api/v1/storage/${isUnlocked ? "lock" : "unlock"}`, { method: "POST" });
-      setSystem((current) => current ? { ...current, storage: { ...current.storage, unlocked: state.unlocked } } : current);
       if (!state.unlocked) {
+        setSystem((current) => current ? { ...current, storage: { ...current.storage, unlocked: false } } : current);
         setProfile(null); setResumes([]); setFacts([]); setPreferences(null); goTo(0);
       } else {
+        const refreshedStatus = await request<SystemStatus>("/api/status");
+        setSystem(refreshedStatus);
         const profiles = await request<Profile[]>("/api/v1/profiles");
         if (profiles[0]) { setProfile(profiles[0]); await refreshProfileData(profiles[0].id); }
       }
