@@ -57,10 +57,14 @@ SKILL_ANCHORS = (
         r"(?i)\b(?:hands-on\s+)?(?:experience|proficiency|expertise|knowledge|"
         r"familiarity|fluency)\s+(?:in|with|using|of)\s+(.+)$"
     ),
+    re.compile(r"(?i)\bexperience\s+as\s+(.+)$"),
+    re.compile(r"(?i)\bproficient\s+(?:in|with)\s+(.+)$"),
+    re.compile(r"(?i)\bskills?\s+in\s+(.+)$"),
     re.compile(
         r"(?i)\b(?:strong|solid|excellent|advanced)\s+(.+?)\s+"
         r"(?:skills?|knowledge|experience)\b"
     ),
+    re.compile(r"(?i)\b(?:has|have)\s+(.+?)\s+(?:knowledge|experience)\b"),
 )
 GENERIC_REQUIREMENT_PREFIXES = (
     "bachelor",
@@ -178,11 +182,14 @@ def _trim_requirement_tail(value: str) -> str:
     # Preserve the explicit skill phrase while dropping common explanatory
     # suffixes that would otherwise become part of the skill name.
     first_sentence = re.split(r"(?<=[.!?])\s+", value, maxsplit=1)[0]
-    return re.sub(
-        r"(?i)\s+(?:is|are)\s+(?:required|preferred|a plus|an advantage)\.?$",
+    trimmed = re.sub(
+        r"(?i)\s+(?:is|are|would be)\s+(?:required|preferred|a plus|an advantage)\.?$",
         "",
         first_sentence,
     ).strip()
+    trimmed = re.sub(r"(?i)\s+(?:desired|preferred)\.?$", "", trimmed).strip()
+    trimmed = re.sub(r"(?i)\s+in\s+any\s+industry\b.*$", "", trimmed).strip()
+    return trimmed
 
 
 def _header_key(value: str) -> str:
