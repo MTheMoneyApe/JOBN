@@ -42,6 +42,7 @@ type Profile = {
   technical_skills: string[];
   nontechnical_skills: string[];
   languages: Language[];
+  professional_links: string[];
   updated_at?: string;
 };
 
@@ -104,6 +105,7 @@ type ProfileDraftResponse = {
   technical_skills: string[];
   nontechnical_skills: string[];
   languages: Language[];
+  professional_links: string[];
   evidence: DraftEvidence[];
   warnings: string[];
 };
@@ -120,6 +122,7 @@ type EditableDraft = {
   technical_skills: string[];
   nontechnical_skills: string[];
   languages: Language[];
+  professional_links: string[];
   evidence: DraftEvidence[];
   warnings: string[];
   file_name?: string;
@@ -147,6 +150,7 @@ function toEditableDraft(draft: ProfileDraftResponse): EditableDraft {
     technical_skills: draft.technical_skills,
     nontechnical_skills: draft.nontechnical_skills,
     languages: draft.languages,
+    professional_links: draft.professional_links,
     evidence: draft.evidence,
     warnings: draft.warnings,
     file_name: draft.file_name,
@@ -166,6 +170,7 @@ function emptyDraft(): EditableDraft {
     technical_skills: [],
     nontechnical_skills: [],
     languages: [],
+    professional_links: [],
     evidence: [],
     warnings: [],
   };
@@ -174,6 +179,13 @@ function emptyDraft(): EditableDraft {
 function splitList(value: string): string[] {
   return value
     .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
+
+function splitLinks(value: string): string[] {
+  return value
+    .split(/[\n,]+/)
     .map((item) => item.trim())
     .filter(Boolean);
 }
@@ -346,6 +358,7 @@ export default function Home() {
           technical_skills: draft.technical_skills,
           nontechnical_skills: draft.nontechnical_skills,
           languages: draft.languages,
+          professional_links: draft.professional_links,
         }),
       });
 
@@ -422,6 +435,7 @@ export default function Home() {
           summary: String(form.get("summary") ?? "") || null,
           technical_skills: splitList(String(form.get("technical_skills") ?? "")),
           nontechnical_skills: splitList(String(form.get("nontechnical_skills") ?? "")),
+          professional_links: splitLinks(String(form.get("professional_links") ?? "")),
         }),
       });
       setProfile(updated);
@@ -781,6 +795,25 @@ export default function Home() {
                         />
                       </div>
 
+                      <div className="field">
+                        <label htmlFor="draft-professional-links">Enlaces profesionales</label>
+                        {evidenceFields.has("professional_links") && (
+                          <span className="hint">Detectados del CV · uno por línea</span>
+                        )}
+                        <textarea
+                          id="draft-professional-links"
+                          rows={3}
+                          value={draft.professional_links.join("\n")}
+                          onChange={(event) =>
+                            setDraft((current) =>
+                              current
+                                ? { ...current, professional_links: splitLinks(event.target.value) }
+                                : current,
+                            )
+                          }
+                        />
+                      </div>
+
                       <section aria-labelledby="experience-review-title">
                         <h3 id="experience-review-title">Experiencia detectada</h3>
                         {draft.work_experience.length === 0 ? (
@@ -1056,6 +1089,15 @@ export default function Home() {
                     id="profile-nontechnical-skills"
                     name="nontechnical_skills"
                     defaultValue={profile.nontechnical_skills.join(", ")}
+                  />
+                </div>
+                <div className="field">
+                  <label htmlFor="profile-professional-links">Enlaces profesionales</label>
+                  <textarea
+                    id="profile-professional-links"
+                    name="professional_links"
+                    rows={3}
+                    defaultValue={profile.professional_links.join("\n")}
                   />
                 </div>
                 <button className="primary" type="submit" disabled={busy}>Guardar cambios</button>
