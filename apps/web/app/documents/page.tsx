@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { FormEvent, useEffect, useState } from "react";
 
+import { MainNav } from "../_components/main-nav";
 import { bootstrapLocalSession, localFetch } from "../_lib/local-api";
 
 type Profile = { id: string; name: string };
@@ -529,14 +530,7 @@ export default function DocumentsPage() {
           </span>{" "}
           JOBN
         </Link>
-        <nav aria-label="Principal">
-          <Link href="/jobs">Empleos</Link>
-          <Link href="/matches">Coincidencias</Link>
-          <Link aria-current="page" href="/documents">
-            Documentos
-          </Link>
-          <Link href="/">Perfil</Link>
-        </nav>
+        <MainNav current="documents" />
         <div className="privacy-pill">
           <span aria-hidden="true">●</span> Documentos locales cifrados
         </div>
