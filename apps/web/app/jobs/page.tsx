@@ -33,6 +33,27 @@ function errorMessage(value: unknown) {
   return "La operación no pudo completarse.";
 }
 
+function sourceIdentifier(sourceType: string, value: string): string {
+  const trimmed = value.trim();
+  if (!trimmed) return "";
+
+  let parsed: URL | null = null;
+  try {
+    parsed = new URL(trimmed.includes("://") ? trimmed : `https://${trimmed}`);
+  } catch {
+    return trimmed.replace(/^\/+|\/+$/g, "");
+  }
+
+  const parts = parsed.pathname.split("/").filter(Boolean);
+  if (parts.length === 0) return trimmed.replace(/^\/+|\/+$/g, "");
+
+  const identifier = parts[0];
+  if (sourceType === "lever" && parsed.hostname.toLowerCase().startsWith("jobs.eu.lever.co")) {
+    return `eu:${identifier}`;
+  }
+  return identifier;
+}
+
 export default function JobsPage() {
   const [token, setToken] = useState("");
   const [jobs, setJobs] = useState<Job[]>([]);
@@ -87,7 +108,8 @@ export default function JobsPage() {
     const data = new FormData(form);
     const sourceType = String(data.get("source_type") ?? "");
     const label = String(data.get("label") ?? "").trim();
-    const identifier = String(data.get("source_identifier") ?? "").trim();
+    const rawIdentifier = String(data.get("source_identifier") ?? "").trim();
+    const identifier = sourceIdentifier(sourceType, rawIdentifier);
 
     void run(async () => {
       const created = await request<Source>("/api/v1/job-sources", {
@@ -187,11 +209,14 @@ export default function JobsPage() {
     });
   }
 
+  const directSources = sources.filter((source) => source.source_type !== "firecrawl");
+  const externalSearchConfigured = sources.some((source) => source.source_type === "firecrawl");
+
   return <>
     <a className="skip-link" href="#jobs-heading">Saltar a empleos</a>
     <header className="site-header"><Link className="brand" href="/"><span className="brand-mark" aria-hidden="true">J</span> JOBN</Link><nav aria-label="Principal"><Link aria-current="page" href="/jobs">Empleos</Link><Link href="/matches">Coincidencias</Link><Link href="/">Perfil</Link></nav><div className="privacy-pill"><span aria-hidden="true">●</span> SQLCipher local</div></header>
     <main className="jobs-shell">
-      <header className="jobs-intro"><p className="eyebrow">Descubrimiento verificable</p><h1 id="jobs-heading" tabIndex={-1}>Encuentra empleos sin salir de JOBN.</h1><p className="lede">Añade fuentes públicas directas, sincronízalas y conserva cada resultado en tu almacenamiento cifrado local.</p><button className="primary" type="button" onClick={refreshSources} disabled={busy || sources.filter((source) => source.enabled && source.source_type !== "firecrawl").length === 0}>Actualizar fuentes habilitadas</button></header>
+      <header className="jobs-intro"><p className="eyebrow">Descubrimiento verificable</p><h1 id="jobs-heading" tabIndex={-1}>Encuentra empleos sin salir de JOBN.</h1><p className="lede">Añade fuentes públicas directas, sincronízalas y conserva cada resultado en tu almacenamiento cifrado local.</p><button className="primary" type="button" onClick={refreshSources} disabled={busy || directSources.filter((source) => source.enabled).length === 0}>Actualizar fuentes habilitadas</button></header>
       <div className="announcer" role="status" aria-live="polite">{notice}</div>
       {error && <div className="error-banner" role="alert"><strong>Error de fuente.</strong> {error}</div>}
       {busy && <progress aria-label="Consultando fuentes" />}
@@ -226,7 +251,7 @@ export default function JobsPage() {
               />
             </div>
             <div className="field">
-              <label htmlFor="source-identifier">Identificador público del portal</label>
+              <label htmlFor="source-identifier">URL pública del portal o identificador</label>
               <input
                 id="source-identifier"
                 name="source_identifier"
@@ -236,11 +261,10 @@ export default function JobsPage() {
                 autoCorrect="off"
                 spellCheck={false}
                 aria-describedby="source-identifier-help"
-                placeholder="Ej. BTSE"
+                placeholder="Ej. https://jobs.lever.co/BTSE"
               />
               <span className="hint" id="source-identifier-help">
-                Usa la parte pública de la URL: jobs.lever.co/EMPRESA, boards.greenhouse.io/EMPRESA
-                o jobs.ashbyhq.com/EMPRESA.
+                Puedes pegar la URL completa. JOBN extrae automáticamente la parte pública necesaria.
               </span>
             </div>
           </div>
@@ -249,14 +273,14 @@ export default function JobsPage() {
           </button>
         </form>
 
-        {sources.length === 0 ? (
+        {directSources.length === 0 ? (
           <div className="empty">
             <strong>Aún no hay fuentes.</strong>
             <p>Añade una empresa arriba para obtener empleos reales sin usar terminal.</p>
           </div>
         ) : (
           <ul role="list">
-            {sources.map((source) => (
+            {directSources.map((source) => (
               <li key={source.id}>
                 <div>
                   <strong>{source.label}</strong>{" "}
@@ -290,7 +314,7 @@ export default function JobsPage() {
             ))}
           </ul>
         )}
-        {sources.some((source) => source.source_type === "superteam") && (
+        {directSources.some((source) => source.source_type === "superteam") && (
           <p className="privacy-note">
             <strong>Superteam:</strong> usa la integración configurada localmente. Si falta la
             credencial, JOBN lo mostrará como no disponible en vez de simular resultados.
@@ -300,7 +324,7 @@ export default function JobsPage() {
 
       <div className="jobs-tools">
         <search><form action="/api/v1/jobs" method="get" aria-labelledby="filters-title" onSubmit={filter}><h2 id="filters-title">Filtros locales</h2><div className="field-grid"><div className="field"><label htmlFor="job-text">Texto</label><input id="job-text" name="text" type="search" autoCorrect="off" spellCheck={false} /></div><div className="field"><label htmlFor="job-company">Empresa</label><input id="job-company" name="company" /></div><div className="field"><label htmlFor="job-location">Ubicación</label><input id="job-location" name="location" /></div><div className="field"><label htmlFor="job-country">País</label><input id="job-country" name="country" autoComplete="country-name" /></div><div className="field"><label htmlFor="job-workplace">Modalidad</label><select id="job-workplace" name="workplace_type"><option value="">Todas</option><option value="remote">Remoto</option><option value="hybrid">Híbrido</option><option value="onsite">Presencial</option></select></div><div className="field"><label htmlFor="job-source">Fuente</label><select id="job-source" name="source"><option value="">Todas</option><option value="greenhouse">Greenhouse</option><option value="lever">Lever</option><option value="ashby">Ashby</option><option value="superteam">Superteam</option><option value="firecrawl">Firecrawl</option></select></div><div className="field"><label htmlFor="job-status">Estado</label><select id="job-status" name="status"><option value="open">Abierto</option><option value="closed">Cerrado</option><option value="">Todos</option></select></div></div><button type="submit" disabled={busy}>Aplicar filtros</button></form></search>
-        <form action="/api/v1/jobs/discover/firecrawl" method="post" aria-labelledby="firecrawl-title" onSubmit={firecrawl}><h2 id="firecrawl-title">Búsqueda web opcional</h2><p id="firecrawl-warning" className="external-warning"><strong>Firecrawl es externo y opcional.</strong> Solo si confirmas esta búsqueda, los términos, ubicación y preferencia remota saldrán de este dispositivo. JOBN no envía tu perfil, CV, skills ni historial.</p><div className="field"><label htmlFor="external-query">Términos públicos <span aria-hidden="true">*</span></label><input id="external-query" name="query" required minLength={2} maxLength={300} aria-describedby="firecrawl-warning" /></div><div className="field-grid"><div className="field"><label htmlFor="external-location">Ubicación pública</label><input id="external-location" name="location" maxLength={150} /></div><div className="field"><label htmlFor="external-remote">Modalidad</label><select id="external-remote" name="remote"><option value="any">Cualquiera</option><option value="true">Remoto</option><option value="false">Presencial</option></select></div></div><button className="primary" type="submit" disabled={busy}>Confirmar búsqueda externa</button></form>
+        <form action="/api/v1/jobs/discover/firecrawl" method="post" aria-labelledby="firecrawl-title" onSubmit={firecrawl}><h2 id="firecrawl-title">Búsqueda web opcional</h2>{externalSearchConfigured && <p className="hint">La búsqueda externa ya se ha usado en este espacio local; sus resultados permanecen cifrados.</p>}<p id="firecrawl-warning" className="external-warning"><strong>Firecrawl es externo y opcional.</strong> Solo si confirmas esta búsqueda, los términos, ubicación y preferencia remota saldrán de este dispositivo. JOBN no envía tu perfil, CV, skills ni historial.</p><div className="field"><label htmlFor="external-query">Términos públicos <span aria-hidden="true">*</span></label><input id="external-query" name="query" required minLength={2} maxLength={300} aria-describedby="firecrawl-warning" /></div><div className="field-grid"><div className="field"><label htmlFor="external-location">Ubicación pública</label><input id="external-location" name="location" maxLength={150} /></div><div className="field"><label htmlFor="external-remote">Modalidad</label><select id="external-remote" name="remote"><option value="any">Cualquiera</option><option value="true">Remoto</option><option value="false">Presencial</option></select></div></div><button className="primary" type="submit" disabled={busy}>Confirmar búsqueda externa</button></form>
       </div>
 
       <section aria-labelledby="results-title"><h2 id="results-title">Resultados ({jobs.length})</h2>{jobs.length === 0 ? <p className="empty">No hay empleos para estos filtros. Los fallos se muestran arriba.</p> : <ul className="job-grid" role="list">{jobs.map((job) => <li key={job.id}><article className="job-card"><header><span className="badge">{job.provenance_state.replaceAll("_", " ")}</span><h3>{job.title}</h3><p>{job.company}</p></header><dl><div><dt>Ubicación</dt><dd>{[job.location, job.country].filter(Boolean).join(", ") || "No indicada"}</dd></div><div><dt>Modalidad</dt><dd>{job.workplace_type}</dd></div><div><dt>Verificado</dt><dd>{new Date(job.last_verified).toLocaleString()}</dd></div></dl><button type="button" onClick={() => setSelected(job)}>Inspeccionar <span className="visually-hidden">{job.title} en {job.company}</span></button></article></li>)}</ul>}</section>
