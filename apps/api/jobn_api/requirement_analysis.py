@@ -31,10 +31,10 @@ PREFERRED_SECTION_HEADERS = {
     "preferred qualifications": False,
     "preferred skills": True,
     "preferred skill": True,
-    "nice to have": False,
-    "nice to haves": False,
-    "nice-to-have": False,
-    "nice-to-haves": False,
+    "nice to have": True,
+    "nice to haves": True,
+    "nice-to-have": True,
+    "nice-to-haves": True,
     "bonus points": False,
 }
 STOP_SECTION_HEADERS = {
