@@ -92,7 +92,11 @@ class CandidateEvidenceSnapshot(BaseModel):
         for f in self.confirmed_facts:
             if f.get("fact_type") == "skill":
                 val = f.get("value", {})
-                name = val.get("name") if isinstance(val, dict) else str(val)
+                name = (
+                    val.get("name") or val.get("text")
+                    if isinstance(val, dict)
+                    else str(val)
+                )
                 if name:
                     norm = name.strip().casefold()
                     if norm and norm not in seen:
@@ -314,8 +318,8 @@ def collect_candidate_evidence(
             confirmed_facts.append(fact_obj)
             ev_id = f"fact:{r['id']}"
             canonical_val = (
-                val.get("name")
-                if isinstance(val, dict) and "name" in val
+                (val.get("name") or val.get("text"))
+                if isinstance(val, dict) and (val.get("name") or val.get("text"))
                 else canonical_json(val)
             )
             evidence_items[ev_id] = EvidenceItem(
@@ -329,8 +333,8 @@ def collect_candidate_evidence(
             )
         elif r["review_state"] == "rejected":
             canon = (
-                val.get("name")
-                if isinstance(val, dict) and "name" in val
+                (val.get("name") or val.get("text"))
+                if isinstance(val, dict) and (val.get("name") or val.get("text"))
                 else canonical_json(val)
             )
             if canon:
