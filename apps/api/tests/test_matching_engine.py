@@ -89,6 +89,7 @@ def test_exact_component_math_and_full_evidence():
     assert result.skill_gaps == ["Rust"]
     assert result.score_is_probability is False
     assert result.reference_threshold == 75
+    assert result.algorithm_version == "m08-c1"
 
 
 def test_skills_exact_full_partial_and_missing():
