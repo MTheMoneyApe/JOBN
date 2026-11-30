@@ -1305,8 +1305,8 @@ export default function ApplicationsPage() {
           <form onSubmit={handleCreateApplication}>
             <h2 id="new-application-heading">Nueva candidatura</h2>
             <p className="hint">
-              Solo pueden adjuntarse documentos M05 aprobados y vigentes. El modo de envío es
-              siempre <code>manual_only</code>.
+              Solo pueden adjuntarse documentos aprobados y vigentes. JOBN prepara el paquete,
+              pero el envío final siempre lo haces tú en la web oficial.
             </p>
 
             <div className="field">
