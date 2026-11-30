@@ -61,6 +61,7 @@ Skills: Python, SQL, Product Strategy, Figma"""
         assert draft["email"] == "elena.vega@example.com"
         assert draft["headline"] == "Senior Product Manager"
         assert draft["location"] == "Madrid, Spain"
+        assert draft["professional_links"] == []
         assert draft["work_experience"][0]["employer"] == "DataFlow Inc"
         assert client.get("/api/v1/profiles", headers=headers).json() == []
 
