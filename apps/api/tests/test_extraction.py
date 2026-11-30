@@ -117,6 +117,21 @@ Languages: Spanish (native), English (professional)
     }
 
 
+def test_profile_draft_does_not_turn_education_or_languages_into_jobs():
+    draft = build_profile_draft(
+        """Marco Example - Product Builder
+Education: Técnico Superior Universitario | October 2020 — 2023
+Education: High School | October 2012 — July 2020
+Languages: Spanish — Native | English — Advanced / Professional | Catalan | Basic
+""",
+        file_name="resume.pdf",
+        media_type="application/pdf",
+        sha256="false-positive-sections",
+    )
+
+    assert draft.work_experience == []
+
+
 def test_profile_draft_ignores_contact_pipe_line_as_work_experience():
     draft = build_profile_draft(
         """Elena Vega - Senior Product Manager
