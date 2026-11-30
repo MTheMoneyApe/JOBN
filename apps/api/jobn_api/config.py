@@ -17,6 +17,7 @@ class Settings(BaseSettings):
     mode: str = "lite"
     ollama_url: str = "http://127.0.0.1:11434"
     extraction_model: str = "qwen3:1.7b"
+    matching_requirement_ai_enabled: bool = False
     max_resume_bytes: int = 10 * 1024 * 1024
     firecrawl_url: str = "https://api.firecrawl.dev/v2"
     firecrawl_api_key: str | None = None
@@ -60,7 +61,12 @@ class Settings(BaseSettings):
     )
     data_dir: Path = ROOT / ".local"
 
-    @field_validator("elevenlabs_enabled", "vonage_enabled", mode="before")
+    @field_validator(
+        "matching_requirement_ai_enabled",
+        "elevenlabs_enabled",
+        "vonage_enabled",
+        mode="before",
+    )
     @classmethod
     def _coerce_optional_provider_enabled(cls, value: Any) -> bool:
         if isinstance(value, bool):
