@@ -52,6 +52,44 @@ async def test_greenhouse_normalization_uses_only_public_fields():
 
 
 @pytest.mark.asyncio
+async def test_lever_normalization_preserves_requirement_lists_as_bullets():
+    payload = [
+        {
+            "id": "l-support",
+            "text": "Customer Support",
+            "categories": {"location": "Bhutan", "commitment": "Full-time"},
+            "descriptionPlain": "Support global crypto users.",
+            "lists": [
+                {
+                    "text": "Requirements",
+                    "content": "<li>2 years of experience as Customer Service in any industry.</li>"
+                    "<li>Proficient in verbal and written in English languages.</li>",
+                },
+                {
+                    "text": "Nice to Haves",
+                    "content": "<li>Has identity verification (KYC) experience.</li>",
+                },
+            ],
+            "additionalPlain": "Human hiring decisions remain final.",
+            "workplaceType": "remote",
+        }
+    ]
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda _request: httpx.Response(200, json=payload))
+    ) as client:
+        jobs = await LeverAdapter("btse", "BTSE", client).discover()
+
+    description = jobs[0].description or ""
+    assert "Support global crypto users." in description
+    assert "Requirements:\n- 2 years of experience as Customer Service in any industry." in description
+    assert "- Proficient in verbal and written in English languages." in description
+    assert "Nice to Haves:\n- Has identity verification (KYC) experience." in description
+    assert description.endswith("Human hiring decisions remain final.")
+    assert jobs[0].workplace_type == "remote"
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("adapter", "payload", "title"),
     [
