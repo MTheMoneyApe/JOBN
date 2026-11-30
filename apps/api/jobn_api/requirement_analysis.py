@@ -52,6 +52,13 @@ STOP_SECTION_HEADERS = {
     "our values",
     "equal opportunity",
 }
+LANGUAGE_REQUIREMENT = re.compile(
+    r"(?i)\bproficient\s+in\s+"
+    r"(?:verbal\s+and\s+written\s+(?:in\s+)?)?"
+    r"(?P<language>[A-Za-z][A-Za-z -]{1,40}?)"
+    r"(?:\s+languages?)?(?:[.,;]|$)"
+)
+
 SKILL_ANCHORS = (
     re.compile(
         r"(?i)\b(?:hands-on\s+)?(?:experience|proficiency|expertise|knowledge|"
@@ -59,6 +66,7 @@ SKILL_ANCHORS = (
     ),
     re.compile(r"(?i)\bexperience\s+as\s+(.+)$"),
     re.compile(r"(?i)\bproficient\s+(?:in|with)\s+(.+)$"),
+    re.compile(r"(?i)\bfamiliar\s+with\s+(.+)$"),
     re.compile(r"(?i)\bskills?\s+in\s+(.+)$"),
     re.compile(
         r"(?i)\b(?:strong|solid|excellent|advanced)\s+(.+?)\s+"
@@ -168,6 +176,10 @@ def _parse_bullet_sections(
 
 def _skills_from_bullet(value: str, *, allow_raw: bool) -> list[str]:
     sentence = value.strip()
+    language_match = LANGUAGE_REQUIREMENT.search(sentence)
+    if language_match:
+        return [language_match.group("language").strip()]
+
     for pattern in SKILL_ANCHORS:
         match = pattern.search(sentence)
         if match:
