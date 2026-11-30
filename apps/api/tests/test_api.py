@@ -205,3 +205,25 @@ def test_cors_rejects_untrusted_origin(tmp_path, monkeypatch):
         )
         assert response.status_code == 400
         assert "access-control-allow-origin" not in response.headers
+
+
+def test_cors_allows_private_network_for_configured_origin(tmp_path, monkeypatch):
+    encrypted_storage = EncryptedStorage(tmp_path)
+    monkeypatch.setattr(main, "storage", encrypted_storage)
+    monkeypatch.setattr(main, "repository", Repository(encrypted_storage))
+    origin = str(main.settings.web_origin)
+
+    with TestClient(main.app) as client:
+        response = client.options(
+            "/api/v1/matching/status",
+            headers={
+                "Origin": origin,
+                "Access-Control-Request-Method": "GET",
+                "Access-Control-Request-Headers": "x-jobn-session",
+                "Access-Control-Request-Private-Network": "true",
+            },
+        )
+
+        assert response.status_code == 200
+        assert response.headers["access-control-allow-origin"] == origin
+        assert response.headers["access-control-allow-private-network"] == "true"
