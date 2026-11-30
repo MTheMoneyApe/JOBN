@@ -107,6 +107,8 @@ def experience_component(candidate: CandidateSnapshot, analysis: RequirementAnal
 
 def preference_component(job: JobSnapshot, preferences: PreferenceSnapshot) -> ScoreComponent:
     checks: list[bool] = []
+    if preferences.desired_roles:
+        checks.append(_role_matches(job.title, preferences.desired_roles))
     if preferences.workplace_modes and job.workplace_type != "unknown":
         checks.append(job.workplace_type in preferences.workplace_modes)
     if preferences.employment_types and job.employment_type:
@@ -291,6 +293,27 @@ def score_match(
         job_content_hash=content_hash(job_text(job)),
         embedding_model_identity=embedding_model_identity,
     )
+
+
+def _role_matches(job_title: str, desired_roles: list[str]) -> bool:
+    title = _normalized_text(job_title)
+    if not title:
+        return False
+    padded_title = f" {title} "
+    for role in desired_roles:
+        normalized_role = _normalized_text(role)
+        if not normalized_role:
+            continue
+        if normalized_role == title:
+            return True
+        padded_role = f" {normalized_role} "
+        if padded_role in padded_title or padded_title in padded_role:
+            return True
+        role_tokens = set(normalized_role.split())
+        title_tokens = set(title.split())
+        if role_tokens and len(role_tokens & title_tokens) / len(role_tokens) >= 0.6:
+            return True
+    return False
 
 
 def _skill_supported(requirement: str, candidate_skills: set[str]) -> bool:
