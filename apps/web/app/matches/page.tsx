@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 
 import { VoiceBriefingPanel } from "../_components/voice-briefing-panel";
+import { MainNav } from "../_components/main-nav";
 import { bootstrapLocalSession, localFetch } from "../_lib/local-api";
 
 type Profile = { id: string; name: string };
@@ -142,7 +143,7 @@ export default function MatchesPage() {
 
   return <>
     <a className="skip-link" href="#matches-heading">Saltar a coincidencias</a>
-    <header className="site-header"><Link className="brand" href="/"><span className="brand-mark" aria-hidden="true">J</span> JOBN</Link><nav aria-label="Principal"><Link href="/jobs">Empleos</Link><Link aria-current="page" href="/matches">Coincidencias</Link><Link href="/">Perfil</Link></nav><div className="privacy-pill"><span aria-hidden="true">●</span> Análisis local</div></header>
+    <header className="site-header"><Link className="brand" href="/"><span className="brand-mark" aria-hidden="true">J</span> JOBN</Link><MainNav current="matches" /><div className="privacy-pill"><span aria-hidden="true">●</span> Análisis local</div></header>
     <main className="jobs-shell">
       <header className="jobs-intro"><p className="eyebrow">Matching explicable</p><h1 id="matches-heading" tabIndex={-1}>Compatibilidad con evidencia.</h1><p className="lede">El score mide compatibilidad con tu perfil confirmado. No es una probabilidad de contratación, una garantía ni una decisión de solicitud.</p><button className="primary" type="button" onClick={() => void refresh()} disabled={busy || !profile}>Actualizar análisis local</button></header>
 
