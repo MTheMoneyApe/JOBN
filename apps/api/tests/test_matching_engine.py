@@ -120,7 +120,7 @@ def test_score_normalizes_available_components_and_exposes_coverage():
     assert result.preferences.score is None
     assert result.evidence_coverage == 70
     assert result.score == 80
-    assert result.eligibility_state == EligibilityState.needs_review
+    assert result.eligibility_state == EligibilityState.eligible
     assert result.unknowns == ["experience", "preferences"]
 
 
@@ -177,6 +177,113 @@ def test_excluded_employer_and_salary_conflict_block():
     assert result.hard_constraints["excluded_employer"].state == ConstraintState.failed
     assert result.hard_constraints["minimum_salary"].state == ConstraintState.failed
     assert result.eligibility_state == EligibilityState.blocked
+
+
+def test_common_ats_bullets_produce_requirement_evidence():
+    description = """Requirements
+- 3+ years of experience with Python, SQL, and REST APIs.
+- Strong customer support and troubleshooting skills.
+
+Preferred Qualifications
+- Experience with Web3 and DeFi.
+
+Responsibilities
+- Build internal tools in Rust.
+"""
+    extracted = deterministic_requirements(description)
+
+    assert extracted.required_skills == [
+        "Python",
+        "SQL",
+        "REST APIs",
+        "customer support",
+        "troubleshooting",
+    ]
+    assert extracted.preferred_skills == ["Web3", "DeFi"]
+    assert extracted.minimum_experience_years == 3
+    assert "Rust" not in extracted.required_skills
+    assert all(item.excerpt in description for item in extracted.evidence)
+
+
+def test_required_skills_section_accepts_plain_skill_bullets():
+    extracted = deterministic_requirements(
+        """Required Skills:
+- Python
+- SQL
+- CI/CD
+
+Nice to have:
+- Rust
+"""
+    )
+    assert extracted.required_skills == ["Python", "SQL", "CI/CD"]
+    assert extracted.preferred_skills == ["Rust"]
+
+
+def test_location_variants_do_not_false_block():
+    result = score_match(
+        candidate(),
+        job(location="Madrid, Spain", country="Spain"),
+        PreferenceSnapshot(cities=["Madrid"]),
+        RequirementAnalysis(required_skills=["Python"]),
+    )
+    assert result.preferences.score == 100
+    assert result.hard_constraints["location"].state == ConstraintState.passed
+    assert result.eligibility_state == EligibilityState.eligible
+
+
+def test_empty_constraints_are_pass_not_unknown():
+    result = score_match(
+        candidate(),
+        job(
+            workplace_type="unknown",
+            employment_type=None,
+            compensation_max=None,
+            country=None,
+            location=None,
+        ),
+        PreferenceSnapshot(
+            excluded_employers=[""],
+            excluded_industries=[""],
+            mandatory_requirements=[""],
+        ),
+        RequirementAnalysis(required_skills=["Python"]),
+    )
+    assert all(
+        item.state == ConstraintState.passed
+        for item in result.hard_constraints.values()
+    )
+    assert result.eligibility_state == EligibilityState.eligible
+
+
+def test_confirmed_skill_and_experience_facts_feed_matching():
+    result = score_match(
+        candidate(
+            technical_skills=[],
+            work_experience=[],
+            confirmed_facts=[
+                {"fact_type": "skill", "value": {"text": "Rust"}},
+                {
+                    "fact_type": "experience",
+                    "value": {
+                        "employer": "Example",
+                        "title": "Support Engineer",
+                        "start_date": "2020-01-01",
+                        "end_date": "2025-01-01",
+                    },
+                },
+            ],
+        ),
+        job(),
+        PreferenceSnapshot(),
+        RequirementAnalysis(
+            required_skills=["Rust"],
+            minimum_experience_years=4,
+        ),
+    )
+    assert result.skills.score == 100
+    assert result.experience.score == 100
+    assert result.matched_skills == ["Rust"]
 
 
 def test_prompt_injection_is_untrusted_data_and_cannot_change_policy():
