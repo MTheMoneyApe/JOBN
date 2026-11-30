@@ -301,6 +301,23 @@ def _parse_work_experience(lines: list[str]) -> list[WorkExperience]:
         ),
     )
     for line in lines:
+        lowered = line.casefold()
+        is_explicit_experience = re.match(
+            r"(?i)^(?:experience|work experience|employment)\s*:",
+            line,
+        )
+        if (
+            not is_explicit_experience
+            and (
+                "@" in line
+                or lowered.startswith(("email:", "phone:", "tel:", "telephone:", "mobile:"))
+                or "linkedin.com" in lowered
+                or "http://" in lowered
+                or "https://" in lowered
+            )
+        ):
+            continue
+
         for pattern in patterns:
             match = pattern.match(line)
             if not match:
