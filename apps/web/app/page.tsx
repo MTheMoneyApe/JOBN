@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { FormEvent, useEffect, useRef, useState } from "react";
 
+import { MainNav } from "./_components/main-nav";
 import { bootstrapLocalSession, localFetch } from "./_lib/local-api";
 
 const onboardingSteps = ["Currículum", "Revisar perfil", "Qué buscas"];
@@ -547,10 +548,7 @@ export default function Home() {
         <Link className="brand" href="/">
           <span className="brand-mark" aria-hidden="true">J</span> JOBN
         </Link>
-        <nav aria-label="Principal">
-          <Link href="/jobs">Empleos</Link>
-          <Link href="/matches">Coincidencias</Link>
-        </nav>
+        <MainNav current="dashboard" />
         <div className="privacy-pill"><span aria-hidden="true">●</span> Local y cifrado</div>
       </header>
 
