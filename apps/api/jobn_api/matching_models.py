@@ -38,6 +38,7 @@ class CandidateSnapshot(BaseModel):
 
 
 class PreferenceSnapshot(BaseModel):
+    desired_roles: list[str] = Field(default_factory=list)
     workplace_modes: list[str] = Field(default_factory=list)
     employment_types: list[str] = Field(default_factory=list)
     countries: list[str] = Field(default_factory=list)
