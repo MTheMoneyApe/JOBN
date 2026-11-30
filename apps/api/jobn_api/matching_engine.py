@@ -296,12 +296,12 @@ def score_match(
 
 
 def _role_matches(job_title: str, desired_roles: list[str]) -> bool:
-    title = _normalized_text(job_title)
+    title = _role_text(job_title)
     if not title:
         return False
     padded_title = f" {title} "
     for role in desired_roles:
-        normalized_role = _normalized_text(role)
+        normalized_role = _role_text(role)
         if not normalized_role:
             continue
         if normalized_role == title:
@@ -316,13 +316,29 @@ def _role_matches(job_title: str, desired_roles: list[str]) -> bool:
     return False
 
 
+def _role_text(value: str) -> str:
+    normalized = _normalized_text(value)
+    normalized = re.sub(r"\bcustomer service\b", "customer support", normalized)
+    normalized = re.sub(r"\bclient service\b", "customer support", normalized)
+    normalized = re.sub(
+        r"\b(?:jr|junior|sr|senior|lead|principal|specialist|officer|associate|manager)\b",
+        " ",
+        normalized,
+    )
+    return re.sub(r"\s+", " ", normalized).strip()
+
+
 def _skill_supported(requirement: str, candidate_skills: set[str]) -> bool:
     required = _normalized_text(requirement)
+    required = re.sub(r"\bcustomer service\b", "customer support", required)
     if not required:
         return False
     padded_required = f" {required} "
     for candidate in candidate_skills:
         normalized_candidate = _normalized_text(candidate)
+        normalized_candidate = re.sub(
+            r"\bcustomer service\b", "customer support", normalized_candidate
+        )
         if not normalized_candidate:
             continue
         if normalized_candidate == required:
