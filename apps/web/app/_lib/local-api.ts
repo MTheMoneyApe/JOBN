@@ -2,7 +2,7 @@
 
 export const API = "http://127.0.0.1:8000";
 
-const SESSION_RETRY_DELAYS_MS = [0, 250, 500, 1000, 1500, 2000, 3000];
+const SESSION_RETRY_DELAYS_MS = [0, 500, 1000, 2000, 3000, 4000, 5000];
 
 export class LocalBackendUnavailableError extends Error {
   constructor() {
