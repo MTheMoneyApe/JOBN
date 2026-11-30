@@ -114,7 +114,6 @@ Languages: Spanish (native), English (professional)
         "work_experience",
         "education",
         "languages",
-        "professional_links",
     }
 
 
@@ -172,6 +171,7 @@ Marco Freites — Customer Support Specialist | Glider Page 2 of 2
         "https://www.linkedin.com/in/marcobtc",
         "https://x.com/MTheMoneyApe",
     ]
+    assert "professional_links" in {item.field for item in draft.evidence}
     assert draft.summary.startswith("Customer-obsessed Web3 Support")
     assert len(draft.work_experience) == 6
     assert draft.work_experience[0].title == "Ambassador, Cofounder & Community Support Lead"
