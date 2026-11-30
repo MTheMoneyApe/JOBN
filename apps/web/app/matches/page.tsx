@@ -12,7 +12,7 @@ type MatchingStatus = {
   semantic_available: boolean;
   model?: string;
 };
-type Constraint = { state: "pass" | "fail" | "unknown"; evidence?: string | null };
+type Constraint = { state: "PASS" | "FAIL" | "UNKNOWN"; evidence?: string | null };
 type Match = {
   id: string;
   job_id: string;
@@ -58,7 +58,7 @@ function parseConstraints(value: string): Array<[string, Constraint]> {
     return Object.entries(parsed).filter((entry): entry is [string, Constraint] => {
       const constraint = entry[1] as Constraint;
       return typeof constraint === "object" && constraint !== null &&
-        ["pass", "fail", "unknown"].includes(constraint.state);
+        ["PASS", "FAIL", "UNKNOWN"].includes(constraint.state);
     });
   } catch {
     return [];
@@ -162,7 +162,7 @@ export default function MatchesPage() {
           const matchedSkills = parseList(match.matched_skills_json);
           const skillGaps = parseList(match.skill_gaps_json);
           const unknowns = parseList(match.unknowns_json);
-          const conflicts = parseConstraints(match.hard_constraints_json).filter(([, item]) => item.state === "fail");
+          const conflicts = parseConstraints(match.hard_constraints_json).filter(([, item]) => item.state === "FAIL");
           return <li key={match.id}><article className="job-card"><header><span className="badge">{match.provenance_state.replaceAll("_", " ")}</span><h3>{match.title}</h3><p>{match.company}</p></header><div><p><strong>{match.score.toFixed(1)} / 100</strong> de compatibilidad · cobertura de evidencia {match.evidence_coverage.toFixed(0)}%</p><p><strong>Elegibilidad:</strong> {match.eligibility_state.replaceAll("_", " ")}</p><dl><div><dt>Semántica</dt><dd>{score(match.semantic_score)}</dd></div><div><dt>Skills</dt><dd>{score(match.skills_score)}</dd></div><div><dt>Experiencia</dt><dd>{score(match.experience_score)}</dd></div><div><dt>Preferencias</dt><dd>{score(match.preferences_score)}</dd></div></dl><h4>Skills coincidentes</h4><p>{matchedSkills.length ? matchedSkills.join(", ") : "Ninguna confirmada"}</p><h4>Brechas de skills</h4><p>{skillGaps.length ? skillGaps.join(", ") : "Ninguna explícita"}</p><h4>Conflictos obligatorios</h4><p>{conflicts.length ? conflicts.map(([name, item]) => `${name}: ${item.evidence ?? "conflicto explícito"}`).join("; ") : "Ninguno explícito"}</p><h4>Evidencia desconocida</h4><p>{unknowns.length ? unknowns.join(", ") : "Ninguna"}</p></div>{profile && <VoiceBriefingPanel target={{ kind: "match", profileId: profile.id, jobId: match.job_id }} sessionToken={token} contextLabel={`${match.title} · ${match.company}`} />}<footer><div className="button-row">{profile && <Link className="button-link" href={`/documents?profile_id=${encodeURIComponent(profile.id)}&job_id=${encodeURIComponent(match.job_id)}&match_id=${encodeURIComponent(match.id)}`}>Preparar documentos</Link>}{profile && <Link className="button-link" href={`/applications?profile_id=${encodeURIComponent(profile.id)}&job_id=${encodeURIComponent(match.job_id)}&match_id=${encodeURIComponent(match.id)}`}>Preparar candidatura</Link>}{match.public_job_url ? <a className="button-link" href={match.public_job_url} target="_blank" rel="noreferrer">Abrir publicación original de {match.company}</a> : <p>La fuente no proporcionó un enlace público.</p>}</div></footer></article></li>;
         })}</ul>}
       </section>
