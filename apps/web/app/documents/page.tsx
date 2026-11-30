@@ -676,8 +676,8 @@ export default function DocumentsPage() {
               </div>
               <p className="hint">
                 Si Ollama local o Qwen no están disponibles, o si la propuesta no supera la
-                validación estricta de evidencia, JOBN aplicará respaldo determinista
-                (<code>deterministic_fallback</code>) automáticamente.
+                validación estricta de evidencia, JOBN volverá automáticamente al modo seguro
+                basado únicamente en evidencia confirmada.
               </p>
             </fieldset>
 
