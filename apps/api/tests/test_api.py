@@ -36,7 +36,7 @@ def test_cv_first_profile_draft_is_in_memory_and_does_not_create_profile(tmp_pat
         headers = {"X-JOBN-Session": session}
         payload = make_docx(
             """Elena Vega - Senior Product Manager
-Email: elena.vega@example.com | Phone: +34 611 222 333
+Email: elena.vega@example.com | Phone: +34 611 222 333 | https://www.linkedin.com/in/elena-vega
 Location: Madrid, Spain
 Summary: 6 years leading B2B SaaS analytics products.
 Experience: Senior Product Manager at DataFlow Inc (2021-01 to 2026-01)
@@ -61,7 +61,7 @@ Skills: Python, SQL, Product Strategy, Figma"""
         assert draft["email"] == "elena.vega@example.com"
         assert draft["headline"] == "Senior Product Manager"
         assert draft["location"] == "Madrid, Spain"
-        assert draft["professional_links"] == []
+        assert draft["professional_links"] == ["https://www.linkedin.com/in/elena-vega"]
         assert draft["work_experience"][0]["employer"] == "DataFlow Inc"
         assert client.get("/api/v1/profiles", headers=headers).json() == []
 
