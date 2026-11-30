@@ -102,6 +102,21 @@ export default function JobsPage() {
     finally { setBusy(false); }
   }
 
+  async function syncCreatedSource(source: Source) {
+    try {
+      return await request<{ status: string; fetched?: number; error?: string }>(
+        `/api/v1/job-sources/${source.id}/sync`,
+        { method: "POST" },
+      );
+    } catch {
+      await new Promise((resolve) => window.setTimeout(resolve, 750));
+      return request<{ status: string; fetched?: number; error?: string }>(
+        `/api/v1/job-sources/${source.id}/sync`,
+        { method: "POST" },
+      );
+    }
+  }
+
   function addSource(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = event.currentTarget;
@@ -121,17 +136,33 @@ export default function JobsPage() {
           enabled: true,
         }),
       });
-      const synced = await request<{ status: string; fetched?: number; error?: string }>(
-        `/api/v1/job-sources/${created.id}/sync`,
-        { method: "POST" },
-      );
-      await load();
+
       form.reset();
-      if (synced.status === "success") {
-        setNotice(`${created.label} añadida · ${synced.fetched ?? 0} empleo(s) verificado(s).`);
-      } else {
+
+      try {
+        const synced = await syncCreatedSource(created);
+        await load();
+        if (synced.status === "success") {
+          setNotice(
+            `${created.label} añadida · ${synced.fetched ?? 0} empleo(s) verificado(s).`,
+          );
+        } else {
+          setNotice(
+            `${created.label} fue añadida, pero la fuente respondió con un fallo. Puedes reintentarlo con Sincronizar.`,
+          );
+        }
+      } catch {
+        try {
+          await load();
+        } catch {
+          setSources((current) =>
+            current.some((source) => source.id === created.id)
+              ? current
+              : [...current, created],
+          );
+        }
         setNotice(
-          `${created.label} fue añadida, pero la primera sincronización falló. Puedes reintentarlo desde la fuente.`,
+          `${created.label} añadida. El motor local no respondió al primer sync; pulsa Sincronizar para reintentarlo.`,
         );
       }
     });
