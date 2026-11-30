@@ -42,7 +42,9 @@ def deterministic_facts(text: str) -> list[FactCreate]:
     return facts
 
 
-PHONE_PATTERN = re.compile(r"(?<!\w)(\+?\d[\d\s().-]{6,}\d)")
+PHONE_PATTERN = re.compile(
+    r"(?<!\w)(\(\+?\d{1,4}\)[\d\s.-]{5,}\d|\+?\d[\d\s().-]{6,}\d)"
+)
 SECTION_LABELS = {
     "summary",
     "profile",
