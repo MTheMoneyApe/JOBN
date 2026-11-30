@@ -126,6 +126,20 @@ async def lifespan(_app: FastAPI):
         storage.lock()
 
 
+def _cors_web_origins(primary: str) -> list[str]:
+    normalized = primary.rstrip("/")
+    aliases = {
+        "http://127.0.0.1:3000": "http://localhost:3000",
+        "http://localhost:3000": "http://127.0.0.1:3000",
+    }
+    origins = [normalized]
+    alias = aliases.get(normalized)
+    if alias:
+        origins.append(alias)
+    return origins
+
+
+CORS_WEB_ORIGINS = _cors_web_origins(settings.web_origin)
 UPLOAD_BODY_LIMIT = settings.max_resume_bytes + 64 * 1024
 MultiPartParser.spool_max_size = UPLOAD_BODY_LIMIT
 app = FastAPI(title="JOBN API", docs_url=None, redoc_url=None, lifespan=lifespan)
@@ -133,7 +147,7 @@ app.add_middleware(ResumeUploadLimitMiddleware, max_body_bytes=UPLOAD_BODY_LIMIT
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"])
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[settings.web_origin],
+    allow_origins=CORS_WEB_ORIGINS,
     allow_credentials=False,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
     allow_headers=["Content-Type", "X-JOBN-Session", "X-JOBN-Confirm"],
