@@ -180,6 +180,36 @@ class ResumeResponse(BaseModel):
     updated_at: datetime
 
 
+class ProfileDraftEvidence(BaseModel):
+    field: str = Field(min_length=1, max_length=100)
+    source_excerpt: str = Field(min_length=1, max_length=2000)
+    source_locator: str = Field(min_length=1, max_length=200)
+
+
+class ProfileDraftResponse(BaseModel):
+    file_name: str
+    media_type: Literal[
+        "application/pdf", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    ]
+    sha256: str
+    extraction_mode: Literal["deterministic", "assisted", "deterministic_fallback"]
+    name: str | None = Field(default=None, max_length=200)
+    email: str | None = Field(default=None, max_length=320)
+    phone: str | None = Field(default=None, max_length=50)
+    location: str | None = Field(default=None, max_length=200)
+    headline: str | None = Field(default=None, max_length=300)
+    summary: str | None = Field(default=None, max_length=10000)
+    work_experience: list[WorkExperience] = Field(default_factory=list, max_length=100)
+    education: list[Education] = Field(default_factory=list, max_length=100)
+    certifications: list[Certification] = Field(default_factory=list, max_length=100)
+    technical_skills: list[str] = Field(default_factory=list, max_length=500)
+    nontechnical_skills: list[str] = Field(default_factory=list, max_length=500)
+    languages: list[Language] = Field(default_factory=list, max_length=100)
+    professional_links: list[HttpUrl] = Field(default_factory=list, max_length=50)
+    evidence: list[ProfileDraftEvidence] = Field(default_factory=list, max_length=500)
+    warnings: list[str] = Field(default_factory=list, max_length=100)
+
+
 class ExtractRequest(BaseModel):
     use_ai: bool = False
 

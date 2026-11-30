@@ -4,8 +4,8 @@ import Link from "next/link";
 import { FormEvent, useEffect, useState } from "react";
 
 import { VoiceBriefingPanel } from "../_components/voice-briefing-panel";
-
-const API = "http://127.0.0.1:8000";
+import { MainNav } from "../_components/main-nav";
+import { bootstrapLocalSession, localFetch } from "../_lib/local-api";
 
 type Profile = { id: string; name: string };
 type Job = {
@@ -235,21 +235,21 @@ function isSafeHttpUrl(url?: string | null): url is string {
 function appStateLabel(state: ApplicationState): string {
   switch (state) {
     case "draft":
-      return "DRAFT";
+      return "Borrador";
     case "needs_input":
-      return "NEEDS INPUT";
+      return "Falta información";
     case "ready_for_review":
-      return "READY FOR REVIEW";
+      return "Lista para revisión";
     case "approved":
-      return "APPROVED";
+      return "Aprobada para continuar";
     case "stale":
-      return "STALE";
+      return "Necesita actualización";
     case "opened_external":
-      return "OPENED EXTERNALLY";
+      return "Solicitud oficial abierta";
     case "submitted":
-      return "SUBMITTED";
+      return "Marcada como enviada";
     case "withdrawn":
-      return "WITHDRAWN";
+      return "Retirada";
   }
 }
 
@@ -287,7 +287,7 @@ function appStateBadgeClass(state: ApplicationState): string {
 function sensitivityLabel(sensitivity: QuestionSensitivity): string {
   switch (sensitivity) {
     case "manual_only":
-      return "MANUAL ONLY";
+      return "Solo respuesta manual";
     case "requires_user_confirmation":
       return "Requiere tu confirmación";
     case "standard":
@@ -296,16 +296,16 @@ function sensitivityLabel(sensitivity: QuestionSensitivity): string {
 }
 
 function answerStatusLabel(answer?: ApplicationAnswer | null): string {
-  if (!answer) return "Sin respuesta (missing)";
+  if (!answer) return "Sin respuesta";
   switch (answer.status) {
     case "suggested":
-      return "Propuesta por JOBN (suggested)";
+      return "Propuesta por JOBN";
     case "user_confirmed":
-      return "Confirmada por ti (confirmed)";
+      return "Confirmada por ti";
     case "needs_input":
-      return "Falta evidencia o respuesta (missing)";
+      return "Falta información";
     case "manual_only":
-      return "Respuesta manual obligatoria (manual_only)";
+      return "Debes responderla tú";
     case "not_applicable":
       return "No aplicable";
   }
@@ -498,7 +498,7 @@ export default function ApplicationsPage() {
     if (init.body && !headers.has("Content-Type")) {
       headers.set("Content-Type", "application/json");
     }
-    const response = await fetch(`${API}${path}`, { ...init, headers });
+    const response = await localFetch(path, { ...init, headers });
     if (!response.ok) {
       let payload: unknown = null;
       try {
@@ -614,16 +614,12 @@ export default function ApplicationsPage() {
         const queryResumeId = params.get("resume_document_id")?.trim() || null;
         const queryCoverId = params.get("cover_letter_document_id")?.trim() || null;
 
-        const sessionResponse = await fetch(`${API}/api/session`);
-        if (!sessionResponse.ok) {
-          throw new Error(`Backend local no disponible (HTTP ${sessionResponse.status}).`);
-        }
-        const session = (await sessionResponse.json()) as { token: string };
-        setToken(session.token);
+        const sessionToken = await bootstrapLocalSession();
+        setToken(sessionToken);
 
         const [loadedProfiles, loadedJobs] = await Promise.all([
-          request<Profile[]>("/api/v1/profiles", {}, session.token),
-          request<Job[]>("/api/v1/jobs", {}, session.token),
+          request<Profile[]>("/api/v1/profiles", {}, sessionToken),
+          request<Job[]>("/api/v1/jobs", {}, sessionToken),
         ]);
         setProfiles(loadedProfiles);
         setJobs(loadedJobs);
@@ -647,7 +643,7 @@ export default function ApplicationsPage() {
 
         if (initialProfile) {
           setSelectedProfileId(initialProfile.id);
-          await loadProfileWorkspace(initialProfile.id, session.token, {
+          await loadProfileWorkspace(initialProfile.id, sessionToken, {
             preferredJobId: initialJob?.id,
             preferredResumeId: matchedProfile && matchedJob ? queryResumeId : null,
             preferredCoverLetterId: matchedProfile && matchedJob ? queryCoverId : null,
@@ -776,7 +772,7 @@ export default function ApplicationsPage() {
         preferredMatchId: body.match_id ?? null,
       });
       setNotice(
-        "Paquete de candidatura creado en modo manual_only. Ninguna candidatura ha sido enviada.",
+        "Paquete de candidatura creado. El envío final siempre lo haces tú en la web oficial.",
       );
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "No se pudo crear la candidatura.");
@@ -921,13 +917,23 @@ export default function ApplicationsPage() {
         res.assisted_status === "assisted_success"
           ? `Sugerencias generadas con asistencia local Qwen 3 (${res.assisted_count} asistida(s), ${res.suggested_count} propuesta(s) totales).`
           : res.assisted_status === "deterministic_fallback"
-            ? `Modo determinista aplicado (${res.suggested_count} propuesta(s), ${res.needs_input_count} pendiente(s), ${res.manual_only_count} manual-only).`
-            : `Sugerencias deterministas actualizadas (${res.suggested_count} propuesta(s), ${res.needs_input_count} pendiente(s), ${res.manual_only_count} manual-only).`,
+            ? `Modo determinista aplicado (${res.suggested_count} propuesta(s), ${res.needs_input_count} pendiente(s), ${res.manual_only_count} respuesta(s) manual(es)).`
+            : `Sugerencias deterministas actualizadas (${res.suggested_count} propuesta(s), ${res.needs_input_count} pendiente(s), ${res.manual_only_count} respuesta(s) manual(es)).`,
       );
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "No se pudieron sugerir respuestas.");
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function handleCopyText(value: string, label: string) {
+    if (!value.trim()) return;
+    try {
+      await navigator.clipboard.writeText(value);
+      setNotice(`${label} copiada al portapapeles.`);
+    } catch {
+      setError("No se pudo copiar automáticamente. Selecciona el texto y cópialo manualmente.");
     }
   }
 
@@ -1022,7 +1028,7 @@ export default function ApplicationsPage() {
       setStaleness(result);
       setNotice(
         result.is_stale
-          ? "La candidatura quedó obsoleta (stale) por cambios en sus fuentes o documentos."
+          ? "La candidatura necesita actualización porque cambiaron sus fuentes o documentos."
           : "Todos los datos usados por esta candidatura siguen vigentes.",
       );
     } catch (reason) {
@@ -1046,7 +1052,7 @@ export default function ApplicationsPage() {
         preferredJobId: selectedJobId,
       });
       setNotice(
-        "Paquete listo para revisión final (READY FOR REVIEW). Aprobar este paquete no envía ninguna candidatura.",
+        "Paquete listo para revisión final. Aprobarlo aquí no envía ninguna candidatura.",
       );
     } catch (reason) {
       await inspectApplication(selectedApp.id).catch(() => undefined);
@@ -1267,15 +1273,7 @@ export default function ApplicationsPage() {
           </span>{" "}
           JOBN
         </Link>
-        <nav aria-label="Principal">
-          <Link href="/jobs">Empleos</Link>
-          <Link href="/matches">Coincidencias</Link>
-          <Link href="/documents">Documentos</Link>
-          <Link aria-current="page" href="/applications">
-            Candidaturas
-          </Link>
-          <Link href="/">Perfil</Link>
-        </nav>
+        <MainNav current="applications" />
         <div className="privacy-pill">
           <span aria-hidden="true">●</span> SQLCipher local
         </div>
@@ -1307,8 +1305,8 @@ export default function ApplicationsPage() {
           <form onSubmit={handleCreateApplication}>
             <h2 id="new-application-heading">Nueva candidatura</h2>
             <p className="hint">
-              Solo pueden adjuntarse documentos M05 aprobados y vigentes. El modo de envío es
-              siempre <code>manual_only</code>.
+              Solo pueden adjuntarse documentos aprobados y vigentes. JOBN prepara el paquete,
+              pero el envío final siempre lo haces tú en la web oficial.
             </p>
 
             <div className="field">
@@ -1548,7 +1546,7 @@ export default function ApplicationsPage() {
 
               {selectedApp.state === "opened_external" && (
                 <div className="external-warning" role="status">
-                  <h3>OPENED EXTERNALLY</h3>
+                  <h3>Solicitud oficial abierta</h3>
                   <p>
                     <strong>
                       Abriste la candidatura oficial fuera de JOBN. Esto no significa que haya sido
@@ -1583,7 +1581,7 @@ export default function ApplicationsPage() {
                     <span className={appStateBadgeClass(selectedApp.state)}>
                       {appStateLabel(selectedApp.state)}
                     </span>{" "}
-                    ({selectedApp.submission_mode})
+                    (envío siempre manual por ti)
                   </dd>
                 </div>
                 <div>
@@ -1592,7 +1590,7 @@ export default function ApplicationsPage() {
                     {selectedAppResume
                       ? `${selectedAppResume.title} (${selectedAppResume.state})`
                       : selectedApp.resume_document_id
-                        ? "Documento M05 vinculado"
+                        ? "CV vinculado"
                         : "Sin CV"}
                   </dd>
                 </div>
@@ -1602,13 +1600,13 @@ export default function ApplicationsPage() {
                     {selectedAppCover
                       ? `${selectedAppCover.title} (${selectedAppCover.state})`
                       : selectedApp.cover_letter_document_id
-                        ? "Carta M05 vinculada"
+                        ? "Carta vinculada"
                         : "No adjunta (opcional)"}
                   </dd>
                 </div>
                 <div>
                   <dt>Coincidencia asociada</dt>
-                  <dd>{selectedApp.match_id ? "Vinculada desde /matches" : "Sin vínculo de match"}</dd>
+                  <dd>{selectedApp.match_id ? "Coincidencia vinculada" : "Sin vínculo de match"}</dd>
                 </div>
                 <div>
                   <dt>URL oficial de candidatura</dt>
@@ -1621,9 +1619,9 @@ export default function ApplicationsPage() {
                   </dd>
                 </div>
                 <div>
-                  <dt>Vigencia (staleness)</dt>
+                  <dt>Vigencia</dt>
                   <dd data-state={isSelectedStale ? "warn" : "ok"}>
-                    {isSelectedStale ? "Obsoleta (STALE)" : "Vigente"}
+                    {isSelectedStale ? "Necesita actualización" : "Vigente"}
                   </dd>
                 </div>
                 <div>
@@ -2105,7 +2103,7 @@ export default function ApplicationsPage() {
                     Propuestas: {activeSuggestBanner.suggested_count} · Asistidas:{" "}
                     {activeSuggestBanner.assisted_count} · Respaldo determinista:{" "}
                     {activeSuggestBanner.fallback_count} · Faltan datos:{" "}
-                    {activeSuggestBanner.needs_input_count} · Manual-only:{" "}
+                    {activeSuggestBanner.needs_input_count} · Respuestas manuales:{" "}
                     {activeSuggestBanner.manual_only_count} · Confirmadas preservadas:{" "}
                     {activeSuggestBanner.skipped_confirmed_count}
                   </p>
@@ -2216,6 +2214,13 @@ export default function ApplicationsPage() {
                             <div className="button-row">
                               <button
                                 type="button"
+                                onClick={() => void handleCopyText(draftText, "Respuesta")}
+                                disabled={busy || !draftText.trim()}
+                              >
+                                Copiar respuesta
+                              </button>
+                              <button
+                                type="button"
                                 onClick={() => void handleSaveAnswerDraft(question)}
                                 disabled={busy}
                               >
@@ -2252,7 +2257,18 @@ export default function ApplicationsPage() {
                             </div>
                           </div>
                         ) : (
-                          <blockquote>{ans?.answer_text || "Sin respuesta registrada."}</blockquote>
+                          <div>
+                            <blockquote>{ans?.answer_text || "Sin respuesta registrada."}</blockquote>
+                            {ans?.answer_text && (
+                              <button
+                                type="button"
+                                onClick={() => void handleCopyText(ans.answer_text ?? "", "Respuesta")}
+                                disabled={busy}
+                              >
+                                Copiar respuesta
+                              </button>
+                            )}
+                          </div>
                         )}
                       </article>
                     );

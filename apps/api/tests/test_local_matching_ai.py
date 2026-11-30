@@ -115,6 +115,32 @@ async def test_embedding_and_qwen_share_one_sequential_local_model_lock():
 
 
 @pytest.mark.asyncio
+async def test_qwen_requirement_value_must_be_bound_to_excerpt():
+    transport = httpx.MockTransport(
+        lambda _request: httpx.Response(
+            200,
+            json={
+                "response": json.dumps(
+                    {
+                        "required_skills": ["Rust"],
+                        "evidence": [
+                            {
+                                "kind": "required_skill",
+                                "value": "Rust",
+                                "excerpt": "Required skills: Python",
+                            }
+                        ],
+                    }
+                )
+            },
+        )
+    )
+    client = LocalRequirementClient("http://127.0.0.1:11434", transport=transport)
+    with pytest.raises(RequirementExtractionError, match="value is not supported"):
+        await client.analyze("Required skills: Python")
+
+
+@pytest.mark.asyncio
 async def test_qwen_evidence_must_be_exact_job_text():
     transport = httpx.MockTransport(
         lambda _request: httpx.Response(

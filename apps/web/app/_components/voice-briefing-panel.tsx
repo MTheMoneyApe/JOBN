@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 
-const API = "http://127.0.0.1:8000";
+import { localFetch } from "../_lib/local-api";
 
 export type VoiceBriefingLanguage = "en" | "es" | "zh";
 
@@ -299,7 +299,7 @@ export function VoiceBriefingPanel({
         : `/api/v1/profiles/${encodeURIComponent(target.profileId)}/applications/${encodeURIComponent(target.applicationId)}/voice-briefing`;
 
     try {
-      const response = await fetch(`${API}${endpoint}`, {
+      const response = await localFetch(endpoint, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -387,8 +387,8 @@ export function VoiceBriefingPanel({
           };
 
     try {
-      const response = await fetch(
-        `${API}/api/v1/profiles/${encodeURIComponent(target.profileId)}/voice-briefings/synthesize`,
+      const response = await localFetch(
+        `/api/v1/profiles/${encodeURIComponent(target.profileId)}/voice-briefings/synthesize`,
         {
           method: "POST",
           headers: {
@@ -551,8 +551,8 @@ export function VoiceBriefingPanel({
           };
 
     try {
-      const response = await fetch(
-        `${API}/api/v1/profiles/${encodeURIComponent(target.profileId)}/voice-deliveries/preview`,
+      const response = await localFetch(
+        `/api/v1/profiles/${encodeURIComponent(target.profileId)}/voice-deliveries/preview`,
         {
           method: "POST",
           headers: {
@@ -664,8 +664,8 @@ export function VoiceBriefingPanel({
           };
 
     try {
-      const response = await fetch(
-        `${API}/api/v1/profiles/${encodeURIComponent(target.profileId)}/voice-deliveries/call`,
+      const response = await localFetch(
+        `/api/v1/profiles/${encodeURIComponent(target.profileId)}/voice-deliveries/call`,
         {
           method: "POST",
           headers: {

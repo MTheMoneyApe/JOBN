@@ -1,4 +1,6 @@
 import math
+import re
+import unicodedata
 
 import numpy as np
 
@@ -53,9 +55,21 @@ def skills_component(candidate: CandidateSnapshot, analysis: RequirementAnalysis
     preferred = {item.casefold(): item for item in analysis.preferred_skills}
     if not required and not preferred:
         return ScoreComponent(state=EvidenceState.unknown), [], []
-    required_matches = sorted(required[key] for key in required.keys() & candidate_skills)
-    preferred_matches = sorted(preferred[key] for key in preferred.keys() & candidate_skills)
-    gaps = sorted(required[key] for key in required.keys() - candidate_skills)
+    required_matches = sorted(
+        label
+        for normalized, label in required.items()
+        if _skill_supported(normalized, candidate_skills)
+    )
+    preferred_matches = sorted(
+        label
+        for normalized, label in preferred.items()
+        if _skill_supported(normalized, candidate_skills)
+    )
+    gaps = sorted(
+        label
+        for normalized, label in required.items()
+        if not _skill_supported(normalized, candidate_skills)
+    )
     required_score = len(required_matches) / len(required) * 100 if required else None
     preferred_score = len(preferred_matches) / len(preferred) * 100 if preferred else None
     if required_score is not None and preferred_score is not None:
@@ -93,14 +107,16 @@ def experience_component(candidate: CandidateSnapshot, analysis: RequirementAnal
 
 def preference_component(job: JobSnapshot, preferences: PreferenceSnapshot) -> ScoreComponent:
     checks: list[bool] = []
+    if preferences.desired_roles:
+        checks.append(_role_matches(job.title, preferences.desired_roles))
     if preferences.workplace_modes and job.workplace_type != "unknown":
         checks.append(job.workplace_type in preferences.workplace_modes)
     if preferences.employment_types and job.employment_type:
         checks.append(_employment(job.employment_type) in {_employment(x) for x in preferences.employment_types})
     if preferences.countries and job.country:
-        checks.append(job.country.casefold() in {item.casefold() for item in preferences.countries})
+        checks.append(_value_matches(job.country, preferences.countries))
     if preferences.cities and job.location:
-        checks.append(job.location.casefold() in {item.casefold() for item in preferences.cities})
+        checks.append(_location_matches(job.location, preferences.cities))
     if (
         preferences.minimum_salary is not None
         and preferences.currency
@@ -121,61 +137,85 @@ def preference_component(job: JobSnapshot, preferences: PreferenceSnapshot) -> S
 def hard_constraints(
     job: JobSnapshot, preferences: PreferenceSnapshot, analysis: RequirementAnalysis
 ) -> dict[str, ConstraintResult]:
+    excluded_employers = {
+        item.strip().casefold()
+        for item in preferences.excluded_employers
+        if item.strip()
+    }
     employer = (
         ConstraintState.failed
-        if job.company.casefold() in {item.casefold() for item in preferences.excluded_employers}
+        if job.company.casefold() in excluded_employers
         else ConstraintState.passed
     )
-    workplace = ConstraintState.unknown
-    if preferences.workplace_modes and job.workplace_type != "unknown":
-        workplace = (
-            ConstraintState.passed
-            if job.workplace_type in preferences.workplace_modes
-            else ConstraintState.failed
-        )
-    employment = ConstraintState.unknown
-    if preferences.employment_types and job.employment_type:
-        employment = (
-            ConstraintState.passed
-            if _employment(job.employment_type)
-            in {_employment(item) for item in preferences.employment_types}
-            else ConstraintState.failed
-        )
-    salary = ConstraintState.unknown
-    if (
-        preferences.minimum_salary is not None
-        and preferences.currency
-        and job.compensation_max is not None
-        and job.currency
-        and preferences.currency.casefold() == job.currency.casefold()
-    ):
-        salary = (
-            ConstraintState.passed
-            if job.compensation_max >= preferences.minimum_salary
-            else ConstraintState.failed
-        )
-    location = ConstraintState.unknown
-    if preferences.countries and job.country:
-        location = (
-            ConstraintState.passed
-            if job.country.casefold()
-            in {item.casefold() for item in preferences.countries}
-            else ConstraintState.failed
-        )
-    elif preferences.cities and job.location:
-        location = (
-            ConstraintState.passed
-            if job.location.casefold() in {item.casefold() for item in preferences.cities}
-            else ConstraintState.failed
-        )
-    mandatory = ConstraintState.passed if not preferences.mandatory_requirements else ConstraintState.unknown
+    workplace = ConstraintState.passed
+    if preferences.workplace_modes:
+        workplace = ConstraintState.unknown
+        if job.workplace_type != "unknown":
+            workplace = (
+                ConstraintState.passed
+                if job.workplace_type in preferences.workplace_modes
+                else ConstraintState.failed
+            )
+
+    employment = ConstraintState.passed
+    if preferences.employment_types:
+        employment = ConstraintState.unknown
+        if job.employment_type:
+            employment = (
+                ConstraintState.passed
+                if _employment(job.employment_type)
+                in {_employment(item) for item in preferences.employment_types}
+                else ConstraintState.failed
+            )
+
+    salary = ConstraintState.passed
+    if preferences.minimum_salary is not None:
+        salary = ConstraintState.unknown
+        if (
+            preferences.currency
+            and job.compensation_max is not None
+            and job.currency
+            and preferences.currency.casefold() == job.currency.casefold()
+        ):
+            salary = (
+                ConstraintState.passed
+                if job.compensation_max >= preferences.minimum_salary
+                else ConstraintState.failed
+            )
+
+    location = ConstraintState.passed
+    if preferences.countries or preferences.cities:
+        location = ConstraintState.unknown
+        if preferences.cities and job.location:
+            location = (
+                ConstraintState.passed
+                if _location_matches(job.location, preferences.cities)
+                else ConstraintState.failed
+            )
+        elif preferences.countries and job.country:
+            location = (
+                ConstraintState.passed
+                if _value_matches(job.country, preferences.countries)
+                else ConstraintState.failed
+            )
+
+    mandatory = (
+        ConstraintState.passed
+        if not any(item.strip() for item in preferences.mandatory_requirements)
+        else ConstraintState.unknown
+    )
+    industry = (
+        ConstraintState.passed
+        if not any(item.strip() for item in preferences.excluded_industries)
+        else ConstraintState.unknown
+    )
     return {
         "excluded_employer": ConstraintResult(state=employer, evidence=job.company),
         "workplace_mode": ConstraintResult(state=workplace, evidence=job.workplace_type),
         "employment_type": ConstraintResult(state=employment, evidence=job.employment_type),
         "minimum_salary": ConstraintResult(state=salary, evidence=job.currency),
         "location": ConstraintResult(state=location, evidence=job.country or job.location),
-        "excluded_industry": ConstraintResult(state=ConstraintState.unknown),
+        "excluded_industry": ConstraintResult(state=industry),
         "mandatory_requirements": ConstraintResult(
             state=mandatory,
             evidence=", ".join(analysis.required_skills) or None,
@@ -253,6 +293,94 @@ def score_match(
         job_content_hash=content_hash(job_text(job)),
         embedding_model_identity=embedding_model_identity,
     )
+
+
+def _role_matches(job_title: str, desired_roles: list[str]) -> bool:
+    title = _role_text(job_title)
+    if not title:
+        return False
+    padded_title = f" {title} "
+    for role in desired_roles:
+        normalized_role = _role_text(role)
+        if not normalized_role:
+            continue
+        if normalized_role == title:
+            return True
+        padded_role = f" {normalized_role} "
+        if padded_role in padded_title or padded_title in padded_role:
+            return True
+        role_tokens = set(normalized_role.split())
+        title_tokens = set(title.split())
+        denominator = min(len(role_tokens), len(title_tokens))
+        if denominator and len(role_tokens & title_tokens) / denominator >= 0.6:
+            return True
+    return False
+
+
+def _role_text(value: str) -> str:
+    normalized = _normalized_text(value)
+    normalized = re.sub(r"\bcustomer service\b", "customer support", normalized)
+    normalized = re.sub(r"\bclient service\b", "customer support", normalized)
+    normalized = re.sub(
+        r"\b(?:jr|junior|sr|senior|lead|principal|specialist|officer|associate|manager|remote|hybrid|onsite)\b",
+        " ",
+        normalized,
+    )
+    return re.sub(r"\s+", " ", normalized).strip()
+
+
+def _skill_supported(requirement: str, candidate_skills: set[str]) -> bool:
+    required = _normalized_text(requirement)
+    required = re.sub(r"\bcustomer service\b", "customer support", required)
+    if not required:
+        return False
+    padded_required = f" {required} "
+    for candidate in candidate_skills:
+        normalized_candidate = _normalized_text(candidate)
+        normalized_candidate = re.sub(
+            r"\bcustomer service\b", "customer support", normalized_candidate
+        )
+        if not normalized_candidate:
+            continue
+        if normalized_candidate == required:
+            return True
+        padded_candidate = f" {normalized_candidate} "
+        if padded_required in padded_candidate or padded_candidate in padded_required:
+            return True
+    return False
+
+
+def _normalized_text(value: str) -> str:
+    decomposed = unicodedata.normalize("NFKD", value)
+    without_marks = "".join(char for char in decomposed if not unicodedata.combining(char))
+    return re.sub(r"[^a-z0-9]+", " ", without_marks.casefold()).strip()
+
+
+def _value_matches(value: str, accepted: list[str]) -> bool:
+    normalized = _normalized_text(value)
+    return normalized in {_normalized_text(item) for item in accepted if item.strip()}
+
+
+def _location_matches(value: str, accepted: list[str]) -> bool:
+    full = _normalized_text(value)
+    components = {full}
+    for part in re.split(r"[,;|/]|\s+-\s+", value):
+        normalized = _normalized_text(part)
+        if normalized:
+            components.add(normalized)
+
+    for item in accepted:
+        requested = _normalized_text(item)
+        if requested and requested in components:
+            return True
+        requested_components = {
+            _normalized_text(part)
+            for part in re.split(r"[,;|/]|\s+-\s+", item)
+            if _normalized_text(part)
+        }
+        if components & requested_components:
+            return True
+    return False
 
 
 def _employment(value: str) -> str:

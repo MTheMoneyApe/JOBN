@@ -3,7 +3,8 @@
 import Link from "next/link";
 import { FormEvent, useEffect, useState } from "react";
 
-const API = "http://127.0.0.1:8000";
+import { MainNav } from "../_components/main-nav";
+import { bootstrapLocalSession, localFetch } from "../_lib/local-api";
 
 type Profile = { id: string; name: string };
 type Job = { id: string; title: string; company: string; status?: string };
@@ -112,15 +113,40 @@ function stateBadgeClass(state: DocumentState): string {
   return "badge";
 }
 
+function documentStateLabel(state: DocumentState): string {
+  switch (state) {
+    case "draft":
+      return "Borrador";
+    case "reviewed":
+      return "Revisado";
+    case "approved":
+      return "Aprobado";
+    case "stale":
+      return "Necesita actualización";
+    case "superseded":
+      return "Sustituido por una versión nueva";
+  }
+}
+
+function generationModeLabel(mode: GenerationMode): string {
+  switch (mode) {
+    case "assisted":
+      return "Asistencia local";
+    case "deterministic":
+      return "Basado en evidencia";
+    case "manual":
+      return "Editado manualmente";
+  }
+}
+
 function formatGenerationBanner(outcome: GenerationOutcomeBanner): string {
   if (outcome.assisted_status === "assisted_success") {
-    return "Resultado: assisted (asistencia local Qwen validada sobre evidencia confirmada).";
+    return "Asistencia local aplicada y validada contra tu evidencia confirmada.";
   }
   if (outcome.assisted_status === "deterministic_fallback") {
-    const reason = outcome.fallback_reason ? ` · motivo: ${outcome.fallback_reason}` : "";
-    return `Resultado: deterministic_fallback (se aplicó respaldo determinista seguro${reason}).`;
+    return "Se usó el modo seguro basado en evidencia porque la asistencia local no estaba disponible o no superó la validación.";
   }
-  return "Resultado: deterministic (generación determinista basada en evidencia confirmada).";
+  return "Documento generado únicamente a partir de evidencia confirmada.";
 }
 
 function extractSkillGaps(contentJson: Record<string, unknown>): string[] {
@@ -166,7 +192,7 @@ export default function DocumentsPage() {
     if (init.body && !headers.has("Content-Type")) {
       headers.set("Content-Type", "application/json");
     }
-    const response = await fetch(`${API}${path}`, { ...init, headers });
+    const response = await localFetch(path, { ...init, headers });
     if (!response.ok) {
       let payload: unknown = null;
       try {
@@ -220,16 +246,12 @@ export default function DocumentsPage() {
         const queryJobId = params.get("job_id");
         const queryMatchId = params.get("match_id");
 
-        const sessionResponse = await fetch(`${API}/api/session`);
-        if (!sessionResponse.ok) {
-          throw new Error(`Backend local no disponible (HTTP ${sessionResponse.status}).`);
-        }
-        const session = (await sessionResponse.json()) as { token: string };
-        setToken(session.token);
+        const sessionToken = await bootstrapLocalSession();
+        setToken(sessionToken);
 
         const [loadedProfiles, loadedJobs] = await Promise.all([
-          request<Profile[]>("/api/v1/profiles", {}, session.token),
-          request<Job[]>("/api/v1/jobs", {}, session.token),
+          request<Profile[]>("/api/v1/profiles", {}, sessionToken),
+          request<Job[]>("/api/v1/jobs", {}, sessionToken),
         ]);
         setProfiles(loadedProfiles);
         setJobs(loadedJobs);
@@ -259,7 +281,7 @@ export default function DocumentsPage() {
         }
         if (initialProfile) {
           setSelectedProfileId(initialProfile.id);
-          await loadProfileDocuments(initialProfile.id, session.token);
+          await loadProfileDocuments(initialProfile.id, sessionToken);
         }
       } catch (reason) {
         setError(reason instanceof Error ? reason.message : "Backend local no disponible.");
@@ -376,7 +398,7 @@ export default function DocumentsPage() {
       setStaleness(result);
       setNotice(
         result.is_stale
-          ? "El documento quedó obsoleto (stale) porque cambió tu perfil o el empleo. Genera una nueva versión."
+          ? "El documento necesita actualización porque cambió tu perfil o el empleo. Genera una nueva versión."
           : "Comprobación completada: el documento sigue vigente respecto a tu perfil y al empleo.",
       );
     } catch (reason) {
@@ -408,6 +430,16 @@ export default function DocumentsPage() {
     }
   }
 
+  async function handleCopyDocument() {
+    if (!selectedDoc) return;
+    try {
+      await navigator.clipboard.writeText(selectedDoc.plain_text);
+      setNotice("Texto del documento copiado al portapapeles.");
+    } catch {
+      setError("No se pudo copiar automáticamente. Selecciona el texto y cópialo manualmente.");
+    }
+  }
+
   async function handleExport(format: "txt" | "docx") {
     if (!selectedDoc || selectedDoc.state !== "approved" || !selectedDoc.is_document_approved) {
       return;
@@ -416,7 +448,7 @@ export default function DocumentsPage() {
     setError("");
     setNotice("");
     try {
-      const response = await fetch(`${API}/api/v1/documents/${selectedDoc.id}/export/${format}`, {
+      const response = await localFetch(`/api/v1/documents/${selectedDoc.id}/export/${format}`, {
         method: "GET",
         headers: { "X-JOBN-Session": token },
       });
@@ -533,14 +565,7 @@ export default function DocumentsPage() {
           </span>{" "}
           JOBN
         </Link>
-        <nav aria-label="Principal">
-          <Link href="/jobs">Empleos</Link>
-          <Link href="/matches">Coincidencias</Link>
-          <Link aria-current="page" href="/documents">
-            Documentos
-          </Link>
-          <Link href="/">Perfil</Link>
-        </nav>
+        <MainNav current="documents" />
         <div className="privacy-pill">
           <span aria-hidden="true">●</span> Documentos locales cifrados
         </div>
@@ -651,8 +676,8 @@ export default function DocumentsPage() {
               </div>
               <p className="hint">
                 Si Ollama local o Qwen no están disponibles, o si la propuesta no supera la
-                validación estricta de evidencia, JOBN aplicará respaldo determinista
-                (<code>deterministic_fallback</code>) automáticamente.
+                validación estricta de evidencia, JOBN volverá automáticamente al modo seguro
+                basado únicamente en evidencia confirmada.
               </p>
             </fieldset>
 
@@ -693,15 +718,17 @@ export default function DocumentsPage() {
                 <div>
                   <dt>Estado actual</dt>
                   <dd>
-                    <span className={stateBadgeClass(selectedDoc.state)}>{selectedDoc.state}</span>
+                    <span className={stateBadgeClass(selectedDoc.state)}>
+                      {documentStateLabel(selectedDoc.state)}
+                    </span>
                   </dd>
                 </div>
                 <div>
                   <dt>Modo de generación</dt>
                   <dd>
                     {activeOutcome
-                      ? `${selectedDoc.generation_mode} (${activeOutcome.assisted_status})`
-                      : selectedDoc.generation_mode}
+                      ? generationModeLabel(selectedDoc.generation_mode)
+                      : generationModeLabel(selectedDoc.generation_mode)}
                   </dd>
                 </div>
                 <div>
@@ -728,7 +755,7 @@ export default function DocumentsPage() {
             )}
             {staleness && (
               <p className={staleness.is_stale ? "external-warning" : "privacy-note"}>
-                <strong>Comprobación de staleness:</strong>{" "}
+                <strong>Comprobación de vigencia:</strong>{" "}
                 {staleness.is_stale
                   ? `Obsoleto (perfil cambiado: ${staleness.profile_stale ? "sí" : "no"}, empleo cambiado: ${staleness.job_stale ? "sí" : "no"}).`
                   : "Vigente respecto al perfil y al empleo actuales."}
@@ -756,7 +783,7 @@ export default function DocumentsPage() {
 
             <div className="button-row">
               <button type="button" onClick={() => void handleCheckStaleness()} disabled={busy}>
-                Comprobar staleness
+                Comprobar vigencia
               </button>
               <button
                 className="primary"
@@ -765,6 +792,13 @@ export default function DocumentsPage() {
                 disabled={busy || !canApprove}
               >
                 Aprobar redacción del documento
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleCopyDocument()}
+                disabled={busy}
+              >
+                Copiar texto
               </button>
               <button
                 type="button"
@@ -796,16 +830,16 @@ export default function DocumentsPage() {
             <div className="item-list">
               <article className="item resume-item">
                 <div>
-                  <h3>Texto canónico guardado</h3>
+                  <h3>Texto del documento</h3>
                   <pre>{selectedDoc.plain_text}</pre>
                 </div>
               </article>
             </div>
 
             <section aria-labelledby="doc-diffs-heading">
-              <h3 id="doc-diffs-heading">Cambios y diffs trazables ({selectedDiffs.length})</h3>
+              <h3 id="doc-diffs-heading">Cambios registrados ({selectedDiffs.length})</h3>
               {selectedDiffs.length === 0 ? (
-                <p className="empty">Este borrador no tiene diffs registrados.</p>
+                <p className="empty">Este borrador no tiene cambios registrados.</p>
               ) : (
                 <div className="item-list">
                   {selectedDiffs.map((diff) => (
@@ -848,12 +882,12 @@ export default function DocumentsPage() {
                     <div>
                       <h3>{doc.title}</h3>
                       <p>
-                        {docTypeLabel(doc.document_type)} · modo: {doc.generation_mode} ·
+                        {docTypeLabel(doc.document_type)} · {generationModeLabel(doc.generation_mode)} ·
                         exportaciones: {doc.exports.length} · creado: {doc.created_at}
                       </p>
                     </div>
                     <div className="button-row">
-                      <span className={stateBadgeClass(doc.state)}>{doc.state}</span>
+                      <span className={stateBadgeClass(doc.state)}>{documentStateLabel(doc.state)}</span>
                       <button
                         type="button"
                         onClick={() => void handleSelectDocument(doc.id)}

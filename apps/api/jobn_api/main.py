@@ -28,13 +28,19 @@ from .document_router import create_document_router
 from .document_service import DocumentService
 from .elevenlabs_client import ElevenLabsClient, ElevenLabsConfigurationError
 from .embedding_client import LocalEmbeddingClient
-from .extraction import ExtractionError, extract_with_ollama, store_deterministic_facts
+from .extraction import (
+    ExtractionError,
+    build_profile_draft,
+    extract_with_ollama,
+    store_deterministic_facts,
+)
 from .job_adapters import AdapterError
 from .job_discovery import DiscoveryService
 from .job_models import FirecrawlDiscoverRequest, JobSourceCreate, JobSourceUpdate
 from .job_repository import JobRepository
 from .local_application_client import LocalApplicationClient
 from .local_document_client import LocalDocumentClient
+from .local_requirement_client import LocalRequirementClient
 from .matching_repository import MatchingRepository
 from .matching_router import create_matching_router
 from .matching_service import MatchingService
@@ -45,6 +51,7 @@ from .models import (
     FactUpdate,
     Preferences,
     ProfileCreate,
+    ProfileDraftResponse,
     ProfileUpdate,
 )
 from .ollama import OllamaClient
@@ -68,10 +75,14 @@ class ResumeUploadLimitMiddleware:
         self.max_body_bytes = max_body_bytes
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        path = scope.get("path", "")
         is_resume_upload = (
             scope["type"] == "http"
             and scope.get("method") == "POST"
-            and scope.get("path", "").endswith("/resumes/import")
+            and (
+                path.endswith("/resumes/import")
+                or path == "/api/v1/profile-drafts/from-resume"
+            )
         )
         if not is_resume_upload:
             await self.app(scope, receive, send)
@@ -126,6 +137,20 @@ async def lifespan(_app: FastAPI):
         storage.lock()
 
 
+def _cors_web_origins(primary: str) -> list[str]:
+    normalized = primary.rstrip("/")
+    aliases = {
+        "http://127.0.0.1:3000": "http://localhost:3000",
+        "http://localhost:3000": "http://127.0.0.1:3000",
+    }
+    origins = [normalized]
+    alias = aliases.get(normalized)
+    if alias:
+        origins.append(alias)
+    return origins
+
+
+CORS_WEB_ORIGINS = _cors_web_origins(settings.web_origin)
 UPLOAD_BODY_LIMIT = settings.max_resume_bytes + 64 * 1024
 MultiPartParser.spool_max_size = UPLOAD_BODY_LIMIT
 app = FastAPI(title="JOBN API", docs_url=None, redoc_url=None, lifespan=lifespan)
@@ -133,10 +158,11 @@ app.add_middleware(ResumeUploadLimitMiddleware, max_body_bytes=UPLOAD_BODY_LIMIT
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"])
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[settings.web_origin],
+    allow_origins=CORS_WEB_ORIGINS,
     allow_credentials=False,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
     allow_headers=["Content-Type", "X-JOBN-Session", "X-JOBN-Confirm"],
+    allow_private_network=True,
 )
 storage, ollama, token = (
     EncryptedStorage(settings.data_dir),
@@ -150,6 +176,11 @@ matching_repository = MatchingRepository(storage)
 matching_service = MatchingService(
     matching_repository,
     LocalEmbeddingClient(settings.ollama_url),
+    requirement_analyzer=(
+        LocalRequirementClient(settings.ollama_url, settings.extraction_model)
+        if settings.matching_requirement_ai_enabled
+        else None
+    ),
 )
 document_service = DocumentService(
     storage,
@@ -351,6 +382,29 @@ def unlock_storage(_: Annotated[None, Depends(require_session)]):
 @app.get("/api/v1/profiles")
 def list_profiles(_: Secured):
     return repository.list_profiles()
+
+
+@app.post(
+    "/api/v1/profile-drafts/from-resume",
+    response_model=ProfileDraftResponse,
+)
+async def draft_profile_from_resume(
+    _: Secured,
+    document: Annotated[UploadFile, File()],
+):
+    content = await document.read(settings.max_resume_bytes + 1)
+    parsed = parse_resume(content, document.filename, settings.max_resume_bytes)
+    if not parsed.extractable:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            "resume contains no extractable text",
+        )
+    return build_profile_draft(
+        parsed.text,
+        file_name=parsed.file_name,
+        media_type=parsed.media_type,
+        sha256=parsed.sha256,
+    )
 
 
 @app.post("/api/v1/profiles", status_code=status.HTTP_201_CREATED)

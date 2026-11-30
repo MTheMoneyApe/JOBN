@@ -33,18 +33,56 @@ def job_text(job: JobSnapshot) -> str:
 
 
 def normalized_skills(candidate: CandidateSnapshot) -> set[str]:
-    return {
+    skills = {
         skill.strip().casefold()
         for skill in candidate.technical_skills + candidate.nontechnical_skills
         if skill.strip()
     }
+    for language in candidate.languages:
+        if not isinstance(language, dict):
+            continue
+        name = language.get("name")
+        if isinstance(name, str) and name.strip():
+            skills.add(name.strip().casefold())
+
+    for fact in candidate.confirmed_facts:
+        if fact.get("fact_type") != "skill":
+            continue
+        value = fact.get("value", {})
+        if isinstance(value, dict):
+            raw = value.get("name") or value.get("text")
+        else:
+            raw = value
+        if isinstance(raw, str) and raw.strip():
+            skills.add(raw.strip().casefold())
+    return skills
 
 
 def experience_years(candidate: CandidateSnapshot, today: date | None = None) -> float | None:
     today = today or date.today()
     days = 0
     usable = False
-    for item in candidate.work_experience:
+
+    items: list[dict[str, Any]] = list(candidate.work_experience)
+    for fact in candidate.confirmed_facts:
+        if fact.get("fact_type") != "experience":
+            continue
+        value = fact.get("value")
+        if isinstance(value, dict):
+            items.append(value)
+
+    seen: set[tuple[str, str, str, str]] = set()
+    for item in items:
+        identity = (
+            str(item.get("employer") or "").strip().casefold(),
+            str(item.get("title") or "").strip().casefold(),
+            str(item.get("start_date") or "").strip(),
+            str(item.get("end_date") or "").strip(),
+        )
+        if identity in seen:
+            continue
+        seen.add(identity)
+
         start = _date(item.get("start_date"))
         end = _date(item.get("end_date")) if item.get("end_date") else today
         if start and end and end >= start:

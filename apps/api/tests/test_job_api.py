@@ -38,6 +38,9 @@ def test_job_routes_are_authenticated_encrypted_and_in_openapi(tmp_path, monkeyp
         assert client.patch(
             f"/api/v1/job-sources/{source_id}", headers=headers, json={"enabled": False}
         ).json()["enabled"] is False
+        assert client.patch(
+            f"/api/v1/job-sources/{source_id}", headers=headers, json={"enabled": True}
+        ).json()["enabled"] is True
         assert client.get("/api/v1/jobs?status=open", headers=headers).json() == []
         assert client.get("/api/v1/job-sync-runs", headers=headers).json() == []
         denied = client.post(
@@ -47,6 +50,10 @@ def test_job_routes_are_authenticated_encrypted_and_in_openapi(tmp_path, monkeyp
         )
         assert denied.status_code == 400
         assert "external-search" in denied.json()["detail"]
+        deleted = client.delete(f"/api/v1/job-sources/{source_id}", headers=headers)
+        assert deleted.status_code == 204
+        assert client.get("/api/v1/job-sources", headers=headers).json() == []
+
         assert client.post("/api/v1/storage/lock", headers=headers).status_code == 200
         assert client.get("/api/v1/jobs", headers=headers).status_code == 423
 
