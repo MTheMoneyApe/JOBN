@@ -4,8 +4,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 
 import { VoiceBriefingPanel } from "../_components/voice-briefing-panel";
-
-const API = "http://127.0.0.1:8000";
+import { bootstrapLocalSession, localFetch } from "../_lib/local-api";
 
 type Profile = { id: string; name: string };
 type MatchingStatus = {
@@ -82,7 +81,7 @@ export default function MatchesPage() {
   async function request<T>(path: string, init: RequestInit = {}, session = token): Promise<T> {
     const headers = new Headers(init.headers);
     if (session) headers.set("X-JOBN-Session", session);
-    const response = await fetch(`${API}${path}`, { ...init, headers });
+    const response = await localFetch(path, { ...init, headers });
     if (!response.ok) {
       let payload: unknown = null;
       try { payload = await response.json(); } catch { /* HTTP status remains explicit. */ }
@@ -104,18 +103,16 @@ export default function MatchesPage() {
   useEffect(() => {
     void (async () => {
       try {
-        const sessionResponse = await fetch(`${API}/api/session`);
-        if (!sessionResponse.ok) throw new Error(`Backend local no disponible (HTTP ${sessionResponse.status}).`);
-        const session = await sessionResponse.json() as { token: string };
-        setToken(session.token);
+        const sessionToken = await bootstrapLocalSession();
+        setToken(sessionToken);
         const [matchingStatus, profiles] = await Promise.all([
-          request<MatchingStatus>("/api/v1/matching/status", {}, session.token),
-          request<Profile[]>("/api/v1/profiles", {}, session.token),
+          request<MatchingStatus>("/api/v1/matching/status", {}, sessionToken),
+          request<Profile[]>("/api/v1/profiles", {}, sessionToken),
         ]);
         setStatus(matchingStatus);
         if (profiles[0]) {
           setProfile(profiles[0]);
-          await loadMatches(profiles[0].id, session.token);
+          await loadMatches(profiles[0].id, sessionToken);
         }
       } catch (reason) {
         setError(reason instanceof Error ? reason.message : "Backend local no disponible.");
