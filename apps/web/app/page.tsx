@@ -487,8 +487,9 @@ export default function Home() {
         }),
       });
       setPreferences(saved);
+      await loadProfileData(profile.id);
       setSetupActive(false);
-      setNotice("Configuración lista. Ya puedes buscar empleos y calcular coincidencias.");
+      setNotice("Configuración lista. Tu dashboard ya está preparado.");
     });
   }
 
@@ -512,7 +513,8 @@ export default function Home() {
         }),
       });
       setProfile(updated);
-      setNotice("Perfil actualizado.");
+      await loadProfileData(updated.id);
+      setNotice("Perfil actualizado. JOBN revisará la vigencia de lo que dependa de estos datos.");
     });
   }
 
@@ -625,6 +627,11 @@ export default function Home() {
     (item) => item.state === "approved" && item.is_document_approved,
   );
   const topMatch = topMatches[0] ?? null;
+  const approvedResumeForTopMatch = topMatch
+    ? approvedDocuments.some(
+        (item) => item.job_id === topMatch.job_id && item.document_type === "resume",
+      )
+    : false;
 
   const nextAction = (() => {
     if (dashboardJobs.length === 0) {
@@ -641,7 +648,7 @@ export default function Home() {
         description: "Analiza tus empleos guardados contra el perfil confirmado.",
       };
     }
-    if (approvedDocuments.length === 0 && topMatch) {
+    if (!approvedResumeForTopMatch && topMatch) {
       const query = new URLSearchParams({
         profile_id: profile?.id ?? "",
         job_id: topMatch.job_id,
@@ -1241,7 +1248,12 @@ export default function Home() {
                         <p>{match.company}</p>
                         <p>
                           <strong>{match.score.toFixed(1)} / 100</strong> · evidencia{" "}
-                          {match.evidence_coverage.toFixed(0)}% · {match.eligibility_state.replaceAll("_", " ")}
+                          {match.evidence_coverage.toFixed(0)}% ·{" "}
+                          {match.eligibility_state === "eligible"
+                            ? "Elegible"
+                            : match.eligibility_state === "blocked"
+                              ? "No elegible por una restricción"
+                              : "Requiere revisión"}
                         </p>
                         <div className="button-row">
                           <Link href="/matches">Ver análisis</Link>
