@@ -20,6 +20,7 @@ from .ollama import OllamaClient
 from .repository import Repository
 
 EMAIL_PATTERN = re.compile(r"\b([A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,})\b", re.IGNORECASE)
+URL_PATTERN = re.compile(r"https?://[^\s|<>]+", re.IGNORECASE)
 EXTRACTION_LOCK = asyncio.Lock()
 MAX_OLLAMA_TEXT_CHARS = 80_000
 
@@ -101,6 +102,10 @@ def build_profile_draft(
     if phone:
         evidence.append(_draft_evidence("phone", text, phone))
 
+    professional_links = _header_professional_links(lines)
+    for link in professional_links:
+        evidence.append(_draft_evidence("professional_links", text, link))
+
     name, headline = _header_identity(lines)
     if name:
         evidence.append(_draft_evidence("name", text, name))
@@ -177,6 +182,7 @@ def build_profile_draft(
         technical_skills=technical_skills,
         nontechnical_skills=nontechnical_skills,
         languages=languages,
+        professional_links=professional_links,
         evidence=evidence,
         warnings=warnings,
     )
@@ -189,6 +195,27 @@ def _clean_resume_lines(text: str) -> list[str]:
         if line:
             cleaned.append(re.sub(r"\s+", " ", line))
     return cleaned
+
+
+def _header_professional_links(lines: list[str]) -> list[str]:
+    """Collect explicit web links from the resume header only.
+
+    This deliberately stops at the first known section heading so URLs inside
+    work descriptions cannot silently become profile links.
+    """
+    header_lines: list[str] = []
+    for line in lines:
+        if line.casefold().rstrip(":") in SECTION_LABELS:
+            break
+        header_lines.append(line)
+
+    links: list[str] = []
+    for line in header_lines:
+        for match in URL_PATTERN.findall(line):
+            candidate = match.rstrip(".,;:)")
+            if candidate not in links:
+                links.append(candidate)
+    return links[:50]
 
 
 def _header_identity(lines: list[str]) -> tuple[str | None, str | None]:
