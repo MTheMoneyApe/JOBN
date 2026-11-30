@@ -196,6 +196,45 @@ def test_specific_candidate_skill_can_support_shorter_explicit_requirement():
     assert gaps == []
 
 
+def test_support_style_ats_phrasing_produces_meaningful_requirements():
+    description = """Requirements:
+- 2 years of experience as Customer Service in any industry.
+- Skills in Customer Support and Customer Satisfaction.
+- Proficient in English.
+
+Nice to Haves:
+- Has identity verification (KYC) experience.
+- Familiarity with CRM systems.
+"""
+    extracted = deterministic_requirements(description)
+
+    assert extracted.minimum_experience_years == 2
+    assert "Customer Service" in extracted.required_skills
+    assert "Customer Support" in extracted.required_skills
+    assert "Customer Satisfaction" in extracted.required_skills
+    assert "English" in extracted.required_skills
+    assert any("identity verification" in item.casefold() for item in extracted.preferred_skills)
+    assert any("CRM" in item for item in extracted.preferred_skills)
+
+
+def test_desired_role_is_part_of_preference_score():
+    aligned = score_match(
+        candidate(),
+        job(title="Senior Customer Support Specialist"),
+        PreferenceSnapshot(desired_roles=["Customer Support"], workplace_modes=["remote"]),
+        RequirementAnalysis(required_skills=["Python"]),
+    )
+    misaligned = score_match(
+        candidate(),
+        job(title="Accountant"),
+        PreferenceSnapshot(desired_roles=["Customer Support"], workplace_modes=["remote"]),
+        RequirementAnalysis(required_skills=["Python"]),
+    )
+
+    assert aligned.preferences.score == 100
+    assert misaligned.preferences.score == 50
+
+
 def test_common_ats_bullets_produce_requirement_evidence():
     description = """Requirements
 - 3+ years of experience with Python, SQL, and REST APIs.
