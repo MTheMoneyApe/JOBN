@@ -311,7 +311,8 @@ def _role_matches(job_title: str, desired_roles: list[str]) -> bool:
             return True
         role_tokens = set(normalized_role.split())
         title_tokens = set(title.split())
-        if role_tokens and len(role_tokens & title_tokens) / len(role_tokens) >= 0.6:
+        denominator = min(len(role_tokens), len(title_tokens))
+        if denominator and len(role_tokens & title_tokens) / denominator >= 0.6:
             return True
     return False
 
@@ -321,7 +322,7 @@ def _role_text(value: str) -> str:
     normalized = re.sub(r"\bcustomer service\b", "customer support", normalized)
     normalized = re.sub(r"\bclient service\b", "customer support", normalized)
     normalized = re.sub(
-        r"\b(?:jr|junior|sr|senior|lead|principal|specialist|officer|associate|manager)\b",
+        r"\b(?:jr|junior|sr|senior|lead|principal|specialist|officer|associate|manager|remote|hybrid|onsite)\b",
         " ",
         normalized,
     )
