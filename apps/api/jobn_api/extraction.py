@@ -267,6 +267,8 @@ def _section_or_labeled_value(lines: list[str], labels: tuple[str, ...]) -> str 
         for candidate in lines[index + 1 :]:
             if candidate.casefold().rstrip(":") in SECTION_LABELS:
                 break
+            if _is_page_noise(candidate):
+                continue
             if re.match(r"(?i)^[A-Za-z][A-Za-z ]{1,30}:\s*", candidate):
                 break
             collected.append(candidate)
@@ -281,9 +283,12 @@ def _section_or_labeled_value(lines: list[str], labels: tuple[str, ...]) -> str 
 def _split_skills(raw: str | None) -> tuple[list[str], list[str]]:
     if not raw:
         return [], []
+    # Bullet-based CVs often contain commas inside one skill, e.g.
+    # "DeFi Primitives (Swaps, Lending, Bridges)". Prefer bullets when present.
+    separator = r"[;|•\n]" if "•" in raw else r"[,;|•\n]"
     parts = [
         item.strip(" •·-\t")
-        for item in re.split(r"[,;|•\n]", raw)
+        for item in re.split(separator, raw)
         if item.strip(" •·-\t")
     ]
     technical: list[str] = []
