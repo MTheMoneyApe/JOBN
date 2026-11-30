@@ -42,6 +42,7 @@ type Profile = {
   technical_skills: string[];
   nontechnical_skills: string[];
   languages: Language[];
+  updated_at?: string;
 };
 
 type Resume = {
