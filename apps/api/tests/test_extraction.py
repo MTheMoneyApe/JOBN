@@ -6,6 +6,7 @@ import pytest
 from jobn_api.extraction import (
     ExtractionError,
     build_extraction_prompt,
+    build_profile_draft,
     deterministic_facts,
     extract_with_ollama,
 )
@@ -69,6 +70,66 @@ def create_repository(tmp_path):
         True,
     )
     return repository, profile, resume
+
+
+def test_deterministic_profile_draft_extracts_reviewable_core_fields():
+    text = """Elena Vega - Senior Product Manager
+Email: elena.vega@example.com | Phone: +34 611 222 333
+Location: Madrid, Spain
+Summary: 6 years leading B2B SaaS analytics products.
+Experience: Senior Product Manager at DataFlow Inc (2021-01 to 2026-01)
+Education: MBA, IE Business School (2018 to 2020)
+Skills: Python, SQL, Product Strategy, Figma
+Languages: Spanish (native), English (professional)
+"""
+    draft = build_profile_draft(
+        text,
+        file_name="elena.pdf",
+        media_type="application/pdf",
+        sha256="abc123",
+    )
+
+    assert draft.extraction_mode == "deterministic"
+    assert draft.name == "Elena Vega"
+    assert draft.email == "elena.vega@example.com"
+    assert draft.phone == "+34 611 222 333"
+    assert draft.location == "Madrid, Spain"
+    assert draft.headline == "Senior Product Manager"
+    assert draft.summary == "6 years leading B2B SaaS analytics products."
+    assert draft.technical_skills == ["Python", "SQL", "Figma"]
+    assert draft.nontechnical_skills == ["Product Strategy"]
+    assert draft.work_experience[0].title == "Senior Product Manager"
+    assert draft.work_experience[0].employer == "DataFlow Inc"
+    assert draft.education[0].institution == "IE Business School"
+    assert [item.name for item in draft.languages] == ["Spanish", "English"]
+    assert {item.field for item in draft.evidence} >= {
+        "name",
+        "email",
+        "phone",
+        "location",
+        "headline",
+        "summary",
+        "technical_skills",
+        "nontechnical_skills",
+        "work_experience",
+        "education",
+        "languages",
+    }
+
+
+def test_profile_draft_never_invents_missing_required_identity():
+    draft = build_profile_draft(
+        "Skills: Python, SQL\nExperience: Engineer at Example Labs",
+        file_name="resume.docx",
+        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        sha256="def456",
+    )
+
+    assert draft.name is None
+    assert draft.email is None
+    assert "Python" in draft.technical_skills
+    assert any("nombre" in warning for warning in draft.warnings)
+    assert any("correo" in warning for warning in draft.warnings)
 
 
 def test_deterministic_email_and_prompt_injection_boundary():
