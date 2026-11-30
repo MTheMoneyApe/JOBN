@@ -114,6 +114,7 @@ Languages: Spanish (native), English (professional)
         "work_experience",
         "education",
         "languages",
+        "professional_links",
     }
 
 
