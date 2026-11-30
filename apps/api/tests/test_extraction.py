@@ -167,6 +167,10 @@ Marco Freites — Customer Support Specialist | Glider Page 2 of 2
     assert draft.headline == "CUSTOMER SUPPORT SPECIALIST | DEFI & WEB3 USER ONBOARDING"
     assert draft.email == "marcofreites1@gmail.com"
     assert draft.phone == "(+34) 603589325"
+    assert [str(link) for link in draft.professional_links] == [
+        "https://www.linkedin.com/in/marcobtc",
+        "https://x.com/MTheMoneyApe",
+    ]
     assert draft.summary.startswith("Customer-obsessed Web3 Support")
     assert len(draft.work_experience) == 6
     assert draft.work_experience[0].title == "Ambassador, Cofounder & Community Support Lead"
@@ -187,6 +191,27 @@ Marco Freites — Customer Support Specialist | Glider Page 2 of 2
     assert "DeFi Primitives (Swaps, Lending, Bridges, Rebalancing, Yield)" in draft.technical_skills
     assert all("High School" not in item.title for item in draft.work_experience)
     assert all("Spanish" not in item.title for item in draft.work_experience)
+
+
+def test_profile_draft_only_collects_links_from_header():
+    draft = build_profile_draft(
+        """Ada Example - Product Engineer
+ada@example.com | https://www.linkedin.com/in/ada
+https://github.com/ada
+
+WORK EXPERIENCE
+Engineer | Example Labs
+Docs: https://example.com/internal-project
+""",
+        file_name="resume.pdf",
+        media_type="application/pdf",
+        sha256="header-links",
+    )
+
+    assert [str(link) for link in draft.professional_links] == [
+        "https://www.linkedin.com/in/ada",
+        "https://github.com/ada",
+    ]
 
 
 def test_profile_draft_does_not_turn_education_or_languages_into_jobs():
