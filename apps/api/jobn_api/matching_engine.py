@@ -1,4 +1,6 @@
 import math
+import re
+import unicodedata
 
 import numpy as np
 
@@ -98,9 +100,9 @@ def preference_component(job: JobSnapshot, preferences: PreferenceSnapshot) -> S
     if preferences.employment_types and job.employment_type:
         checks.append(_employment(job.employment_type) in {_employment(x) for x in preferences.employment_types})
     if preferences.countries and job.country:
-        checks.append(job.country.casefold() in {item.casefold() for item in preferences.countries})
+        checks.append(_value_matches(job.country, preferences.countries))
     if preferences.cities and job.location:
-        checks.append(job.location.casefold() in {item.casefold() for item in preferences.cities})
+        checks.append(_location_matches(job.location, preferences.cities))
     if (
         preferences.minimum_salary is not None
         and preferences.currency
@@ -126,56 +128,75 @@ def hard_constraints(
         if job.company.casefold() in {item.casefold() for item in preferences.excluded_employers}
         else ConstraintState.passed
     )
-    workplace = ConstraintState.unknown
-    if preferences.workplace_modes and job.workplace_type != "unknown":
-        workplace = (
-            ConstraintState.passed
-            if job.workplace_type in preferences.workplace_modes
-            else ConstraintState.failed
-        )
-    employment = ConstraintState.unknown
-    if preferences.employment_types and job.employment_type:
-        employment = (
-            ConstraintState.passed
-            if _employment(job.employment_type)
-            in {_employment(item) for item in preferences.employment_types}
-            else ConstraintState.failed
-        )
-    salary = ConstraintState.unknown
-    if (
-        preferences.minimum_salary is not None
-        and preferences.currency
-        and job.compensation_max is not None
-        and job.currency
-        and preferences.currency.casefold() == job.currency.casefold()
-    ):
-        salary = (
-            ConstraintState.passed
-            if job.compensation_max >= preferences.minimum_salary
-            else ConstraintState.failed
-        )
-    location = ConstraintState.unknown
-    if preferences.countries and job.country:
-        location = (
-            ConstraintState.passed
-            if job.country.casefold()
-            in {item.casefold() for item in preferences.countries}
-            else ConstraintState.failed
-        )
-    elif preferences.cities and job.location:
-        location = (
-            ConstraintState.passed
-            if job.location.casefold() in {item.casefold() for item in preferences.cities}
-            else ConstraintState.failed
-        )
-    mandatory = ConstraintState.passed if not preferences.mandatory_requirements else ConstraintState.unknown
+    workplace = ConstraintState.passed
+    if preferences.workplace_modes:
+        workplace = ConstraintState.unknown
+        if job.workplace_type != "unknown":
+            workplace = (
+                ConstraintState.passed
+                if job.workplace_type in preferences.workplace_modes
+                else ConstraintState.failed
+            )
+
+    employment = ConstraintState.passed
+    if preferences.employment_types:
+        employment = ConstraintState.unknown
+        if job.employment_type:
+            employment = (
+                ConstraintState.passed
+                if _employment(job.employment_type)
+                in {_employment(item) for item in preferences.employment_types}
+                else ConstraintState.failed
+            )
+
+    salary = ConstraintState.passed
+    if preferences.minimum_salary is not None:
+        salary = ConstraintState.unknown
+        if (
+            preferences.currency
+            and job.compensation_max is not None
+            and job.currency
+            and preferences.currency.casefold() == job.currency.casefold()
+        ):
+            salary = (
+                ConstraintState.passed
+                if job.compensation_max >= preferences.minimum_salary
+                else ConstraintState.failed
+            )
+
+    location = ConstraintState.passed
+    if preferences.countries or preferences.cities:
+        location = ConstraintState.unknown
+        if preferences.cities and job.location:
+            location = (
+                ConstraintState.passed
+                if _location_matches(job.location, preferences.cities)
+                else ConstraintState.failed
+            )
+        elif preferences.countries and job.country:
+            location = (
+                ConstraintState.passed
+                if _value_matches(job.country, preferences.countries)
+                else ConstraintState.failed
+            )
+
+    mandatory = (
+        ConstraintState.passed
+        if not preferences.mandatory_requirements
+        else ConstraintState.unknown
+    )
+    industry = (
+        ConstraintState.passed
+        if not preferences.excluded_industries
+        else ConstraintState.unknown
+    )
     return {
         "excluded_employer": ConstraintResult(state=employer, evidence=job.company),
         "workplace_mode": ConstraintResult(state=workplace, evidence=job.workplace_type),
         "employment_type": ConstraintResult(state=employment, evidence=job.employment_type),
         "minimum_salary": ConstraintResult(state=salary, evidence=job.currency),
         "location": ConstraintResult(state=location, evidence=job.country or job.location),
-        "excluded_industry": ConstraintResult(state=ConstraintState.unknown),
+        "excluded_industry": ConstraintResult(state=industry),
         "mandatory_requirements": ConstraintResult(
             state=mandatory,
             evidence=", ".join(analysis.required_skills) or None,
@@ -253,6 +274,39 @@ def score_match(
         job_content_hash=content_hash(job_text(job)),
         embedding_model_identity=embedding_model_identity,
     )
+
+
+def _normalized_text(value: str) -> str:
+    decomposed = unicodedata.normalize("NFKD", value)
+    without_marks = "".join(char for char in decomposed if not unicodedata.combining(char))
+    return re.sub(r"[^a-z0-9]+", " ", without_marks.casefold()).strip()
+
+
+def _value_matches(value: str, accepted: list[str]) -> bool:
+    normalized = _normalized_text(value)
+    return normalized in {_normalized_text(item) for item in accepted if item.strip()}
+
+
+def _location_matches(value: str, accepted: list[str]) -> bool:
+    full = _normalized_text(value)
+    components = {full}
+    for part in re.split(r"[,;|/]|\s+-\s+", value):
+        normalized = _normalized_text(part)
+        if normalized:
+            components.add(normalized)
+
+    for item in accepted:
+        requested = _normalized_text(item)
+        if requested and requested in components:
+            return True
+        requested_components = {
+            _normalized_text(part)
+            for part in re.split(r"[,;|/]|\s+-\s+", item)
+            if _normalized_text(part)
+        }
+        if components & requested_components:
+            return True
+    return False
 
 
 def _employment(value: str) -> str:
