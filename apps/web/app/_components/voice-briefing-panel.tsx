@@ -54,6 +54,38 @@ export type VoiceBriefingSynthesisResult = {
   audio?: SynthesizedAudioPayload | null;
 };
 
+export type PhoneDeliveryPreview = {
+  kind: "match" | "application";
+  language: VoiceBriefingLanguage;
+  vonage_language: "en-US" | "es-ES" | "zh-CN";
+  profile_id: string;
+  job_id?: string | null;
+  application_id?: string | null;
+  transcript: string;
+  character_count: number;
+  max_characters: number;
+  exceeds_max_length: boolean;
+  length_status: "within_limit" | "too_long";
+  transcript_digest: string;
+  contains_sensitive_data: false;
+  phone_delivery_available: boolean;
+  can_place_call: boolean;
+  provider_disclosure: string;
+  human_boundary_notice: string;
+  length_notice?: string | null;
+};
+
+export type VoiceDeliveryCallResult = {
+  status: "call_accepted" | "delivery_unavailable" | "delivery_failed";
+  call_accepted: boolean;
+  provider: "vonage";
+  call_uuid?: string | null;
+  provider_status?: string | null;
+  fallback_reason?: string | null;
+  fallback_message?: string | null;
+  preview: PhoneDeliveryPreview;
+};
+
 type VoiceBriefingPanelProps = {
   target: VoiceBriefingTarget;
   sessionToken: string;
@@ -65,11 +97,23 @@ type ParsedApiError = {
   message: string;
 };
 
+const STRICT_E164_RE = /^\+[1-9][0-9]{6,14}$/;
+
+const CALL_CTA_LABELS: Record<VoiceBriefingLanguage, string> = {
+  es: "Llamarme al teléfono",
+  en: "Call my phone",
+  zh: "打电话给我",
+};
+
 const LANGUAGE_OPTIONS: ReadonlyArray<{ value: VoiceBriefingLanguage; label: string }> = [
   { value: "es", label: "Español" },
   { value: "en", label: "English" },
   { value: "zh", label: "中文" },
 ];
+
+function isValidE164Phone(value: string): boolean {
+  return STRICT_E164_RE.test(value);
+}
 
 function extractApiError(payload: unknown): ParsedApiError {
   if (typeof payload === "object" && payload !== null) {
@@ -129,6 +173,10 @@ export function VoiceBriefingPanel({
   const headingId = `${baseId}-heading`;
   const languageId = `${baseId}-language`;
   const consentId = `${baseId}-consent`;
+  const phoneHeadingId = `${baseId}-phone-heading`;
+  const phoneInputId = `${baseId}-phone-input`;
+  const phoneHintId = `${baseId}-phone-hint`;
+  const phoneConsentId = `${baseId}-phone-consent`;
 
   const [language, setLanguage] = useState<VoiceBriefingLanguage>("es");
   const [briefing, setBriefing] = useState<PreparedVoiceBriefing | null>(null);
@@ -141,8 +189,20 @@ export function VoiceBriefingPanel({
   const [statusMessage, setStatusMessage] = useState("");
   const [errorMessage, setErrorMessage] = useState("");
 
+  const [phoneNumber, setPhoneNumber] = useState("");
+  const [phonePreview, setPhonePreview] = useState<PhoneDeliveryPreview | null>(null);
+  const [phoneConsentChecked, setPhoneConsentChecked] = useState(false);
+  const [preparingPhoneDelivery, setPreparingPhoneDelivery] = useState(false);
+  const [placingPhoneCall, setPlacingPhoneCall] = useState(false);
+  const [phoneStatusMessage, setPhoneStatusMessage] = useState("");
+  const [phoneErrorMessage, setPhoneErrorMessage] = useState("");
+  const [phoneFallbackNotice, setPhoneFallbackNotice] = useState<string | null>(null);
+  const [phoneCallAccepted, setPhoneCallAccepted] = useState(false);
+  const [phoneCallUuid, setPhoneCallUuid] = useState<string | null>(null);
+
   const audioUrlRef = useRef<string | null>(null);
   const requestVersionRef = useRef(0);
+  const phoneRequestVersionRef = useRef(0);
 
   const revokeCurrentAudioUrl = useCallback(() => {
     if (audioUrlRef.current) {
@@ -153,20 +213,38 @@ export function VoiceBriefingPanel({
     setAudioGeneratedByProvider(false);
   }, []);
 
-  const clearPreparedState = useCallback(() => {
-    requestVersionRef.current += 1;
-    revokeCurrentAudioUrl();
-    setBriefing(null);
-    setConsentChecked(false);
-    setFallbackMessage(null);
-    setErrorMessage("");
-    setStatusMessage("");
-  }, [revokeCurrentAudioUrl]);
+  const clearPhoneDeliveryState = useCallback((clearInput: boolean) => {
+    phoneRequestVersionRef.current += 1;
+    if (clearInput) {
+      setPhoneNumber("");
+    }
+    setPhonePreview(null);
+    setPhoneConsentChecked(false);
+    setPhoneStatusMessage("");
+    setPhoneErrorMessage("");
+    setPhoneFallbackNotice(null);
+    setPhoneCallAccepted(false);
+    setPhoneCallUuid(null);
+  }, []);
+
+  const clearPreparedState = useCallback(
+    (clearPhoneInput: boolean) => {
+      requestVersionRef.current += 1;
+      revokeCurrentAudioUrl();
+      clearPhoneDeliveryState(clearPhoneInput);
+      setBriefing(null);
+      setConsentChecked(false);
+      setFallbackMessage(null);
+      setErrorMessage("");
+      setStatusMessage("");
+    },
+    [revokeCurrentAudioUrl, clearPhoneDeliveryState],
+  );
 
   const resourceKey = targetKeyOf(target);
 
   useEffect(() => {
-    clearPreparedState();
+    clearPreparedState(true);
   }, [resourceKey, clearPreparedState]);
 
   useEffect(() => {
@@ -180,16 +258,35 @@ export function VoiceBriefingPanel({
 
   function handleLanguageChange(nextLanguage: VoiceBriefingLanguage) {
     setLanguage(nextLanguage);
-    clearPreparedState();
+    clearPreparedState(false);
+  }
+
+  function handlePhoneNumberChange(nextValue: string) {
+    setPhoneNumber(nextValue);
+    setPhoneConsentChecked(false);
+    setPhoneCallAccepted(false);
+    setPhoneCallUuid(null);
+    setPhoneFallbackNotice(null);
+    setPhoneErrorMessage("");
+    setPhoneStatusMessage("");
   }
 
   async function handlePrepareTranscript() {
-    if (!sessionToken || preparingTranscript || synthesizingAudio) return;
+    if (
+      !sessionToken ||
+      preparingTranscript ||
+      synthesizingAudio ||
+      preparingPhoneDelivery ||
+      placingPhoneCall
+    ) {
+      return;
+    }
 
     const currentVersion = requestVersionRef.current + 1;
     requestVersionRef.current = currentVersion;
 
     revokeCurrentAudioUrl();
+    clearPhoneDeliveryState(false);
     setConsentChecked(false);
     setFallbackMessage(null);
     setErrorMessage("");
@@ -256,7 +353,9 @@ export function VoiceBriefingPanel({
       !briefing.external_tts_available ||
       !consentChecked ||
       preparingTranscript ||
-      synthesizingAudio
+      synthesizingAudio ||
+      preparingPhoneDelivery ||
+      placingPhoneCall
     ) {
       return;
     }
@@ -313,6 +412,7 @@ export function VoiceBriefingPanel({
 
         if (response.status === 409 && parsed.code === "stale_briefing_digest") {
           revokeCurrentAudioUrl();
+          clearPhoneDeliveryState(false);
           setBriefing(null);
           setConsentChecked(false);
           setFallbackMessage(null);
@@ -348,6 +448,9 @@ export function VoiceBriefingPanel({
       const result = (await response.json()) as VoiceBriefingSynthesisResult;
       if (requestVersionRef.current !== currentVersion) return;
 
+      if (briefing && result.briefing.transcript_digest !== briefing.transcript_digest) {
+        clearPhoneDeliveryState(false);
+      }
       setBriefing(result.briefing);
 
       if (
@@ -397,8 +500,293 @@ export function VoiceBriefingPanel({
     }
   }
 
+  async function handlePreparePhoneDelivery() {
+    if (
+      !sessionToken ||
+      !briefing ||
+      preparingTranscript ||
+      synthesizingAudio ||
+      preparingPhoneDelivery ||
+      placingPhoneCall
+    ) {
+      return;
+    }
+
+    if (!isValidE164Phone(phoneNumber)) {
+      setPhonePreview(null);
+      setPhoneConsentChecked(false);
+      setPhoneCallAccepted(false);
+      setPhoneCallUuid(null);
+      setPhoneFallbackNotice(null);
+      setPhoneStatusMessage("");
+      setPhoneErrorMessage(
+        "Introduce un número de teléfono válido en formato E.164 (por ejemplo +34600123456).",
+      );
+      return;
+    }
+
+    const currentVersion = phoneRequestVersionRef.current + 1;
+    phoneRequestVersionRef.current = currentVersion;
+
+    setPhonePreview(null);
+    setPhoneConsentChecked(false);
+    setPhoneCallAccepted(false);
+    setPhoneCallUuid(null);
+    setPhoneFallbackNotice(null);
+    setPhoneErrorMessage("");
+    setPhoneStatusMessage("Preparando vista previa local de la llamada…");
+    setPreparingPhoneDelivery(true);
+
+    const requestBody =
+      target.kind === "match"
+        ? {
+            kind: "match" as const,
+            job_id: target.jobId,
+            language: briefing.language,
+          }
+        : {
+            kind: "application" as const,
+            application_id: target.applicationId,
+            language: briefing.language,
+          };
+
+    try {
+      const response = await fetch(
+        `${API}/api/v1/profiles/${encodeURIComponent(target.profileId)}/voice-deliveries/preview`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-JOBN-Session": sessionToken,
+          },
+          body: JSON.stringify(requestBody),
+        },
+      );
+
+      if (phoneRequestVersionRef.current !== currentVersion) return;
+
+      if (!response.ok) {
+        let errorPayload: unknown = null;
+        try {
+          errorPayload = await response.json();
+        } catch {
+          /* Non-JSON error body remains sanitized. */
+        }
+        const parsed = extractApiError(errorPayload);
+        if (response.status === 401) {
+          setPhoneErrorMessage(
+            "Sesión local no válida. Recarga la página para volver a intentarlo.",
+          );
+        } else if (response.status === 423) {
+          setPhoneErrorMessage("El almacenamiento cifrado está bloqueado.");
+        } else {
+          setPhoneErrorMessage(parsed.message);
+        }
+        setPhoneStatusMessage("");
+        return;
+      }
+
+      const preview = (await response.json()) as PhoneDeliveryPreview;
+      if (phoneRequestVersionRef.current !== currentVersion) return;
+
+      setPhonePreview(preview);
+      setPhoneConsentChecked(false);
+
+      if (preview.transcript_digest !== briefing.transcript_digest) {
+        setPhoneStatusMessage(
+          "Los datos de JOBN cambiaron. Revisa el resumen actualizado antes de continuar.",
+        );
+      } else if (preview.exceeds_max_length) {
+        setPhoneStatusMessage(
+          "Este resumen supera el límite de 1500 caracteres para llamadas telefónicas.",
+        );
+      } else {
+        setPhoneStatusMessage(
+          "Vista previa de llamada preparada localmente. Revisa el aviso y confirma tu consentimiento.",
+        );
+      }
+    } catch {
+      if (phoneRequestVersionRef.current !== currentVersion) return;
+      setPhoneErrorMessage(
+        "No se pudo conectar con el backend local para preparar la llamada.",
+      );
+      setPhoneStatusMessage("");
+    } finally {
+      if (phoneRequestVersionRef.current === currentVersion) {
+        setPreparingPhoneDelivery(false);
+      }
+    }
+  }
+
+  async function handlePlacePhoneCall() {
+    if (
+      !sessionToken ||
+      !phonePreview ||
+      !phonePreview.phone_delivery_available ||
+      phonePreview.exceeds_max_length ||
+      !phoneConsentChecked ||
+      !isValidE164Phone(phoneNumber) ||
+      preparingTranscript ||
+      synthesizingAudio ||
+      preparingPhoneDelivery ||
+      placingPhoneCall
+    ) {
+      return;
+    }
+
+    const currentVersion = phoneRequestVersionRef.current + 1;
+    phoneRequestVersionRef.current = currentVersion;
+
+    setPhoneCallAccepted(false);
+    setPhoneCallUuid(null);
+    setPhoneFallbackNotice(null);
+    setPhoneErrorMessage("");
+    setPhoneStatusMessage("Enviando solicitud de llamada a Vonage…");
+    setPlacingPhoneCall(true);
+
+    const requestBody =
+      target.kind === "match"
+        ? {
+            kind: "match" as const,
+            job_id: target.jobId,
+            language: phonePreview.language,
+            phone_number: phoneNumber,
+            reviewed_transcript_digest: phonePreview.transcript_digest,
+            explicit_user_authorization: true as const,
+          }
+        : {
+            kind: "application" as const,
+            application_id: target.applicationId,
+            language: phonePreview.language,
+            phone_number: phoneNumber,
+            reviewed_transcript_digest: phonePreview.transcript_digest,
+            explicit_user_authorization: true as const,
+          };
+
+    try {
+      const response = await fetch(
+        `${API}/api/v1/profiles/${encodeURIComponent(target.profileId)}/voice-deliveries/call`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-JOBN-Session": sessionToken,
+          },
+          body: JSON.stringify(requestBody),
+        },
+      );
+
+      if (phoneRequestVersionRef.current !== currentVersion) return;
+
+      if (!response.ok) {
+        let errorPayload: unknown = null;
+        try {
+          errorPayload = await response.json();
+        } catch {
+          /* Non-JSON error body remains sanitized. */
+        }
+        const parsed = extractApiError(errorPayload);
+
+        if (response.status === 409 && parsed.code === "stale_briefing_digest") {
+          clearPhoneDeliveryState(false);
+          setBriefing(null);
+          setConsentChecked(false);
+          setFallbackMessage(null);
+          revokeCurrentAudioUrl();
+          setErrorMessage(
+            "El resumen cambió porque los datos de JOBN fueron actualizados. Prepáralo de nuevo antes de realizar una llamada.",
+          );
+          setStatusMessage("");
+          return;
+        }
+        if (parsed.code === "phone_briefing_too_long") {
+          setPhoneErrorMessage(
+            "Este resumen es demasiado largo para una llamada. El audio dentro de JOBN sigue disponible.",
+          );
+          setPhoneStatusMessage("");
+          return;
+        }
+        if (parsed.code === "invalid_phone_number") {
+          setPhoneErrorMessage(
+            "Introduce un número de teléfono válido en formato E.164 (por ejemplo +34600123456).",
+          );
+          setPhoneStatusMessage("");
+          return;
+        }
+        if (parsed.code === "duplicate_call_in_progress") {
+          setPhoneErrorMessage("Esta llamada ya está en curso.");
+          setPhoneStatusMessage("");
+          return;
+        }
+        if (parsed.code === "call_concurrency_limit_reached") {
+          setPhoneErrorMessage(
+            "Hay otras llamadas de voz en curso. Inténtalo de nuevo en unos segundos.",
+          );
+          setPhoneStatusMessage("");
+          return;
+        }
+        if (response.status === 401) {
+          setPhoneErrorMessage(
+            "Sesión local no válida. Recarga la página para volver a intentarlo.",
+          );
+        } else if (response.status === 423) {
+          setPhoneErrorMessage("El almacenamiento cifrado está bloqueado.");
+        } else {
+          setPhoneErrorMessage(parsed.message);
+        }
+        setPhoneStatusMessage("");
+        return;
+      }
+
+      const result = (await response.json()) as VoiceDeliveryCallResult;
+      if (phoneRequestVersionRef.current !== currentVersion) return;
+
+      setPhonePreview(result.preview);
+
+      if (result.status === "call_accepted" && result.call_accepted === true) {
+        setPhoneCallAccepted(true);
+        setPhoneCallUuid(result.call_uuid ?? null);
+        setPhoneFallbackNotice(null);
+        setPhoneStatusMessage("Vonage aceptó la solicitud de llamada.");
+        return;
+      }
+
+      if (result.status === "delivery_unavailable") {
+        setPhoneCallAccepted(false);
+        setPhoneCallUuid(null);
+        setPhoneFallbackNotice("Llamadas de Vonage no disponibles.");
+        setPhoneStatusMessage("");
+        return;
+      }
+
+      if (result.fallback_reason === "provider_rate_limited") {
+        setPhoneErrorMessage("Vonage alcanzó temporalmente el límite de llamadas.");
+      } else if (result.fallback_reason === "provider_timeout") {
+        setPhoneErrorMessage("No se pudo confirmar la creación de la llamada.");
+      } else {
+        setPhoneErrorMessage(
+          "No se pudo completar la solicitud de llamada. El resumen y el audio dentro de JOBN siguen funcionando normalmente.",
+        );
+      }
+      setPhoneStatusMessage("");
+    } catch {
+      if (phoneRequestVersionRef.current !== currentVersion) return;
+      setPhoneCallAccepted(false);
+      setPhoneCallUuid(null);
+      setPhoneErrorMessage("No se pudo confirmar la creación de la llamada.");
+      setPhoneStatusMessage("");
+    } finally {
+      if (phoneRequestVersionRef.current === currentVersion) {
+        setPlacingPhoneCall(false);
+      }
+    }
+  }
+
+  const isBusy =
+    preparingTranscript || synthesizingAudio || preparingPhoneDelivery || placingPhoneCall;
   const headingText =
     target.kind === "match" ? "Resumen de voz" : "Resumen de voz de la candidatura";
+  const phoneCallCtaLabel = CALL_CTA_LABELS[phonePreview?.language ?? language];
 
   return (
     <section className="panel" aria-labelledby={headingId}>
@@ -411,7 +799,7 @@ export function VoiceBriefingPanel({
           id={languageId}
           value={language}
           onChange={(event) => handleLanguageChange(event.target.value as VoiceBriefingLanguage)}
-          disabled={preparingTranscript || synthesizingAudio}
+          disabled={isBusy}
         >
           {LANGUAGE_OPTIONS.map((option) => (
             <option key={option.value} value={option.value}>
@@ -425,7 +813,7 @@ export function VoiceBriefingPanel({
         <button
           type="button"
           onClick={() => void handlePrepareTranscript()}
-          disabled={!sessionToken || preparingTranscript || synthesizingAudio}
+          disabled={!sessionToken || isBusy}
         >
           {preparingTranscript ? "Preparando resumen local…" : "Preparar resumen de voz"}
         </button>
@@ -486,7 +874,7 @@ export function VoiceBriefingPanel({
                     type="checkbox"
                     checked={consentChecked}
                     onChange={(event) => setConsentChecked(event.target.checked)}
-                    disabled={preparingTranscript || synthesizingAudio}
+                    disabled={isBusy}
                   />
                   Autorizo enviar este resumen minimizado a ElevenLabs para generar audio.
                 </label>
@@ -497,12 +885,7 @@ export function VoiceBriefingPanel({
                   className="primary"
                   type="button"
                   onClick={() => void handleSynthesizeAudio()}
-                  disabled={
-                    !sessionToken ||
-                    !consentChecked ||
-                    preparingTranscript ||
-                    synthesizingAudio
-                  }
+                  disabled={!sessionToken || !consentChecked || isBusy}
                 >
                   {synthesizingAudio
                     ? "Generando audio con ElevenLabs…"
@@ -538,6 +921,147 @@ export function VoiceBriefingPanel({
               />
             </div>
           )}
+
+          <section className="panel" aria-labelledby={phoneHeadingId}>
+            <h4 id={phoneHeadingId}>Llamada al teléfono</h4>
+
+            <div className="field">
+              <label htmlFor={phoneInputId}>Número de teléfono</label>
+              <input
+                id={phoneInputId}
+                type="tel"
+                inputMode="tel"
+                autoComplete="off"
+                placeholder="+34600123456"
+                aria-describedby={phoneHintId}
+                value={phoneNumber}
+                onChange={(event) => handlePhoneNumberChange(event.target.value)}
+                disabled={isBusy}
+              />
+              <p id={phoneHintId} className="hint">
+                El número no se guarda en JOBN.
+              </p>
+            </div>
+
+            <div className="button-row">
+              <button
+                type="button"
+                onClick={() => void handlePreparePhoneDelivery()}
+                disabled={!sessionToken || !phoneNumber || isBusy}
+              >
+                {preparingPhoneDelivery ? "Preparando llamada…" : "Preparar llamada"}
+              </button>
+            </div>
+
+            <div className="announcer" role="status" aria-live="polite">
+              {phoneStatusMessage}
+            </div>
+
+            {phoneErrorMessage && (
+              <div className="error-banner" role="alert">
+                {phoneErrorMessage}
+              </div>
+            )}
+
+            {phonePreview && (
+              <div className="fact">
+                <header>
+                  <h5>Resumen para llamada</h5>
+                  <span className="meta">
+                    {phonePreview.character_count} / {phonePreview.max_characters} caracteres
+                  </span>
+                </header>
+
+                <blockquote>{phonePreview.transcript}</blockquote>
+
+                {phonePreview.exceeds_max_length ? (
+                  <div className="external-warning" role="status">
+                    <p>
+                      <strong>
+                        Este resumen es demasiado largo para una llamada. El audio dentro de JOBN
+                        sigue disponible.
+                      </strong>
+                    </p>
+                  </div>
+                ) : (
+                  <div>
+                    <div className="external-warning">
+                      <p>
+                        <strong>Aviso de envío externo:</strong> Para realizar la llamada, JOBN
+                        enviará este número y el resumen minimizado a Vonage.
+                      </p>
+                      <p className="hint">{phonePreview.provider_disclosure}</p>
+                    </div>
+
+                    <div className="checks">
+                      <label htmlFor={phoneConsentId}>
+                        <input
+                          id={phoneConsentId}
+                          type="checkbox"
+                          checked={phoneConsentChecked}
+                          onChange={(event) => setPhoneConsentChecked(event.target.checked)}
+                          disabled={isBusy}
+                        />
+                        Autorizo a JOBN a enviar este número y el resumen que acabo de revisar a
+                        Vonage para realizar una llamada.
+                      </label>
+                    </div>
+
+                    {!phonePreview.phone_delivery_available ? (
+                      <div className="privacy-note" role="status">
+                        <p>
+                          <strong>Llamadas de Vonage no disponibles.</strong>
+                        </p>
+                        <p className="hint">
+                          El resumen y el audio dentro de JOBN siguen funcionando normalmente.
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="button-row">
+                        <button
+                          className="primary"
+                          type="button"
+                          onClick={() => void handlePlacePhoneCall()}
+                          disabled={
+                            !sessionToken ||
+                            !phoneConsentChecked ||
+                            !isValidE164Phone(phoneNumber) ||
+                            isBusy
+                          }
+                        >
+                          {placingPhoneCall
+                            ? "Enviando solicitud a Vonage…"
+                            : phoneCallCtaLabel}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {phoneFallbackNotice && (
+                  <div className="privacy-note" role="status">
+                    <p>
+                      <strong>{phoneFallbackNotice}</strong>
+                    </p>
+                    <p className="hint">
+                      El resumen y el audio dentro de JOBN siguen funcionando normalmente.
+                    </p>
+                  </div>
+                )}
+
+                {phoneCallAccepted && (
+                  <div className="privacy-note" role="status">
+                    <p>
+                      <span className="badge confirmed">
+                        Vonage aceptó la solicitud de llamada.
+                      </span>
+                    </p>
+                    {phoneCallUuid && <p className="hint">Referencia temporal: {phoneCallUuid}</p>}
+                  </div>
+                )}
+              </div>
+            )}
+          </section>
         </div>
       )}
     </section>

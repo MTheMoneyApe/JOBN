@@ -52,7 +52,10 @@ from .repository import DuplicateResumeError, NotFoundError, Repository
 from .resume_parser import ResumeValidationError, parse_resume
 from .storage import EncryptedStorage, StorageLockedError
 from .voice_briefing_service import VoiceBriefingService
+from .voice_delivery_router import create_voice_delivery_router
+from .voice_delivery_service import VoiceDeliveryService
 from .voice_router import create_voice_router
+from .vonage_client import VonageConfigurationError, VonageVoiceClient
 
 
 class UploadTooLargeError(RuntimeError):
@@ -193,6 +196,41 @@ voice_briefing_service = VoiceBriefingService(
 )
 
 
+def build_optional_vonage_client(
+    app_settings: Settings,
+    *,
+    transport: httpx.AsyncBaseTransport | None = None,
+) -> VonageVoiceClient | None:
+    """
+    Build an optional Vonage voice client strictly when opted-in (`JOBN_VONAGE_ENABLED=true`)
+    and valid credentials are provided. Missing or invalid configuration degrades cleanly to
+    `None` (phone delivery unavailable) without blocking startup or making network calls.
+    """
+    if not app_settings.vonage_enabled:
+        return None
+    raw_private_key = (
+        app_settings.vonage_private_key.get_secret_value()
+        if app_settings.vonage_private_key is not None
+        else None
+    )
+    try:
+        client = VonageVoiceClient(
+            application_id=app_settings.vonage_application_id,
+            private_key=raw_private_key,
+            virtual_number=app_settings.vonage_virtual_number,
+            transport=transport,
+        )
+    except VonageConfigurationError:
+        return None
+    return client if client.is_configured else None
+
+
+voice_delivery_service = VoiceDeliveryService(
+    voice_briefing_service,
+    vonage_client=build_optional_vonage_client(settings),
+)
+
+
 @app.get("/health")
 def health():
     return {"status": "ok"}
@@ -218,6 +256,7 @@ app.include_router(create_matching_router(matching_service, require_storage))
 app.include_router(create_document_router(document_service, require_storage))
 app.include_router(create_application_router(application_service, require_storage))
 app.include_router(create_voice_router(voice_briefing_service, require_storage))
+app.include_router(create_voice_delivery_router(voice_delivery_service, require_storage))
 
 
 def require_confirmation(value: str, expected: str) -> None:
