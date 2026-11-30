@@ -1,10 +1,33 @@
 "use client";
 
-import { FormEvent, useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { FormEvent, useEffect, useRef, useState } from "react";
 
 import { bootstrapLocalSession, localFetch } from "./_lib/local-api";
-const steps = ["Perfil", "Currículum", "Hechos", "Preferencias y privacidad"];
+
+const onboardingSteps = ["Currículum", "Revisar perfil", "Qué buscas"];
+
+type WorkExperience = {
+  employer: string;
+  title: string;
+  start_date?: string | null;
+  end_date?: string | null;
+  location?: string | null;
+  description?: string | null;
+};
+
+type Education = {
+  institution: string;
+  credential?: string | null;
+  field_of_study?: string | null;
+  start_date?: string | null;
+  end_date?: string | null;
+};
+
+type Language = {
+  name: string;
+  proficiency: "basic" | "conversational" | "professional" | "native";
+};
 
 type Profile = {
   id: string;
@@ -14,33 +37,91 @@ type Profile = {
   location?: string | null;
   headline?: string | null;
   summary?: string | null;
+  work_experience: WorkExperience[];
+  education: Education[];
   technical_skills: string[];
   nontechnical_skills: string[];
+  languages: Language[];
 };
-type Resume = { id: string; file_name: string; extracted_text: string; extractable: boolean; is_active: boolean };
-type Fact = {
+
+type Resume = {
   id: string;
-  fact_type: string;
-  value: Record<string, unknown>;
-  source_excerpt?: string | null;
-  source_locator?: string | null;
-  extraction_method: string;
-  review_state: "pending" | "confirmed" | "rejected";
+  file_name: string;
+  extracted_text: string;
+  extractable: boolean;
+  is_active: boolean;
 };
+
 type Preferences = {
-  desired_roles: string[]; industries: string[]; countries: string[]; cities: string[];
-  workplace_modes: string[]; employment_types: string[]; working_hours?: string | null;
-  experience_level?: string | null; minimum_salary?: number | null; currency?: string | null;
-  languages: string[]; availability?: string | null; conventional_jobs: boolean;
-  web3_jobs: boolean; freelance: boolean; excluded_employers: string[];
-  excluded_industries: string[]; mandatory_requirements: string[];
+  desired_roles: string[];
+  industries: string[];
+  countries: string[];
+  cities: string[];
+  workplace_modes: string[];
+  employment_types: string[];
+  working_hours?: string | null;
+  experience_level?: string | null;
+  minimum_salary?: number | null;
+  currency?: string | null;
+  languages: string[];
+  availability?: string | null;
+  conventional_jobs: boolean;
+  web3_jobs: boolean;
+  freelance: boolean;
+  excluded_employers: string[];
+  excluded_industries: string[];
+  mandatory_requirements: string[];
 };
+
 type SystemStatus = {
   storage: { encrypted: boolean; unlocked: boolean };
   ollama: { available: boolean; models: string[] };
   hardware: { ram_available_gib: number; ram_total_gib: number };
   ready: boolean;
   blockers: string[];
+};
+
+type DraftEvidence = {
+  field: string;
+  source_excerpt: string;
+  source_locator: string;
+};
+
+type ProfileDraftResponse = {
+  file_name: string;
+  media_type: string;
+  sha256: string;
+  extraction_mode: "deterministic" | "assisted" | "deterministic_fallback";
+  name?: string | null;
+  email?: string | null;
+  phone?: string | null;
+  location?: string | null;
+  headline?: string | null;
+  summary?: string | null;
+  work_experience: WorkExperience[];
+  education: Education[];
+  technical_skills: string[];
+  nontechnical_skills: string[];
+  languages: Language[];
+  evidence: DraftEvidence[];
+  warnings: string[];
+};
+
+type EditableDraft = {
+  name: string;
+  email: string;
+  phone: string;
+  location: string;
+  headline: string;
+  summary: string;
+  work_experience: WorkExperience[];
+  education: Education[];
+  technical_skills: string[];
+  nontechnical_skills: string[];
+  languages: Language[];
+  evidence: DraftEvidence[];
+  warnings: string[];
+  file_name?: string;
 };
 
 function messageFrom(value: unknown): string {
@@ -52,14 +133,60 @@ function messageFrom(value: unknown): string {
   return "La operación no pudo completarse.";
 }
 
+function toEditableDraft(draft: ProfileDraftResponse): EditableDraft {
+  return {
+    name: draft.name ?? "",
+    email: draft.email ?? "",
+    phone: draft.phone ?? "",
+    location: draft.location ?? "",
+    headline: draft.headline ?? "",
+    summary: draft.summary ?? "",
+    work_experience: draft.work_experience,
+    education: draft.education,
+    technical_skills: draft.technical_skills,
+    nontechnical_skills: draft.nontechnical_skills,
+    languages: draft.languages,
+    evidence: draft.evidence,
+    warnings: draft.warnings,
+    file_name: draft.file_name,
+  };
+}
+
+function emptyDraft(): EditableDraft {
+  return {
+    name: "",
+    email: "",
+    phone: "",
+    location: "",
+    headline: "",
+    summary: "",
+    work_experience: [],
+    education: [],
+    technical_skills: [],
+    nontechnical_skills: [],
+    languages: [],
+    evidence: [],
+    warnings: [],
+  };
+}
+
+function splitList(value: string): string[] {
+  return value
+    .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
+
 export default function Home() {
   const [token, setToken] = useState("");
   const [system, setSystem] = useState<SystemStatus | null>(null);
   const [profile, setProfile] = useState<Profile | null>(null);
   const [resumes, setResumes] = useState<Resume[]>([]);
-  const [facts, setFacts] = useState<Fact[]>([]);
   const [preferences, setPreferences] = useState<Preferences | null>(null);
+  const [setupActive, setSetupActive] = useState(true);
   const [step, setStep] = useState(0);
+  const [draft, setDraft] = useState<EditableDraft | null>(null);
+  const [pendingResume, setPendingResume] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
@@ -72,21 +199,23 @@ export default function Home() {
     const response = await localFetch(path, { ...init, headers });
     if (!response.ok) {
       let payload: unknown = null;
-      try { payload = await response.json(); } catch { /* status code is sufficient */ }
+      try {
+        payload = await response.json();
+      } catch {
+        /* HTTP status remains explicit. */
+      }
       throw new Error(`${messageFrom(payload)} (HTTP ${response.status})`);
     }
     if (response.status === 204) return undefined as T;
     return response.json() as Promise<T>;
   }
 
-  async function refreshProfileData(profileId: string, session = token) {
-    const [loadedResumes, loadedFacts, loadedPreferences] = await Promise.all([
+  async function loadProfileData(profileId: string, session = token) {
+    const [loadedResumes, loadedPreferences] = await Promise.all([
       request<Resume[]>(`/api/v1/profiles/${profileId}/resumes`, {}, session),
-      request<Fact[]>(`/api/v1/profiles/${profileId}/facts`, {}, session),
       request<Preferences>(`/api/v1/profiles/${profileId}/preferences`, {}, session),
     ]);
     setResumes(loadedResumes);
-    setFacts(loadedFacts);
     setPreferences(loadedPreferences);
   }
 
@@ -102,13 +231,14 @@ export default function Home() {
         const profiles = await request<Profile[]>("/api/v1/profiles", {}, sessionToken);
         if (profiles[0]) {
           setProfile(profiles[0]);
-          await refreshProfileData(profiles[0].id, sessionToken);
+          setSetupActive(false);
+          await loadProfileData(profiles[0].id, sessionToken);
         }
       } catch (reason) {
         setError(reason instanceof Error ? reason.message : "Backend local no disponible.");
       }
     })();
-    // Bootstrap only; subsequent calls use the in-memory session.
+    // Initial local bootstrap only.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -120,113 +250,114 @@ export default function Home() {
   }
 
   async function run(action: () => Promise<void>) {
-    setBusy(true); setError(""); setNotice("");
-    try { await action(); }
-    catch (reason) { setError(reason instanceof Error ? reason.message : "Error inesperado."); }
-    finally { setBusy(false); }
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      await action();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Error inesperado.");
+    } finally {
+      setBusy(false);
+    }
   }
 
-  async function saveProfile(event: FormEvent<HTMLFormElement>) {
+  async function analyzeResume(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    const list = (name: string) => String(form.get(name) ?? "").split(",").map((item) => item.trim()).filter(Boolean);
-    const payload = {
-      name: String(form.get("name") ?? ""), email: String(form.get("email") ?? ""),
-      phone: String(form.get("phone") ?? "") || null, location: String(form.get("location") ?? "") || null,
-      headline: String(form.get("headline") ?? "") || null, summary: String(form.get("summary") ?? "") || null,
-      technical_skills: list("technical_skills"), nontechnical_skills: list("nontechnical_skills"),
-    };
-    await run(async () => {
-      const wasNew = !profile;
-      const saved = await request<Profile>(profile ? `/api/v1/profiles/${profile.id}` : "/api/v1/profiles", {
-        method: profile ? "PATCH" : "POST", body: JSON.stringify(payload),
-      });
-      setProfile(saved);
-      if (wasNew) goTo(1);
-      setNotice("Perfil cifrado guardado localmente.");
-    });
-  }
-
-  async function importResume(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!profile) return;
     const form = new FormData(event.currentTarget);
     const file = form.get("document");
-    if (!(file instanceof File) || file.size === 0) { setError("Selecciona un PDF o DOCX válido."); return; }
+    if (!(file instanceof File) || file.size === 0) {
+      setError("Selecciona un PDF o DOCX válido.");
+      return;
+    }
+
     await run(async () => {
-      const body = new FormData(); body.set("document", file);
-      await request<Resume>(`/api/v1/profiles/${profile.id}/resumes/import`, { method: "POST", body });
-      await refreshProfileData(profile.id);
-      setNotice("Currículum validado y almacenado dentro de SQLCipher.");
-      event.currentTarget.reset();
+      const body = new FormData();
+      body.set("document", file);
+      const response = await request<ProfileDraftResponse>(
+        "/api/v1/profile-drafts/from-resume",
+        { method: "POST", body },
+      );
+      setPendingResume(file);
+      setDraft(toEditableDraft(response));
+      goTo(1);
+      setNotice("JOBN preparó un borrador local. Revísalo antes de guardar nada.");
     });
   }
 
-  async function extract(resume: Resume, useAi: boolean) {
-    if (!profile) return;
-    await run(async () => {
-      await request<Fact[]>(`/api/v1/resumes/${resume.id}/extract`, { method: "POST", body: JSON.stringify({ use_ai: useAi }) });
-      await refreshProfileData(profile.id);
-      goTo(2);
-      setNotice("Extracción terminada. Revisa cada hecho antes de confirmarlo.");
+  function startManualProfile() {
+    setPendingResume(null);
+    setDraft(emptyDraft());
+    goTo(1);
+    setNotice("Modo manual. Solo guardaremos lo que confirmes.");
+  }
+
+  function updateDraftField(field: keyof Pick<
+    EditableDraft,
+    "name" | "email" | "phone" | "location" | "headline" | "summary"
+  >, value: string) {
+    setDraft((current) => current ? { ...current, [field]: value } : current);
+  }
+
+  function updateWork(index: number, patch: Partial<WorkExperience>) {
+    setDraft((current) => {
+      if (!current) return current;
+      const next = [...current.work_experience];
+      next[index] = { ...next[index], ...patch };
+      return { ...current, work_experience: next };
     });
   }
 
-  async function activateResume(resumeId: string) {
-    if (!profile) return;
-    await run(async () => {
-      await request(`/api/v1/resumes/${resumeId}/activate`, { method: "POST" });
-      await refreshProfileData(profile.id); setNotice("Currículum maestro activado.");
+  function updateEducation(index: number, patch: Partial<Education>) {
+    setDraft((current) => {
+      if (!current) return current;
+      const next = [...current.education];
+      next[index] = { ...next[index], ...patch };
+      return { ...current, education: next };
     });
   }
 
-  async function deleteResume(resumeId: string) {
-    if (!profile || !window.confirm("¿Eliminar este currículum almacenado por JOBN?")) return;
-    await run(async () => {
-      await request(`/api/v1/resumes/${resumeId}`, { method: "DELETE", headers: { "X-JOBN-Confirm": "delete-resume" } });
-      await refreshProfileData(profile.id); setNotice("Currículum eliminado de JOBN.");
-    });
-  }
-
-  async function createManualFact(event: FormEvent<HTMLFormElement>) {
+  async function confirmDraft(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!profile) return;
-    const form = new FormData(event.currentTarget);
-    await run(async () => {
-      await request(`/api/v1/profiles/${profile.id}/facts`, { method: "POST", body: JSON.stringify({
-        fact_type: String(form.get("fact_type")), value: { text: String(form.get("value")) }, source_locator: "manual",
-      }) });
-      await refreshProfileData(profile.id); setNotice("Hecho añadido como pendiente de revisión.");
-      event.currentTarget.reset();
-    });
-  }
+    if (!draft) return;
 
-  async function setFactState(factId: string, action: "confirm" | "reject") {
-    if (!profile) return;
     await run(async () => {
-      await request(`/api/v1/facts/${factId}/${action}`, { method: "POST" });
-      await refreshProfileData(profile.id); setNotice(action === "confirm" ? "Hecho confirmado." : "Hecho rechazado.");
-    });
-  }
-
-  async function editFact(event: FormEvent<HTMLFormElement>, factId: string) {
-    event.preventDefault();
-    if (!profile) return;
-    const form = new FormData(event.currentTarget);
-    try {
-      const value = JSON.parse(String(form.get("value"))) as Record<string, unknown>;
-      await run(async () => {
-        await request(`/api/v1/facts/${factId}`, { method: "PATCH", body: JSON.stringify({ value }) });
-        await refreshProfileData(profile.id); setNotice("Hecho corregido y devuelto a revisión pendiente.");
+      const created = await request<Profile>("/api/v1/profiles", {
+        method: "POST",
+        body: JSON.stringify({
+          name: draft.name,
+          email: draft.email,
+          phone: draft.phone || null,
+          location: draft.location || null,
+          headline: draft.headline || null,
+          summary: draft.summary || null,
+          work_experience: draft.work_experience,
+          education: draft.education,
+          technical_skills: draft.technical_skills,
+          nontechnical_skills: draft.nontechnical_skills,
+          languages: draft.languages,
+        }),
       });
-    } catch { setError("La corrección debe ser un objeto JSON válido."); }
-  }
 
-  async function deleteFact(factId: string) {
-    if (!profile || !window.confirm("¿Eliminar este hecho profesional?")) return;
-    await run(async () => {
-      await request(`/api/v1/facts/${factId}`, { method: "DELETE", headers: { "X-JOBN-Confirm": "delete-fact" } });
-      await refreshProfileData(profile.id); setNotice("Hecho eliminado.");
+      let importedResume: Resume | null = null;
+      if (pendingResume) {
+        const body = new FormData();
+        body.set("document", pendingResume);
+        importedResume = await request<Resume>(
+          `/api/v1/profiles/${created.id}/resumes/import`,
+          { method: "POST", body },
+        );
+      }
+
+      setProfile(created);
+      setResumes(importedResume ? [importedResume] : []);
+      setPreferences(await request<Preferences>(`/api/v1/profiles/${created.id}/preferences`));
+      goTo(2);
+      setNotice(
+        importedResume
+          ? "Perfil confirmado y CV guardado cifrado localmente."
+          : "Perfil manual guardado cifrado localmente.",
+      );
     });
   }
 
@@ -234,19 +365,79 @@ export default function Home() {
     event.preventDefault();
     if (!profile) return;
     const form = new FormData(event.currentTarget);
-    const list = (name: string) => String(form.get(name) ?? "").split(",").map((item) => item.trim()).filter(Boolean);
+
     await run(async () => {
-      const saved = await request<Preferences>(`/api/v1/profiles/${profile.id}/preferences`, { method: "PUT", body: JSON.stringify({
-        desired_roles: list("desired_roles"), industries: list("industries"), countries: list("countries"),
-        cities: list("cities"), workplace_modes: form.getAll("workplace_modes"), employment_types: form.getAll("employment_types"),
-        working_hours: String(form.get("working_hours") ?? "") || null, experience_level: String(form.get("experience_level") ?? "") || null,
-        minimum_salary: form.get("minimum_salary") ? Number(form.get("minimum_salary")) : null,
-        currency: String(form.get("currency") ?? "").toUpperCase() || null, languages: list("languages"),
-        availability: String(form.get("availability") ?? "") || null, conventional_jobs: form.has("conventional_jobs"),
-        web3_jobs: form.has("web3_jobs"), freelance: form.has("freelance"), excluded_employers: list("excluded_employers"),
-        excluded_industries: list("excluded_industries"), mandatory_requirements: list("mandatory_requirements"),
-      }) });
-      setPreferences(saved); setNotice("Preferencias guardadas en el almacenamiento cifrado.");
+      const saved = await request<Preferences>(`/api/v1/profiles/${profile.id}/preferences`, {
+        method: "PUT",
+        body: JSON.stringify({
+          desired_roles: splitList(String(form.get("desired_roles") ?? "")),
+          industries: [],
+          countries: splitList(String(form.get("countries") ?? "")),
+          cities: splitList(String(form.get("cities") ?? "")),
+          workplace_modes: form.getAll("workplace_modes"),
+          employment_types: [],
+          working_hours: null,
+          experience_level: null,
+          minimum_salary: form.get("minimum_salary") ? Number(form.get("minimum_salary")) : null,
+          currency: String(form.get("currency") ?? "").toUpperCase() || null,
+          languages: [],
+          availability: null,
+          conventional_jobs: true,
+          web3_jobs: false,
+          freelance: false,
+          excluded_employers: splitList(String(form.get("excluded_employers") ?? "")),
+          excluded_industries: [],
+          mandatory_requirements: [],
+        }),
+      });
+      setPreferences(saved);
+      setSetupActive(false);
+      setNotice("Configuración lista. Ya puedes buscar empleos y calcular coincidencias.");
+    });
+  }
+
+  async function saveExistingProfile(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!profile) return;
+    const form = new FormData(event.currentTarget);
+    await run(async () => {
+      const updated = await request<Profile>(`/api/v1/profiles/${profile.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          name: String(form.get("name") ?? ""),
+          email: String(form.get("email") ?? ""),
+          phone: String(form.get("phone") ?? "") || null,
+          location: String(form.get("location") ?? "") || null,
+          headline: String(form.get("headline") ?? "") || null,
+          summary: String(form.get("summary") ?? "") || null,
+          technical_skills: splitList(String(form.get("technical_skills") ?? "")),
+          nontechnical_skills: splitList(String(form.get("nontechnical_skills") ?? "")),
+        }),
+      });
+      setProfile(updated);
+      setNotice("Perfil actualizado.");
+    });
+  }
+
+  async function importAdditionalResume(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!profile) return;
+    const form = new FormData(event.currentTarget);
+    const file = form.get("document");
+    if (!(file instanceof File) || file.size === 0) {
+      setError("Selecciona un PDF o DOCX válido.");
+      return;
+    }
+    await run(async () => {
+      const body = new FormData();
+      body.set("document", file);
+      await request<Resume>(`/api/v1/profiles/${profile.id}/resumes/import`, {
+        method: "POST",
+        body,
+      });
+      await loadProfileData(profile.id);
+      event.currentTarget.reset();
+      setNotice("Currículum guardado cifrado localmente.");
     });
   }
 
@@ -254,84 +445,572 @@ export default function Home() {
     if (!profile) return;
     await run(async () => {
       const data = await request<Record<string, unknown>>(`/api/v1/profiles/${profile.id}/export`);
-      const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }));
-      const link = document.createElement("a"); link.href = url; link.download = "jobn-profile-export.json"; link.click();
-      URL.revokeObjectURL(url); setNotice("Exportación en texto plano descargada. Guárdala con cuidado.");
+      const url = URL.createObjectURL(
+        new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }),
+      );
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "jobn-profile-export.json";
+      link.click();
+      URL.revokeObjectURL(url);
+      setNotice("Exportación en texto plano descargada. Guárdala con cuidado.");
     });
   }
 
   async function deleteProfile() {
     if (!profile || !window.confirm("¿Eliminar definitivamente el perfil y todos sus datos?")) return;
     await run(async () => {
-      await request(`/api/v1/profiles/${profile.id}`, { method: "DELETE", headers: { "X-JOBN-Confirm": "delete-profile" } });
-      setProfile(null); setResumes([]); setFacts([]); setPreferences(null); goTo(0); setNotice("Perfil y datos asociados eliminados.");
+      await request(`/api/v1/profiles/${profile.id}`, {
+        method: "DELETE",
+        headers: { "X-JOBN-Confirm": "delete-profile" },
+      });
+      setProfile(null);
+      setResumes([]);
+      setPreferences(null);
+      setDraft(null);
+      setPendingResume(null);
+      setSetupActive(true);
+      goTo(0);
+      setNotice("Perfil y datos asociados eliminados.");
     });
   }
 
   async function toggleStorage() {
     const isUnlocked = system?.storage.unlocked ?? false;
     await run(async () => {
-      const state = await request<{ unlocked: boolean }>(`/api/v1/storage/${isUnlocked ? "lock" : "unlock"}`, { method: "POST" });
+      const state = await request<{ unlocked: boolean }>(
+        `/api/v1/storage/${isUnlocked ? "lock" : "unlock"}`,
+        { method: "POST" },
+      );
       if (!state.unlocked) {
-        setSystem((current) => current ? { ...current, storage: { ...current.storage, unlocked: false } } : current);
-        setProfile(null); setResumes([]); setFacts([]); setPreferences(null); goTo(0);
+        setSystem((current) =>
+          current ? { ...current, storage: { ...current.storage, unlocked: false } } : current,
+        );
+        setProfile(null);
+        setResumes([]);
+        setPreferences(null);
       } else {
         const refreshedStatus = await request<SystemStatus>("/api/status");
         setSystem(refreshedStatus);
         const profiles = await request<Profile[]>("/api/v1/profiles");
-        if (profiles[0]) { setProfile(profiles[0]); await refreshProfileData(profiles[0].id); }
+        if (profiles[0]) {
+          setProfile(profiles[0]);
+          setSetupActive(false);
+          await loadProfileData(profiles[0].id);
+        } else {
+          setSetupActive(true);
+          goTo(0);
+        }
       }
       setNotice(state.unlocked ? "Almacenamiento desbloqueado." : "Almacenamiento bloqueado.");
     });
   }
 
-  return <>
-    <a className="skip-link" href="#main-heading">Saltar al contenido</a>
-    <header className="site-header"><Link className="brand" href="/"><span className="brand-mark" aria-hidden="true">J</span> JOBN</Link><nav aria-label="Principal"><Link href="/jobs">Empleos</Link><Link href="/matches">Coincidencias</Link></nav><div className="privacy-pill"><span aria-hidden="true">●</span> Local y cifrado</div></header>
-    <main className="shell">
-      <aside className="system-card" aria-labelledby="system-title">
-        <div><p className="eyebrow">AI Career Agent</p><h1 id="main-heading" tabIndex={-1}>Tu carrera, bajo tu control.</h1><p className="lede">Crea una fuente profesional verificable. Tus datos permanecen en este equipo.</p></div>
-        <section><h2 id="system-title">Estado local</h2>{!system && !error && <progress aria-label="Conectando con el backend local" />}{system && <><dl className="status-list">
-          <div><dt>Backend</dt><dd data-state="ok">Disponible</dd></div>
-          <div><dt>SQLCipher</dt><dd data-state={system.storage.unlocked ? "ok" : "warn"}>{system.storage.unlocked ? "Desbloqueado" : "Bloqueado"}</dd></div>
-          <div><dt>Ollama</dt><dd data-state={system.ollama.available ? "ok" : "warn"}>{system.ollama.available ? "Disponible" : "No disponible"}</dd></div>
-          <div><dt>RAM libre</dt><dd>{system.hardware.ram_available_gib} / {system.hardware.ram_total_gib} GiB</dd></div>
-        </dl><button type="button" onClick={() => void toggleStorage()} disabled={busy}>{system.storage.unlocked ? "Bloquear SQLCipher" : "Desbloquear SQLCipher"}</button></>}</section>
-        <p className="privacy-note"><strong>Privacidad por diseño.</strong> No se envía información profesional a servicios de IA comerciales.</p>
-      </aside>
-      <div className="workspace">
-        <nav aria-label="Progreso de configuración"><ol className="steps" role="list">{steps.map((label, index) => <li key={label} className={index === step ? "active" : index < step ? "done" : ""} aria-current={index === step ? "step" : undefined}><button type="button" onClick={() => goTo(index)} disabled={index > 0 && !profile}><span>{index < step ? "✓" : index + 1}</span>{label}</button></li>)}</ol></nav>
-        <label className="progress-label" htmlFor="setup-progress">Configuración: paso {step + 1} de {steps.length}</label><progress id="setup-progress" max={steps.length} value={step + 1} />
-        <div className="announcer" role="status" aria-live="polite">{notice}</div>
-        {error && <div className="error-banner" role="alert"><strong>No se pudo continuar.</strong> {error}</div>}
-        {busy && <progress className="busy-progress" aria-label="Procesando solicitud local" />}
+  const evidenceFields = new Set(draft?.evidence.map((item) => item.field) ?? []);
+  const storageLocked = system ? !system.storage.unlocked : false;
 
-        <section className="panel" hidden={step !== 0}><p className="step-kicker">Paso 1</p><h2 ref={step === 0 ? headingRef : undefined} tabIndex={-1}>Perfil profesional</h2><p>Introduce solo los datos que quieras conservar en tu base cifrada.</p>
-          <form key={profile?.id ?? "new-profile"} action="/api/v1/profiles" method="post" aria-labelledby="profile-form-title" onSubmit={saveProfile}><h3 id="profile-form-title">Datos esenciales</h3>
-            <div className="field-grid"><div className="field"><label htmlFor="name">Nombre completo <span aria-hidden="true">*</span></label><input id="name" name="name" required maxLength={200} autoComplete="name" defaultValue={profile?.name} /></div><div className="field"><label htmlFor="email">Correo profesional <span aria-hidden="true">*</span></label><input id="email" name="email" type="email" required autoComplete="email" spellCheck={false} defaultValue={profile?.email} /></div><div className="field"><label htmlFor="phone">Teléfono</label><input id="phone" name="phone" type="tel" autoComplete="tel" maxLength={50} defaultValue={profile?.phone ?? ""} /></div><div className="field"><label htmlFor="location">Ubicación</label><input id="location" name="location" autoComplete="address-level2" maxLength={200} defaultValue={profile?.location ?? ""} /></div></div>
-            <div className="field"><label htmlFor="headline">Titular profesional</label><input id="headline" name="headline" maxLength={300} defaultValue={profile?.headline ?? ""} /></div><div className="field"><label htmlFor="summary">Resumen</label><textarea id="summary" name="summary" maxLength={10000} rows={5} defaultValue={profile?.summary ?? ""} /></div>
-            <div className="field"><label htmlFor="technical_skills">Habilidades técnicas</label><span id="technical-help" className="hint">Separadas por comas.</span><input id="technical_skills" name="technical_skills" aria-describedby="technical-help" defaultValue={profile?.technical_skills.join(", ")} /></div><div className="field"><label htmlFor="nontechnical_skills">Otras habilidades</label><span id="nontechnical-help" className="hint">Separadas por comas.</span><input id="nontechnical_skills" name="nontechnical_skills" aria-describedby="nontechnical-help" defaultValue={profile?.nontechnical_skills.join(", ")} /></div>
-            <button className="primary" type="submit" disabled={busy}>{profile ? "Guardar cambios" : "Crear perfil cifrado"}</button></form>
-        </section>
+  return (
+    <>
+      <a className="skip-link" href="#main-heading">Saltar al contenido</a>
+      <header className="site-header">
+        <Link className="brand" href="/">
+          <span className="brand-mark" aria-hidden="true">J</span> JOBN
+        </Link>
+        <nav aria-label="Principal">
+          <Link href="/jobs">Empleos</Link>
+          <Link href="/matches">Coincidencias</Link>
+        </nav>
+        <div className="privacy-pill"><span aria-hidden="true">●</span> Local y cifrado</div>
+      </header>
 
-        <section className="panel" hidden={step !== 1}><p className="step-kicker">Paso 2</p><h2 ref={step === 1 ? headingRef : undefined} tabIndex={-1}>Currículum maestro</h2><p>Se valida el contenido real del archivo. Límite: 10 MB; formatos PDF y DOCX.</p>
-          <form action="/api/v1/resumes/import" method="post" encType="multipart/form-data" aria-labelledby="resume-form-title" onSubmit={importResume}><h3 id="resume-form-title">Importar documento</h3><div className="file-field"><label htmlFor="document">Selecciona tu currículum <span aria-hidden="true">*</span></label><input id="document" name="document" type="file" required accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document" /></div><button className="primary" type="submit" disabled={busy}>Importar y cifrar</button></form>
-          <div className="item-list">{resumes.map((resume) => <article className="item resume-item" key={resume.id}><div><h3>{resume.file_name}</h3><p>{resume.extractable ? "Texto extraíble" : "Sin texto extraíble"} · {resume.is_active ? "Activo" : "Inactivo"}</p>{resume.extractable && <details><summary>Revisar texto extraído</summary><pre>{resume.extracted_text}</pre></details>}</div><div className="button-row"><button type="button" onClick={() => void extract(resume, false)} disabled={busy || !resume.extractable}>Extraer básico</button><button type="button" onClick={() => void extract(resume, true)} disabled={busy || !resume.extractable}>Extraer con Ollama</button><button type="button" onClick={() => void activateResume(resume.id)} disabled={busy || resume.is_active}>Activar</button><button className="danger-subtle" type="button" onClick={() => void deleteResume(resume.id)} disabled={busy}>Eliminar</button></div></article>)}{resumes.length === 0 && <p className="empty">Aún no hay currículums importados.</p>}</div>
-        </section>
+      <main className="shell">
+        <aside className="system-card" aria-labelledby="system-title">
+          <div>
+            <p className="eyebrow">AI Career Agent</p>
+            <h1 id="main-heading" tabIndex={-1}>Tu carrera, bajo tu control.</h1>
+            <p className="lede">
+              JOBN hace el trabajo pesado. Tú revisas los datos y tomas las decisiones.
+            </p>
+          </div>
+          <section>
+            <h2 id="system-title">Estado local</h2>
+            {!system && !error && <progress aria-label="Conectando con el backend local" />}
+            {system && (
+              <>
+                <dl className="status-list">
+                  <div><dt>Motor local</dt><dd data-state="ok">Disponible</dd></div>
+                  <div>
+                    <dt>Datos cifrados</dt>
+                    <dd data-state={system.storage.unlocked ? "ok" : "warn"}>
+                      {system.storage.unlocked ? "Desbloqueados" : "Bloqueados"}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>IA local</dt>
+                    <dd data-state={system.ollama.available ? "ok" : "warn"}>
+                      {system.ollama.available ? "Disponible" : "Opcional · no disponible"}
+                    </dd>
+                  </div>
+                </dl>
+                <button type="button" onClick={() => void toggleStorage()} disabled={busy}>
+                  {system.storage.unlocked ? "Bloquear datos locales" : "Desbloquear datos locales"}
+                </button>
+              </>
+            )}
+          </section>
+          <p className="privacy-note">
+            <strong>Privacidad por diseño.</strong> El CV se analiza en tu equipo antes de que
+            confirmes qué guardar.
+          </p>
+        </aside>
 
-        <section className="panel" hidden={step !== 2}><p className="step-kicker">Paso 3</p><h2 ref={step === 2 ? headingRef : undefined} tabIndex={-1}>Hechos profesionales</h2><p>Nada se confirma automáticamente. Comprueba la evidencia antes de aceptar cada dato.</p>
-          <form action="/api/v1/facts" method="post" aria-labelledby="manual-fact-title" onSubmit={createManualFact}><h3 id="manual-fact-title">Añadir un hecho manual</h3><div className="field-grid"><div className="field"><label htmlFor="fact_type">Tipo <span aria-hidden="true">*</span></label><input id="fact_type" name="fact_type" required maxLength={100} /></div><div className="field"><label htmlFor="fact_value">Contenido <span aria-hidden="true">*</span></label><input id="fact_value" name="value" required /></div></div><button type="submit" disabled={busy}>Añadir para revisión</button></form>
-          <div className="item-list">{facts.map((fact) => <article className="fact" key={fact.id}><header><h3>{fact.fact_type}</h3><span className={`badge ${fact.review_state}`}>{fact.review_state}</span></header>{fact.source_excerpt && <blockquote>“{fact.source_excerpt}”</blockquote>}<p className="meta">Origen: {fact.extraction_method}{fact.source_locator ? ` · ${fact.source_locator}` : ""}</p><form className="fact-edit" action={`/api/v1/facts/${fact.id}`} method="post" onSubmit={(event) => void editFact(event, fact.id)}><label htmlFor={`fact-${fact.id}`}>Valor estructurado (JSON)</label><textarea id={`fact-${fact.id}`} name="value" rows={3} defaultValue={JSON.stringify(fact.value, null, 2)} /><button type="submit" disabled={busy}>Guardar corrección</button></form><div className="button-row"><button type="button" onClick={() => void setFactState(fact.id, "confirm")} disabled={busy}>Confirmar</button><button className="danger-subtle" type="button" onClick={() => void setFactState(fact.id, "reject")} disabled={busy}>Rechazar</button><button className="danger-subtle" type="button" onClick={() => void deleteFact(fact.id)} disabled={busy}>Eliminar</button></div></article>)}{facts.length === 0 && <p className="empty">No hay hechos. Extrae uno desde un currículum o añádelo manualmente.</p>}</div>
-        </section>
+        <div className="workspace">
+          <div className="announcer" role="status" aria-live="polite">{notice}</div>
+          {error && (
+            <div className="error-banner" role="alert">
+              <strong>No se pudo continuar.</strong> {error}
+            </div>
+          )}
+          {busy && <progress className="busy-progress" aria-label="Procesando solicitud local" />}
 
-        <section className="panel" hidden={step !== 3}><p className="step-kicker">Paso 4</p><h2 ref={step === 3 ? headingRef : undefined} tabIndex={-1}>Preferencias y privacidad</h2>
-          <form key={profile ? `${profile.id}-${preferences?.desired_roles.join("|")}` : "preferences"} action="/api/v1/preferences" method="post" aria-labelledby="preferences-title" onSubmit={savePreferences}><h3 id="preferences-title">Objetivos de búsqueda</h3><div className="field"><label htmlFor="desired_roles">Roles deseados</label><span id="roles-help" className="hint">Usa comas para separar varios valores.</span><input id="desired_roles" name="desired_roles" aria-describedby="roles-help" defaultValue={preferences?.desired_roles.join(", ")} /></div><div className="field-grid"><div className="field"><label htmlFor="industries">Industrias</label><input id="industries" name="industries" defaultValue={preferences?.industries.join(", ")} /></div><div className="field"><label htmlFor="countries">Países</label><input id="countries" name="countries" autoComplete="country-name" defaultValue={preferences?.countries.join(", ")} /></div><div className="field"><label htmlFor="cities">Ciudades</label><input id="cities" name="cities" defaultValue={preferences?.cities.join(", ")} /></div><div className="field"><label htmlFor="languages">Idiomas de trabajo</label><input id="languages" name="languages" defaultValue={preferences?.languages.join(", ")} /></div><div className="field"><label htmlFor="working_hours">Horario preferido</label><input id="working_hours" name="working_hours" defaultValue={preferences?.working_hours ?? ""} /></div><div className="field"><label htmlFor="experience_level">Nivel de experiencia</label><input id="experience_level" name="experience_level" defaultValue={preferences?.experience_level ?? ""} /></div><div className="field"><label htmlFor="minimum_salary">Salario mínimo opcional</label><input id="minimum_salary" name="minimum_salary" type="number" min="0" inputMode="numeric" defaultValue={preferences?.minimum_salary ?? ""} /></div><div className="field"><label htmlFor="currency">Moneda (3 letras)</label><input id="currency" name="currency" maxLength={3} pattern="[A-Za-z]{3}" autoCapitalize="characters" defaultValue={preferences?.currency ?? ""} /></div><div className="field"><label htmlFor="availability">Disponibilidad</label><input id="availability" name="availability" defaultValue={preferences?.availability ?? ""} /></div></div>
-            <fieldset><legend>Modalidad</legend><div className="checks">{[["remote", "Remoto"], ["hybrid", "Híbrido"], ["onsite", "Presencial"]].map(([value, label]) => <label key={value}><input type="checkbox" name="workplace_modes" value={value} defaultChecked={preferences?.workplace_modes.includes(value)} /> {label}</label>)}</div></fieldset><fieldset><legend>Tipo de empleo</legend><div className="checks">{[["full_time", "Jornada completa"], ["part_time", "Media jornada"], ["contract", "Contrato"], ["freelance", "Freelance"], ["internship", "Prácticas"]].map(([value, label]) => <label key={value}><input type="checkbox" name="employment_types" value={value} defaultChecked={preferences?.employment_types.includes(value)} /> {label}</label>)}</div></fieldset><fieldset><legend>Ámbitos</legend><div className="checks"><label><input type="checkbox" name="conventional_jobs" defaultChecked={preferences?.conventional_jobs ?? true} /> Empleo convencional</label><label><input type="checkbox" name="web3_jobs" defaultChecked={preferences?.web3_jobs} /> Web3</label><label><input type="checkbox" name="freelance" defaultChecked={preferences?.freelance} /> Freelance</label></div></fieldset>
-            <div className="field"><label htmlFor="excluded_employers">Empleadores excluidos</label><input id="excluded_employers" name="excluded_employers" defaultValue={preferences?.excluded_employers.join(", ")} /></div><div className="field"><label htmlFor="excluded_industries">Industrias excluidas</label><input id="excluded_industries" name="excluded_industries" defaultValue={preferences?.excluded_industries.join(", ")} /></div><div className="field"><label htmlFor="mandatory_requirements">Requisitos obligatorios</label><input id="mandatory_requirements" name="mandatory_requirements" defaultValue={preferences?.mandatory_requirements.join(", ")} /></div><button className="primary" type="submit" disabled={busy}>Guardar preferencias</button></form>
-          <section className="privacy-actions" aria-labelledby="privacy-actions-title"><h3 id="privacy-actions-title">Control de tus datos</h3><p>La exportación contiene datos personales en texto plano. Elimínala o cífrala después de usarla.</p><div className="button-row"><button type="button" onClick={() => void exportProfile()} disabled={busy || !profile}>Exportar JSON</button><button type="button" onClick={() => void toggleStorage()} disabled={busy || !system}>{system?.storage.unlocked ? "Bloquear almacenamiento" : "Desbloquear almacenamiento"}</button><button className="danger" type="button" onClick={() => void deleteProfile()} disabled={busy || !profile}>Eliminar perfil</button></div></section>
-        </section>
-        <div className="wizard-actions"><button type="button" onClick={() => goTo(Math.max(0, step - 1))} disabled={step === 0}>Anterior</button><button className="primary" type="button" onClick={() => goTo(Math.min(steps.length - 1, step + 1))} disabled={!profile || step === steps.length - 1}>Siguiente</button></div>
-      </div>
-    </main>
-  </>;
+          {storageLocked && (
+            <section className="panel">
+              <p className="step-kicker">Espacio local protegido</p>
+              <h2>Desbloquea tus datos para continuar</h2>
+              <p>JOBN no puede leer tu perfil ni tus documentos mientras el almacenamiento está bloqueado.</p>
+              <button className="primary" type="button" onClick={() => void toggleStorage()} disabled={busy}>
+                Desbloquear datos locales
+              </button>
+            </section>
+          )}
+
+          {!storageLocked && setupActive && (
+            <>
+              <nav aria-label="Progreso de configuración">
+                <ol className="steps" role="list">
+                  {onboardingSteps.map((label, index) => (
+                    <li
+                      key={label}
+                      className={index === step ? "active" : index < step ? "done" : ""}
+                      aria-current={index === step ? "step" : undefined}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => index < step && goTo(index)}
+                        disabled={index > step || (index === 1 && !draft)}
+                      >
+                        <span>{index < step ? "✓" : index + 1}</span>{label}
+                      </button>
+                    </li>
+                  ))}
+                </ol>
+              </nav>
+              <label className="progress-label" htmlFor="setup-progress">
+                Configuración: paso {step + 1} de {onboardingSteps.length}
+              </label>
+              <progress id="setup-progress" max={onboardingSteps.length} value={step + 1} />
+
+              <section className="panel" hidden={step !== 0}>
+                <p className="step-kicker">Paso 1 · Empieza con lo que ya tienes</p>
+                <h2 ref={step === 0 ? headingRef : undefined} tabIndex={-1}>
+                  Sube tu CV. JOBN rellena el resto.
+                </h2>
+                <p>
+                  PDF o DOCX, máximo 10 MB. Primero lo analizamos localmente; no creamos ningún
+                  perfil hasta que revises el borrador.
+                </p>
+                <form
+                  action="/api/v1/profile-drafts/from-resume"
+                  method="post"
+                  encType="multipart/form-data"
+                  onSubmit={analyzeResume}
+                >
+                  <div className="file-field">
+                    <label htmlFor="cv-first-document">Tu currículum</label>
+                    <input
+                      id="cv-first-document"
+                      name="document"
+                      type="file"
+                      required
+                      accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                    />
+                  </div>
+                  <button className="primary" type="submit" disabled={busy}>
+                    Analizar mi CV
+                  </button>
+                </form>
+                <div className="button-row">
+                  <button type="button" onClick={startManualProfile} disabled={busy}>
+                    No tengo CV · Rellenar manualmente
+                  </button>
+                </div>
+              </section>
+
+              <section className="panel" hidden={step !== 1 || !draft}>
+                {draft && (
+                  <>
+                    <p className="step-kicker">Paso 2 · Revisión humana</p>
+                    <h2 ref={step === 1 ? headingRef : undefined} tabIndex={-1}>
+                      Esto es lo que JOBN entendió de tu perfil
+                    </h2>
+                    <p>
+                      Corrige cualquier dato antes de guardarlo. Los campos marcados como
+                      “Detectado del CV” tienen evidencia directa en el archivo.
+                    </p>
+                    {draft.file_name && <p className="meta">Archivo analizado: {draft.file_name}</p>}
+                    {draft.warnings.length > 0 && (
+                      <ul className="item-list">
+                        {draft.warnings.map((warning) => <li key={warning}>{warning}</li>)}
+                      </ul>
+                    )}
+
+                    <form onSubmit={confirmDraft}>
+                      <div className="field-grid">
+                        <div className="field">
+                          <label htmlFor="draft-name">Nombre completo *</label>
+                          {evidenceFields.has("name") && <span className="hint">Detectado del CV</span>}
+                          <input
+                            id="draft-name"
+                            required
+                            value={draft.name}
+                            onChange={(event) => updateDraftField("name", event.target.value)}
+                            autoComplete="name"
+                          />
+                        </div>
+                        <div className="field">
+                          <label htmlFor="draft-email">Correo profesional *</label>
+                          {evidenceFields.has("email") && <span className="hint">Detectado del CV</span>}
+                          <input
+                            id="draft-email"
+                            type="email"
+                            required
+                            value={draft.email}
+                            onChange={(event) => updateDraftField("email", event.target.value)}
+                            autoComplete="email"
+                          />
+                        </div>
+                        <div className="field">
+                          <label htmlFor="draft-phone">Teléfono</label>
+                          {evidenceFields.has("phone") && <span className="hint">Detectado del CV</span>}
+                          <input
+                            id="draft-phone"
+                            value={draft.phone}
+                            onChange={(event) => updateDraftField("phone", event.target.value)}
+                            autoComplete="tel"
+                          />
+                        </div>
+                        <div className="field">
+                          <label htmlFor="draft-location">Ubicación</label>
+                          {evidenceFields.has("location") && <span className="hint">Detectado del CV</span>}
+                          <input
+                            id="draft-location"
+                            value={draft.location}
+                            onChange={(event) => updateDraftField("location", event.target.value)}
+                          />
+                        </div>
+                      </div>
+
+                      <div className="field">
+                        <label htmlFor="draft-headline">Titular profesional</label>
+                        {evidenceFields.has("headline") && <span className="hint">Detectado del CV</span>}
+                        <input
+                          id="draft-headline"
+                          value={draft.headline}
+                          onChange={(event) => updateDraftField("headline", event.target.value)}
+                        />
+                      </div>
+
+                      <div className="field">
+                        <label htmlFor="draft-summary">Resumen</label>
+                        {evidenceFields.has("summary") && <span className="hint">Detectado del CV</span>}
+                        <textarea
+                          id="draft-summary"
+                          rows={4}
+                          value={draft.summary}
+                          onChange={(event) => updateDraftField("summary", event.target.value)}
+                        />
+                      </div>
+
+                      <div className="field">
+                        <label htmlFor="draft-technical-skills">Habilidades técnicas</label>
+                        {evidenceFields.has("technical_skills") && <span className="hint">Detectadas del CV · separadas por comas</span>}
+                        <input
+                          id="draft-technical-skills"
+                          value={draft.technical_skills.join(", ")}
+                          onChange={(event) =>
+                            setDraft((current) =>
+                              current
+                                ? { ...current, technical_skills: splitList(event.target.value) }
+                                : current,
+                            )
+                          }
+                        />
+                      </div>
+
+                      <div className="field">
+                        <label htmlFor="draft-nontechnical-skills">Otras habilidades</label>
+                        <input
+                          id="draft-nontechnical-skills"
+                          value={draft.nontechnical_skills.join(", ")}
+                          onChange={(event) =>
+                            setDraft((current) =>
+                              current
+                                ? { ...current, nontechnical_skills: splitList(event.target.value) }
+                                : current,
+                            )
+                          }
+                        />
+                      </div>
+
+                      <section aria-labelledby="experience-review-title">
+                        <h3 id="experience-review-title">Experiencia detectada</h3>
+                        {draft.work_experience.length === 0 ? (
+                          <p className="empty">No se detectó experiencia estructurada. Puedes continuar y completarla más adelante.</p>
+                        ) : (
+                          <div className="item-list">
+                            {draft.work_experience.map((item, index) => (
+                              <article className="item" key={`${item.employer}-${item.title}-${index}`}>
+                                <div className="field-grid">
+                                  <div className="field">
+                                    <label htmlFor={`work-title-${index}`}>Cargo</label>
+                                    <input
+                                      id={`work-title-${index}`}
+                                      value={item.title}
+                                      onChange={(event) => updateWork(index, { title: event.target.value })}
+                                    />
+                                  </div>
+                                  <div className="field">
+                                    <label htmlFor={`work-employer-${index}`}>Empresa</label>
+                                    <input
+                                      id={`work-employer-${index}`}
+                                      value={item.employer}
+                                      onChange={(event) => updateWork(index, { employer: event.target.value })}
+                                    />
+                                  </div>
+                                  <div className="field">
+                                    <label htmlFor={`work-start-${index}`}>Desde</label>
+                                    <input
+                                      id={`work-start-${index}`}
+                                      value={item.start_date ?? ""}
+                                      onChange={(event) => updateWork(index, { start_date: event.target.value || null })}
+                                    />
+                                  </div>
+                                  <div className="field">
+                                    <label htmlFor={`work-end-${index}`}>Hasta</label>
+                                    <input
+                                      id={`work-end-${index}`}
+                                      value={item.end_date ?? ""}
+                                      onChange={(event) => updateWork(index, { end_date: event.target.value || null })}
+                                    />
+                                  </div>
+                                </div>
+                              </article>
+                            ))}
+                          </div>
+                        )}
+                      </section>
+
+                      <section aria-labelledby="education-review-title">
+                        <h3 id="education-review-title">Formación detectada</h3>
+                        {draft.education.length === 0 ? (
+                          <p className="empty">No se detectó formación estructurada.</p>
+                        ) : (
+                          <div className="item-list">
+                            {draft.education.map((item, index) => (
+                              <article className="item" key={`${item.institution}-${index}`}>
+                                <div className="field-grid">
+                                  <div className="field">
+                                    <label htmlFor={`education-credential-${index}`}>Titulación</label>
+                                    <input
+                                      id={`education-credential-${index}`}
+                                      value={item.credential ?? ""}
+                                      onChange={(event) => updateEducation(index, { credential: event.target.value || null })}
+                                    />
+                                  </div>
+                                  <div className="field">
+                                    <label htmlFor={`education-institution-${index}`}>Institución</label>
+                                    <input
+                                      id={`education-institution-${index}`}
+                                      value={item.institution}
+                                      onChange={(event) => updateEducation(index, { institution: event.target.value })}
+                                    />
+                                  </div>
+                                </div>
+                              </article>
+                            ))}
+                          </div>
+                        )}
+                      </section>
+
+                      {draft.languages.length > 0 && (
+                        <p className="meta">
+                          Idiomas detectados: {draft.languages.map((item) => `${item.name} (${item.proficiency})`).join(", ")}
+                        </p>
+                      )}
+
+                      <div className="button-row">
+                        <button className="primary" type="submit" disabled={busy}>
+                          Confirmar y guardar perfil
+                        </button>
+                        <button type="button" onClick={() => goTo(0)} disabled={busy}>
+                          Subir otro CV
+                        </button>
+                      </div>
+                    </form>
+                  </>
+                )}
+              </section>
+
+              <section className="panel" hidden={step !== 2 || !profile}>
+                {profile && (
+                  <>
+                    <p className="step-kicker">Paso 3 · Solo lo que el CV no sabe</p>
+                    <h2 ref={step === 2 ? headingRef : undefined} tabIndex={-1}>¿Qué estás buscando?</h2>
+                    <p>
+                      Estas preferencias vienen de ti, no del CV. Puedes cambiarlas más adelante.
+                    </p>
+                    <form onSubmit={savePreferences}>
+                      <div className="field">
+                        <label htmlFor="desired-roles">Roles objetivo</label>
+                        <input
+                          id="desired-roles"
+                          name="desired_roles"
+                          defaultValue={preferences?.desired_roles.join(", ") ?? profile.headline ?? ""}
+                        />
+                      </div>
+                      <div className="field-grid">
+                        <div className="field">
+                          <label htmlFor="countries">Países</label>
+                          <input id="countries" name="countries" defaultValue={preferences?.countries.join(", ")} />
+                        </div>
+                        <div className="field">
+                          <label htmlFor="cities">Ciudades</label>
+                          <input
+                            id="cities"
+                            name="cities"
+                            defaultValue={preferences?.cities.join(", ") ?? profile.location ?? ""}
+                          />
+                        </div>
+                        <div className="field">
+                          <label htmlFor="minimum-salary">Salario mínimo opcional</label>
+                          <input id="minimum-salary" name="minimum_salary" type="number" min="0" />
+                        </div>
+                        <div className="field">
+                          <label htmlFor="currency">Moneda</label>
+                          <input id="currency" name="currency" maxLength={3} placeholder="EUR" />
+                        </div>
+                      </div>
+                      <fieldset>
+                        <legend>Modalidad</legend>
+                        <div className="checks">
+                          <label><input type="checkbox" name="workplace_modes" value="remote" /> Remoto</label>
+                          <label><input type="checkbox" name="workplace_modes" value="hybrid" /> Híbrido</label>
+                          <label><input type="checkbox" name="workplace_modes" value="onsite" /> Presencial</label>
+                        </div>
+                      </fieldset>
+                      <div className="field">
+                        <label htmlFor="excluded-employers">Empresas que no quieres ver</label>
+                        <input id="excluded-employers" name="excluded_employers" />
+                      </div>
+                      <button className="primary" type="submit" disabled={busy}>Terminar configuración</button>
+                    </form>
+                  </>
+                )}
+              </section>
+            </>
+          )}
+
+          {!storageLocked && !setupActive && profile && (
+            <section className="panel">
+              <p className="step-kicker">Perfil local listo</p>
+              <h2>Tu información profesional</h2>
+              <p>
+                JOBN ya puede usar este perfil para analizar empleos. Puedes corregir los datos esenciales aquí.
+              </p>
+
+              <form key={profile.updated_at ?? profile.id} onSubmit={saveExistingProfile}>
+                <div className="field-grid">
+                  <div className="field">
+                    <label htmlFor="profile-name">Nombre</label>
+                    <input id="profile-name" name="name" required defaultValue={profile.name} />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="profile-email">Correo</label>
+                    <input id="profile-email" name="email" type="email" required defaultValue={profile.email} />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="profile-phone">Teléfono</label>
+                    <input id="profile-phone" name="phone" defaultValue={profile.phone ?? ""} />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="profile-location">Ubicación</label>
+                    <input id="profile-location" name="location" defaultValue={profile.location ?? ""} />
+                  </div>
+                </div>
+                <div className="field">
+                  <label htmlFor="profile-headline">Titular profesional</label>
+                  <input id="profile-headline" name="headline" defaultValue={profile.headline ?? ""} />
+                </div>
+                <div className="field">
+                  <label htmlFor="profile-summary">Resumen</label>
+                  <textarea id="profile-summary" name="summary" rows={4} defaultValue={profile.summary ?? ""} />
+                </div>
+                <div className="field">
+                  <label htmlFor="profile-technical-skills">Habilidades técnicas</label>
+                  <input
+                    id="profile-technical-skills"
+                    name="technical_skills"
+                    defaultValue={profile.technical_skills.join(", ")}
+                  />
+                </div>
+                <div className="field">
+                  <label htmlFor="profile-nontechnical-skills">Otras habilidades</label>
+                  <input
+                    id="profile-nontechnical-skills"
+                    name="nontechnical_skills"
+                    defaultValue={profile.nontechnical_skills.join(", ")}
+                  />
+                </div>
+                <button className="primary" type="submit" disabled={busy}>Guardar cambios</button>
+              </form>
+
+              <div className="item-list">
+                <article className="item">
+                  <h3>Experiencia guardada</h3>
+                  <p>{profile.work_experience.length} puesto(s) estructurado(s) disponibles para matching y documentos.</p>
+                </article>
+                <article className="item">
+                  <h3>Currículums</h3>
+                  <p>{resumes.length} archivo(s) cifrado(s) guardados.</p>
+                </article>
+              </div>
+
+              <form onSubmit={importAdditionalResume}>
+                <div className="file-field">
+                  <label htmlFor="additional-resume">Añadir otro CV</label>
+                  <input
+                    id="additional-resume"
+                    name="document"
+                    type="file"
+                    required
+                    accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                  />
+                </div>
+                <button type="submit" disabled={busy}>Guardar CV adicional</button>
+              </form>
+
+              <div className="button-row">
+                <Link className="primary" href="/jobs">Ver empleos</Link>
+                <Link href="/matches">Ver coincidencias</Link>
+                <button type="button" onClick={() => void exportProfile()} disabled={busy}>Exportar mis datos</button>
+                <button className="danger-subtle" type="button" onClick={() => void deleteProfile()} disabled={busy}>
+                  Eliminar perfil
+                </button>
+              </div>
+            </section>
+          )}
+        </div>
+      </main>
+    </>
+  );
 }
