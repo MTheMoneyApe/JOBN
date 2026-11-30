@@ -3,10 +3,10 @@ import re
 from .matching_models import RequirementAnalysis, RequirementEvidence
 
 SKILL_LINE = re.compile(
-    r"(?im)^\s*(required skills?|requirements?)\s*:\s*([^\n]{1,300})$"
+    r"(?im)^[ \t]*(required skills?|requirements?)[ \t]*:[ \t]*([^\n]{1,300})$"
 )
 PREFERRED_LINE = re.compile(
-    r"(?im)^\s*(preferred skills?|nice to have|nice-to-haves?)\s*:\s*([^\n]{1,300})$"
+    r"(?im)^[ \t]*(preferred skills?|nice to have|nice-to-haves?)[ \t]*:[ \t]*([^\n]{1,300})$"
 )
 YEARS = re.compile(
     r"(?i)\b(?:at least\s+|minimum(?:\s+of)?\s+|min\.?\s+)?"
