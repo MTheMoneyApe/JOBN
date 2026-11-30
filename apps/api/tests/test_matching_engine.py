@@ -179,6 +179,23 @@ def test_excluded_employer_and_salary_conflict_block():
     assert result.eligibility_state == EligibilityState.blocked
 
 
+def test_experience_range_uses_lower_bound():
+    extracted = deterministic_requirements(
+        "Requirements:\n- 3-5 years of experience with Python."
+    )
+    assert extracted.minimum_experience_years == 3
+
+
+def test_specific_candidate_skill_can_support_shorter_explicit_requirement():
+    component, matched, gaps = skills_component(
+        candidate(technical_skills=["Web3 Customer Support & Ticket Resolution"]),
+        RequirementAnalysis(required_skills=["customer support"]),
+    )
+    assert component.score == 100
+    assert matched == ["customer support"]
+    assert gaps == []
+
+
 def test_common_ats_bullets_produce_requirement_evidence():
     description = """Requirements
 - 3+ years of experience with Python, SQL, and REST APIs.
