@@ -574,6 +574,15 @@ export default function Home() {
           )}
           {busy && <progress className="busy-progress" aria-label="Procesando solicitud local" />}
 
+          {!system && !error && (
+            <section className="panel">
+              <p className="step-kicker">Arranque local</p>
+              <h2>Iniciando JOBN…</h2>
+              <p>Estamos conectando con el motor local y tu espacio cifrado.</p>
+              <progress aria-label="Iniciando JOBN" />
+            </section>
+          )}
+
           {storageLocked && (
             <section className="panel">
               <p className="step-kicker">Espacio local protegido</p>
@@ -585,7 +594,7 @@ export default function Home() {
             </section>
           )}
 
-          {!storageLocked && setupActive && (
+          {system && !storageLocked && setupActive && (
             <>
               <nav aria-label="Progreso de configuración">
                 <ol className="steps" role="list">
@@ -921,7 +930,7 @@ export default function Home() {
             </>
           )}
 
-          {!storageLocked && !setupActive && profile && (
+          {system && !storageLocked && !setupActive && profile && (
             <section className="panel">
               <p className="step-kicker">Perfil local listo</p>
               <h2>Tu información profesional</h2>
