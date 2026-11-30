@@ -166,6 +166,7 @@ Marco Freites — Customer Support Specialist | Glider Page 2 of 2
     assert draft.name == "MARCO FREITES"
     assert draft.headline == "CUSTOMER SUPPORT SPECIALIST | DEFI & WEB3 USER ONBOARDING"
     assert draft.email == "marcofreites1@gmail.com"
+    assert draft.phone == "(+34) 603589325"
     assert draft.summary.startswith("Customer-obsessed Web3 Support")
     assert len(draft.work_experience) == 6
     assert draft.work_experience[0].title == "Ambassador, Cofounder & Community Support Lead"
