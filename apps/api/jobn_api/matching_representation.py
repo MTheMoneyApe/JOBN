@@ -38,6 +38,13 @@ def normalized_skills(candidate: CandidateSnapshot) -> set[str]:
         for skill in candidate.technical_skills + candidate.nontechnical_skills
         if skill.strip()
     }
+    for language in candidate.languages:
+        if not isinstance(language, dict):
+            continue
+        name = language.get("name")
+        if isinstance(name, str) and name.strip():
+            skills.add(name.strip().casefold())
+
     for fact in candidate.confirmed_facts:
         if fact.get("fact_type") != "skill":
             continue
