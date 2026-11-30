@@ -112,6 +112,6 @@ class MatchResult(BaseModel):
     profile_content_hash: str
     job_content_hash: str
     embedding_model_identity: str | None = None
-    algorithm_version: str = "m04-v1"
+    algorithm_version: str = "m08-c1"
     score_is_probability: bool = False
     reference_threshold: int = 75
