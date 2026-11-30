@@ -137,6 +137,7 @@ app.add_middleware(
     allow_credentials=False,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
     allow_headers=["Content-Type", "X-JOBN-Session", "X-JOBN-Confirm"],
+    allow_private_network=True,
 )
 storage, ollama, token = (
     EncryptedStorage(settings.data_dir),
