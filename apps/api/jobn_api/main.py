@@ -40,6 +40,7 @@ from .job_models import FirecrawlDiscoverRequest, JobSourceCreate, JobSourceUpda
 from .job_repository import JobRepository
 from .local_application_client import LocalApplicationClient
 from .local_document_client import LocalDocumentClient
+from .local_requirement_client import LocalRequirementClient
 from .matching_repository import MatchingRepository
 from .matching_router import create_matching_router
 from .matching_service import MatchingService
@@ -175,6 +176,11 @@ matching_repository = MatchingRepository(storage)
 matching_service = MatchingService(
     matching_repository,
     LocalEmbeddingClient(settings.ollama_url),
+    requirement_analyzer=(
+        LocalRequirementClient(settings.ollama_url, settings.extraction_model)
+        if settings.matching_requirement_ai_enabled
+        else None
+    ),
 )
 document_service = DocumentService(
     storage,
