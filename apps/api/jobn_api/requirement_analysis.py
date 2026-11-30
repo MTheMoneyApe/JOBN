@@ -60,11 +60,13 @@ LANGUAGE_REQUIREMENT = re.compile(
 )
 
 SKILL_ANCHORS = (
+    # Prefer the role-bearing phrase over nested parenthetical text such as
+    # "(experience in Banking/Crypto/Fintech would be a plus)".
+    re.compile(r"(?i)\bexperience\s+as\s+(.+)$"),
     re.compile(
         r"(?i)\b(?:hands-on\s+)?(?:experience|proficiency|expertise|knowledge|"
         r"familiarity|fluency)\s+(?:in|with|using|of)\s+(.+)$"
     ),
-    re.compile(r"(?i)\bexperience\s+as\s+(.+)$"),
     re.compile(r"(?i)\bproficient\s+(?:in|with)\s+(.+)$"),
     re.compile(r"(?i)\bfamiliar\s+with\s+(.+)$"),
     re.compile(r"(?i)\bskills?\s+in\s+(.+)$"),
