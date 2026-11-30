@@ -55,9 +55,21 @@ def skills_component(candidate: CandidateSnapshot, analysis: RequirementAnalysis
     preferred = {item.casefold(): item for item in analysis.preferred_skills}
     if not required and not preferred:
         return ScoreComponent(state=EvidenceState.unknown), [], []
-    required_matches = sorted(required[key] for key in required.keys() & candidate_skills)
-    preferred_matches = sorted(preferred[key] for key in preferred.keys() & candidate_skills)
-    gaps = sorted(required[key] for key in required.keys() - candidate_skills)
+    required_matches = sorted(
+        label
+        for normalized, label in required.items()
+        if _skill_supported(normalized, candidate_skills)
+    )
+    preferred_matches = sorted(
+        label
+        for normalized, label in preferred.items()
+        if _skill_supported(normalized, candidate_skills)
+    )
+    gaps = sorted(
+        label
+        for normalized, label in required.items()
+        if not _skill_supported(normalized, candidate_skills)
+    )
     required_score = len(required_matches) / len(required) * 100 if required else None
     preferred_score = len(preferred_matches) / len(preferred) * 100 if preferred else None
     if required_score is not None and preferred_score is not None:
@@ -279,6 +291,23 @@ def score_match(
         job_content_hash=content_hash(job_text(job)),
         embedding_model_identity=embedding_model_identity,
     )
+
+
+def _skill_supported(requirement: str, candidate_skills: set[str]) -> bool:
+    required = _normalized_text(requirement)
+    if not required:
+        return False
+    padded_required = f" {required} "
+    for candidate in candidate_skills:
+        normalized_candidate = _normalized_text(candidate)
+        if not normalized_candidate:
+            continue
+        if normalized_candidate == required:
+            return True
+        padded_candidate = f" {normalized_candidate} "
+        if padded_required in padded_candidate or padded_candidate in padded_required:
+            return True
+    return False
 
 
 def _normalized_text(value: str) -> str:
