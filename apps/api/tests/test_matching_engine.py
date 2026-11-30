@@ -197,6 +197,34 @@ def test_specific_candidate_skill_can_support_shorter_explicit_requirement():
     assert gaps == []
 
 
+def test_btse_requirement_does_not_promote_parenthetical_plus_to_required_skill():
+    description = """Requirements:
+- 2 years of experience as Customer Service in any industry (experience in Banking/Crypto/Fintech would be a plus).
+- Proficient in verbal and written in English languages.
+"""
+    extracted = deterministic_requirements(description)
+
+    assert extracted.minimum_experience_years == 2
+    assert extracted.required_skills == ["Customer Service", "English"]
+    assert all(
+        "Banking/Crypto/Fintech" not in skill
+        for skill in extracted.required_skills
+    )
+
+
+def test_customer_support_role_matches_customer_service_title_with_domain_context():
+    result = score_match(
+        candidate(),
+        job(title="Jr. Customer Service Officer (Remote)", location="Bhutan"),
+        PreferenceSnapshot(
+            desired_roles=["CUSTOMER SUPPORT SPECIALIST | DEFI & WEB3 USER ONBOARDING"],
+            workplace_modes=["remote"],
+        ),
+        RequirementAnalysis(required_skills=["Python"]),
+    )
+    assert result.preferences.score == 100
+
+
 def test_support_style_ats_phrasing_produces_meaningful_requirements():
     description = """Requirements:
 - 2 years of experience as Customer Service in any industry.
