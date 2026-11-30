@@ -47,13 +47,22 @@ SECTION_LABELS = {
     "summary",
     "profile",
     "about",
+    "about me",
+    "resumen",
     "skills",
     "technical skills",
     "experience",
     "work experience",
     "employment",
+    "experiencia",
+    "experiencia laboral",
     "education",
+    "educación",
+    "educacion",
     "languages",
+    "idiomas",
+    "habilidades",
+    "competencias",
     "certifications",
     "projects",
 }
@@ -100,7 +109,9 @@ def build_profile_draft(
     if location:
         evidence.append(_draft_evidence("location", text, location))
 
-    summary = _section_or_labeled_value(lines, ("summary", "profile", "about", "resumen"))
+    summary = _section_or_labeled_value(
+        lines, ("summary", "profile", "about", "about me", "resumen")
+    )
     if summary:
         evidence.append(_draft_evidence("summary", text, summary))
 
@@ -287,16 +298,109 @@ def _split_skills(raw: str | None) -> tuple[list[str], list[str]]:
     return technical[:100], nontechnical[:100]
 
 
-def _parse_work_experience(lines: list[str]) -> list[WorkExperience]:
-    """Parse only high-confidence deterministic employment rows.
+def _section_lines(lines: list[str], labels: tuple[str, ...]) -> list[str]:
+    normalized = {label.casefold().rstrip(":") for label in labels}
+    start: int | None = None
+    for index, line in enumerate(lines):
+        if line.casefold().rstrip(":") in normalized:
+            start = index + 1
+            break
+    if start is None:
+        return []
 
-    PDF text extraction often flattens unrelated columns into pipe-separated
-    lines. A generic `Title | Employer` rule therefore turns education,
-    languages and dates into fabricated jobs. Deterministic mode deliberately
-    optimizes for precision over recall; richer layouts can be handled by the
-    optional local-assisted extractor after review.
+    collected: list[str] = []
+    for line in lines[start:]:
+        normalized_line = line.casefold().rstrip(":")
+        if normalized_line in SECTION_LABELS:
+            break
+        if _is_page_noise(line):
+            continue
+        collected.append(line)
+    return collected
+
+
+def _is_page_noise(line: str) -> bool:
+    lowered = line.casefold()
+    return bool(
+        re.search(r"\bpage\s+\d+\s+of\s+\d+\b", lowered)
+        or re.search(r"\bpágina\s+\d+\s+de\s+\d+\b", lowered)
+    )
+
+
+def _parse_date_range(value: str) -> tuple[str | None, str | None]:
+    normalized = value.strip()
+    match = re.match(
+        r"^(?P<start>.+?)\s+(?:to|hasta|–|—)\s+(?P<end>.+)$",
+        normalized,
+        flags=re.IGNORECASE,
+    )
+    if not match:
+        return normalized or None, None
+    return match.group("start").strip() or None, match.group("end").strip() or None
+
+
+def _parse_work_experience(lines: list[str]) -> list[WorkExperience]:
+    """Parse employment inside an explicit experience section first.
+
+    Once the section boundary is known, `Title | Employer` becomes safe and
+    useful for common human-designed resumes. Outside that section we keep the
+    stricter labeled fallback so education/languages can never become jobs.
     """
+    section = _section_lines(
+        lines,
+        ("work experience", "experience", "employment", "experiencia", "experiencia laboral"),
+    )
     results: list[WorkExperience] = []
+
+    if section:
+        current: dict[str, str | None] | None = None
+        descriptions: list[str] = []
+
+        def flush() -> None:
+            nonlocal current, descriptions
+            if current is None:
+                return
+            try:
+                item = WorkExperience(
+                    title=str(current["title"]).strip(),
+                    employer=str(current["employer"]).strip(),
+                    location=(current.get("location") or "").strip() or None,
+                    description=" ".join(descriptions).strip() or None,
+                )
+            except ValidationError:
+                current = None
+                descriptions = []
+                return
+            if item not in results:
+                results.append(item)
+            current = None
+            descriptions = []
+
+        for line in section:
+            if "|" in line:
+                left, right = (part.strip() for part in line.split("|", 1))
+                if (
+                    1 <= len(left) <= 200
+                    and 1 <= len(right) <= 200
+                    and "@" not in line
+                    and not re.search(r"\bpage\s+\d+\s+of\s+\d+\b", line, re.IGNORECASE)
+                ):
+                    flush()
+                    location = None
+                    employer = right
+                    location_match = re.match(r"^(?P<employer>.+?)\s*\((?P<location>[^()]+)\)$", right)
+                    if location_match:
+                        employer = location_match.group("employer").strip()
+                        location = location_match.group("location").strip()
+                    current = {"title": left, "employer": employer, "location": location}
+                    continue
+            if current is not None:
+                descriptions.append(line)
+
+        flush()
+        if results:
+            return results[:50]
+
     patterns = (
         re.compile(
             r"(?i)^(?:experience|work experience|employment|experiencia|experiencia laboral)"
@@ -358,7 +462,36 @@ def _parse_work_experience(lines: list[str]) -> list[WorkExperience]:
 
 
 def _parse_education(lines: list[str]) -> list[Education]:
+    section = _section_lines(lines, ("education", "educación", "educacion"))
     results: list[Education] = []
+
+    if section:
+        institution: str | None = None
+        for line in section:
+            if "|" not in line:
+                institution = line.strip()
+                continue
+            if institution is None:
+                continue
+            credential, date_text = (part.strip() for part in line.split("|", 1))
+            start_date, end_date = _parse_date_range(date_text)
+            try:
+                item = Education(
+                    institution=institution,
+                    credential=credential or None,
+                    start_date=start_date,
+                    end_date=end_date,
+                )
+            except ValidationError:
+                institution = None
+                continue
+            if item not in results:
+                results.append(item)
+            institution = None
+
+        if results:
+            return results[:50]
+
     pattern = re.compile(
         r"(?i)^education\s*:\s*(?P<credential>.+?)\s*,\s*(?P<institution>.+?)"
         r"(?:\s*\((?P<start>[^()]+?)\s+(?:to|–|—|-)\s+(?P<end>[^()]+?)\))?$"
@@ -391,8 +524,13 @@ def _parse_languages(raw: str | None) -> list[Language]:
         "basico": "basic",
         "conversational": "conversational",
         "conversacional": "conversational",
+        "intermediate": "conversational",
         "professional": "professional",
         "profesional": "professional",
+        "advanced": "professional",
+        "advanced / professional": "professional",
+        "professional working proficiency": "professional",
+        "advanced / professional working proficiency": "professional",
         "native": "native",
         "nativo": "native",
         "nativa": "native",
@@ -402,11 +540,25 @@ def _parse_languages(raw: str | None) -> list[Language]:
         token = item.strip()
         if not token:
             continue
-        match = re.match(r"^(?P<name>[^()]+?)(?:\s*\((?P<level>[^()]+)\))?$", token)
-        if not match:
-            continue
-        name = match.group("name").strip()
-        level = proficiency_map.get((match.group("level") or "professional").strip().casefold())
+
+        name: str
+        level_text: str
+        dash_match = re.match(r"^(?P<name>.+?)\s+[—–-]\s+(?P<level>.+)$", token)
+        if dash_match:
+            name = dash_match.group("name").strip()
+            level_text = dash_match.group("level").strip()
+        else:
+            paren_match = re.match(
+                r"^(?P<name>[^()]+?)(?:\s*\((?P<level>[^()]+)\))?$",
+                token,
+            )
+            if not paren_match:
+                continue
+            name = paren_match.group("name").strip()
+            level_text = (paren_match.group("level") or "professional").strip()
+
+        normalized_level = re.sub(r"\s*\([^()]*\)\s*$", "", level_text).strip().casefold()
+        level = proficiency_map.get(normalized_level)
         if not name or not level:
             continue
         language = Language(name=name, proficiency=level)
