@@ -1,16 +1,41 @@
 # JOBN — Local-first AI career agent
 
-JOBN finds jobs, explains where you fit, and helps prepare evidence-backed applications that you review before sending.
+**Discover → Match → Prepare → Review → Apply.**
+
+JOBN is a local-first AI career agent that finds jobs, explains your fit with verified evidence, prepares tailored application materials, and guides you through the application process while keeping you in control.
+
+**JOBN does the heavy lifting. You make the decisions.**
+
+Your career profile, evidence, documents, application state, and review history stay in an encrypted local workspace. Optional cloud integrations are explicit, minimized, and never required for the core workflow.
 
 ## Demo
 
-[Open the CloudScale scenario](https://jobn-career.juicyparsnip3.chatgpt.site/app/matches/?job=cloudscale) · [@jobn_ai](https://x.com/jobn_ai)
+[Open the JOBN demo](https://jobn-career.juicyparsnip3.chatgpt.site) · [@jobn_ai](https://x.com/jobn_ai)
 
-The private web demo uses sample data. The local product keeps your profile and resumes on your device. JOBN prepares materials for your review. You submit the application yourself on the employer’s site.
+The hosted demo uses sample data. The local product keeps private career data on your device. JOBN prepares materials for your review; **you submit every application yourself on the employer's site**.
 
-## Run locally
+## What JOBN does
 
-Install the [requirements](#requisitos), follow the [reproducible installation](#instalación-reproducible), then run `UV_CACHE_DIR=/tmp/jobn-uv-cache ./scripts/start.sh`. Open `http://127.0.0.1:3000`. The local FastAPI health endpoint runs on `127.0.0.1:8000`. [Ollama](#ollama-opcional) is optional.
+1. **Discover jobs** — sync supported direct sources and optionally run user-approved external search.
+2. **Explain compatibility** — score matches against confirmed evidence, skills, preferences, experience, and hard constraints.
+3. **Prepare documents** — generate evidence-backed resumes and cover letters for human review.
+4. **Assist applications** — organize required questions, suggest supported answers, track readiness, and preserve the manual-submit boundary.
+5. **Create voice briefings** — build deterministic EN/ES/ZH summaries from verified JOBN evidence.
+6. **Optional voice delivery** — generate in-app audio through ElevenLabs or prepare a user-authorized outbound briefing call through Vonage.
+
+JOBN never treats a compatibility score as a hiring probability and never interprets missing evidence as proof that the candidate lacks a skill.
+
+## Human-control boundary
+
+JOBN does **not** autonomously submit applications, click final employer actions, bypass CAPTCHA/MFA, log into employer accounts, mass-apply, or contact employers by phone.
+
+Application lifecycle is explicit:
+
+- **Approved** means approved locally — not submitted.
+- **Opened externally** means the employer page was opened — not submitted.
+- **Submitted** means the user manually marked the application as submitted.
+
+Voice features are read-only and cannot mutate application state.
 
 ## Architecture
 
@@ -18,26 +43,96 @@ Install the [requirements](#requisitos), follow the [reproducible installation](
 flowchart TD
     WEB["Next.js interface"] --> API["FastAPI on loopback"]
     API --> DB["Encrypted SQLCipher workspace"]
-    API --> CORE["Deterministic evidence and scoring"]
-    API -.-> OLLAMA["Optional local Ollama"]
+    API --> CORE["Deterministic evidence, scoring & application state"]
+    API -. optional local .-> OLLAMA["Ollama"]
     OLLAMA --> QWEN["Qwen 3 1.7B"]
     OLLAMA --> NOMIC["nomic-embed-text"]
+    API -. explicit consent .-> ELEVEN["ElevenLabs TTS"]
+    API -. explicit consent .-> VONAGE["Vonage Voice API"]
+    API -. optional / experimental .-> SOLANA["Solana licensing rail"]
 ```
 
-The core workflow remains usable without generative AI. When you approve an external search, only the search terms, location and remote preference are sent.
+The core workflow remains usable without generative AI or cloud voice providers.
 
-## Solana and development status
+## Privacy model
 
-JOBN is exploring SOL or USDC as an optional way to pay for a one-time license. The hosted checkout is an interactive prototype. Career profiles, resumes and applications stay off-chain. See [project context](docs/PROJECT_CONTEXT.md) for the verified implementation status.
+JOBN is **local-first**:
+
+- profile and resume data stay in SQLCipher;
+- local AI runs through loopback Ollama;
+- external job search sends only user-approved search terms/location/remote preference;
+- ElevenLabs receives only a minimized briefing transcript after explicit review/consent;
+- Vonage receives only the user-entered destination number, configured source number, minimized reviewed transcript, and language when a live call is explicitly authorized;
+- raw CVs, raw application answers, legal/EEO answers, employer credentials, and application state are not sent to voice providers;
+- provider keys stay server-side;
+- voice responses use `Cache-Control: no-store`;
+- browser voice/phone controls do not persist phone numbers or provider secrets.
+
+## Current implementation status
+
+### Core application
+
+Implemented and regression-tested:
+
+- encrypted local profile/evidence workspace;
+- PDF/DOCX resume ingestion and evidence review;
+- direct-source job discovery plus optional Firecrawl search;
+- deterministic/local-AI matching;
+- ATS-oriented resume and cover-letter preparation;
+- human-in-the-loop Application Assistant;
+- M07A evidence-backed voice briefings;
+- M07B phone-delivery flow;
+- Next.js UI for profiles, jobs, matches, documents, applications, voice briefing playback, and phone delivery controls.
+
+Latest M07B branch verification:
+
+- Ruff: **PASS**
+- backend: **463 passed, 6 skipped, 1 warning**
+- frontend typecheck/lint/build: **PASS**
+- real-process `uvicorn` + Next.js smoke: **PASS**
+- real OpenAPI: **59 paths**
+- application state unchanged by voice flows: **PASS**
+
+See [PROJECT_CONTEXT.md](docs/PROJECT_CONTEXT.md), [MISSION-07 report](docs/MISSION-07-REPORT.md), and [MISSION-07B report](docs/MISSION-07B-REPORT.md) for literal verification results.
+
+### ElevenLabs
+
+The M07A integration is implemented: deterministic EN/ES/ZH briefing → explicit transcript review → digest-bound consent → optional TTS → in-app playback/fallback.
+
+**Live external ElevenLabs synthesis remains `PENDING_EXTERNAL_VERIFICATION`** until real credentials are supplied for the opt-in integration test. MockTransport results are not presented as live-provider proof.
+
+### Vonage
+
+The M07B integration is implemented: reviewed JOBN briefing → manual E.164 phone entry → local delivery preview → digest validation → explicit consent → optional outbound `talk` call.
+
+**Live Vonage outbound calling remains `PENDING_EXTERNAL_VERIFICATION`** until real credentials and an explicitly supplied test number are used.
+
+JOBN does not implement employer calling, SMS/WhatsApp, IVR, call recording, STT, or an autonomous voice agent.
+
+### Solana
+
+Solana is an **optional payment/licensing direction**, not a storage layer for career data and not required for JOBN's core workflow.
+
+The repository contains an Anchor `license-registry` scaffold, but production SOL/USDC checkout/licensing is **not claimed as complete**. Career profiles, resumes, evidence, applications, and voice data remain off-chain.
+
+## Run locally
+
+Install the [requirements](#requisitos), follow the [reproducible installation](#instalación-reproducible), then run:
+
+```bash
+UV_CACHE_DIR=/tmp/jobn-uv-cache ./scripts/start.sh
+```
+
+Open `http://127.0.0.1:3000`. The local FastAPI health endpoint runs on `127.0.0.1:8000`. [Ollama](#ollama-opcional) is optional.
 
 ## Requisitos
 
 - Node.js 22+, pnpm 10+
 - Python 3.12+, uv
-- Rust/Cargo, Solana/Agave 2.2.20 y Anchor 0.32.1 para verificar el workspace existente
-- Ollama opcional para extracción asistida; el modo manual y determinista funciona sin él
+- Rust/Cargo, Solana/Agave 2.2.20 and Anchor 0.32.1 to verify the existing Solana workspace
+- Ollama optional for assisted extraction/matching/document/application flows; deterministic/manual paths remain available without it
 
-En Ubuntu o WSL2, Anchor necesita:
+On Ubuntu or WSL2, Anchor requires:
 
 ```bash
 sudo apt-get update
@@ -63,40 +158,33 @@ curl http://127.0.0.1:8000/health
 ./scripts/stop.sh
 ```
 
-- Aplicación: `http://127.0.0.1:3000`
+- Application: `http://127.0.0.1:3000`
 - API: `http://127.0.0.1:8000`
-- La API y Ollama solo escuchan en loopback.
-- Los datos, clave y salt se crean bajo `.local/`, ignorado por Git. La clave y el salt usan permisos `0600` cuando el sistema lo permite.
+- The API and Ollama bind to loopback.
+- Local data, key and salt are created under `.local/`, which is ignored by Git. Key/salt files use `0600` permissions when supported.
 
-El onboarding permite crear/editar un perfil, importar PDF/DOCX de hasta 10 MB, revisar texto, extraer hechos, corregirlos, confirmarlos o rechazarlos, guardar preferencias, exportar JSON, bloquear SQLCipher y eliminar datos gestionados por JOBN. El JSON exportado contiene datos personales en texto plano.
+The onboarding flow can create/edit a professional profile, import PDF/DOCX up to 10 MB, review extracted text, extract/correct/confirm/reject evidence, save preferences, export JSON, lock SQLCipher, and delete JOBN-managed data. Exported JSON contains personal data in plaintext.
 
 ## Descubrimiento de empleos
 
-El workspace `http://127.0.0.1:3000/jobs` consulta el backend real y permite filtrar
-vacantes guardadas dentro de SQLCipher, actualizar fuentes Greenhouse, Lever, Ashby o
-Superteam configuradas y abrir la publicación original. Crea una fuente mediante
-`POST /api/v1/job-sources` usando el token local de `/api/session`; después usa el botón
-«Actualizar fuentes directas» o `POST /api/v1/job-sources/{source_id}/sync`.
+The workspace at `http://127.0.0.1:3000/jobs` uses the real backend and can filter jobs stored in SQLCipher, refresh configured Greenhouse, Lever, Ashby or Superteam sources, and open the original job posting.
 
-Firecrawl v2 es opcional y se usa únicamente cuando el usuario confirma una búsqueda
-externa. Solo salen del dispositivo los términos escritos, ubicación y preferencia
-remota; nunca se envían el perfil, CV, hechos ni datos de SQLCipher. El modo keyless fue
-verificado el 28 de noviembre de 2026. Para instalaciones que lo requieran, configura
-`JOBN_FIRECRAWL_API_KEY` fuera de Git. Superteam requiere
-`JOBN_SUPERTEAM_API_KEY`; sin ella se muestra como no disponible y no se simula éxito.
+Create a source with `POST /api/v1/job-sources` using the local token from `/api/session`, then use **Actualizar fuentes directas** or `POST /api/v1/job-sources/{source_id}/sync`.
+
+Firecrawl v2 is optional and runs only after the user confirms an external search. Only the typed search terms, location, and remote preference leave the device; JOBN does not send the profile, CV, confirmed evidence, or SQLCipher data. `JOBN_FIRECRAWL_API_KEY` remains supported where required. Superteam requires `JOBN_SUPERTEAM_API_KEY`; without it, the source is reported unavailable rather than faking success.
 
 ## Ollama opcional
 
-Descarga los modelos de uno en uno:
+Pull models one at a time:
 
 ```bash
 ollama pull qwen3:1.7b
 ollama pull nomic-embed-text
 ```
 
-Los tags verificados usan Qwen3 1.7B Q4_K_M y nomic-embed-text F16; ambos declaran Apache-2.0. La extracción usa JSON estructurado, una cola exclusiva y `keep_alive: 0`; el modelo se descarga de memoria después de cada tarea.
+The verified tags use Qwen3 1.7B Q4_K_M and nomic-embed-text F16; both declare Apache-2.0. JOBN uses structured JSON, serialized local-model access, and `keep_alive: 0` so models can unload after tasks.
 
-## Verificación
+## Verification
 
 ```bash
 UV_CACHE_DIR=/tmp/jobn-uv-cache ./scripts/verify.sh
@@ -107,6 +195,18 @@ RUN_OLLAMA_INTEGRATION=1 OLLAMA_URL=http://127.0.0.1:11434 \
 curl http://127.0.0.1:11434/api/ps
 ```
 
-La última línea debe mostrar `{"models":[]}`. No se despliega a Mainnet.
+The last command should show `{"models":[]}`.
 
-Consulta [docs/PROJECT_CONTEXT.md](docs/PROJECT_CONTEXT.md) para el estado verificado actual y [docs/MISSION-03-REPORT.md](docs/MISSION-03-REPORT.md) para la evidencia de descubrimiento.
+Live ElevenLabs and Vonage verification is intentionally opt-in and remains pending until real credentials are supplied. No Mainnet deployment is claimed.
+
+## Project status
+
+- MISSION-04 — merged
+- MISSION-05 — merged
+- MISSION-06 — merged
+- MISSION-07A — merged
+- MISSION-07B — Cloud implementation PASS; [PR #7](https://github.com/MTheMoneyApe/JOBN/pull/7) open; live Vonage verification pending
+- ElevenLabs live verification — pending
+- Vonage live verification — pending
+
+For the detailed verified handoff, see [docs/PROJECT_CONTEXT.md](docs/PROJECT_CONTEXT.md).
