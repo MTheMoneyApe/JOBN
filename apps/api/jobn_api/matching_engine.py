@@ -123,9 +123,14 @@ def preference_component(job: JobSnapshot, preferences: PreferenceSnapshot) -> S
 def hard_constraints(
     job: JobSnapshot, preferences: PreferenceSnapshot, analysis: RequirementAnalysis
 ) -> dict[str, ConstraintResult]:
+    excluded_employers = {
+        item.strip().casefold()
+        for item in preferences.excluded_employers
+        if item.strip()
+    }
     employer = (
         ConstraintState.failed
-        if job.company.casefold() in {item.casefold() for item in preferences.excluded_employers}
+        if job.company.casefold() in excluded_employers
         else ConstraintState.passed
     )
     workplace = ConstraintState.passed
@@ -182,12 +187,12 @@ def hard_constraints(
 
     mandatory = (
         ConstraintState.passed
-        if not preferences.mandatory_requirements
+        if not any(item.strip() for item in preferences.mandatory_requirements)
         else ConstraintState.unknown
     )
     industry = (
         ConstraintState.passed
-        if not preferences.excluded_industries
+        if not any(item.strip() for item in preferences.excluded_industries)
         else ConstraintState.unknown
     )
     return {
