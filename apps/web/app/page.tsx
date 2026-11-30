@@ -318,6 +318,15 @@ export default function Home() {
     });
   }
 
+  function updateLanguage(index: number, patch: Partial<Language>) {
+    setDraft((current) => {
+      if (!current) return current;
+      const next = [...current.languages];
+      next[index] = { ...next[index], ...patch };
+      return { ...current, languages: next };
+    });
+  }
+
   async function confirmDraft(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!draft) return;
@@ -813,6 +822,23 @@ export default function Home() {
                                       onChange={(event) => updateWork(index, { end_date: event.target.value || null })}
                                     />
                                   </div>
+                                  <div className="field">
+                                    <label htmlFor={`work-location-${index}`}>Ubicación del puesto</label>
+                                    <input
+                                      id={`work-location-${index}`}
+                                      value={item.location ?? ""}
+                                      onChange={(event) => updateWork(index, { location: event.target.value || null })}
+                                    />
+                                  </div>
+                                </div>
+                                <div className="field">
+                                  <label htmlFor={`work-description-${index}`}>Descripción detectada</label>
+                                  <textarea
+                                    id={`work-description-${index}`}
+                                    rows={4}
+                                    value={item.description ?? ""}
+                                    onChange={(event) => updateWork(index, { description: event.target.value || null })}
+                                  />
                                 </div>
                               </article>
                             ))}
@@ -845,6 +871,22 @@ export default function Home() {
                                       onChange={(event) => updateEducation(index, { institution: event.target.value })}
                                     />
                                   </div>
+                                  <div className="field">
+                                    <label htmlFor={`education-start-${index}`}>Desde</label>
+                                    <input
+                                      id={`education-start-${index}`}
+                                      value={item.start_date ?? ""}
+                                      onChange={(event) => updateEducation(index, { start_date: event.target.value || null })}
+                                    />
+                                  </div>
+                                  <div className="field">
+                                    <label htmlFor={`education-end-${index}`}>Hasta</label>
+                                    <input
+                                      id={`education-end-${index}`}
+                                      value={item.end_date ?? ""}
+                                      onChange={(event) => updateEducation(index, { end_date: event.target.value || null })}
+                                    />
+                                  </div>
                                 </div>
                               </article>
                             ))}
@@ -852,11 +894,46 @@ export default function Home() {
                         )}
                       </section>
 
-                      {draft.languages.length > 0 && (
-                        <p className="meta">
-                          Idiomas detectados: {draft.languages.map((item) => `${item.name} (${item.proficiency})`).join(", ")}
-                        </p>
-                      )}
+                      <section aria-labelledby="languages-review-title">
+                        <h3 id="languages-review-title">Idiomas detectados</h3>
+                        {draft.languages.length === 0 ? (
+                          <p className="empty">No se detectaron idiomas estructurados.</p>
+                        ) : (
+                          <div className="item-list">
+                            {draft.languages.map((item, index) => (
+                              <article className="item" key={`${item.name}-${index}`}>
+                                <div className="field-grid">
+                                  <div className="field">
+                                    <label htmlFor={`language-name-${index}`}>Idioma</label>
+                                    <input
+                                      id={`language-name-${index}`}
+                                      value={item.name}
+                                      onChange={(event) => updateLanguage(index, { name: event.target.value })}
+                                    />
+                                  </div>
+                                  <div className="field">
+                                    <label htmlFor={`language-level-${index}`}>Nivel</label>
+                                    <select
+                                      id={`language-level-${index}`}
+                                      value={item.proficiency}
+                                      onChange={(event) =>
+                                        updateLanguage(index, {
+                                          proficiency: event.target.value as Language["proficiency"],
+                                        })
+                                      }
+                                    >
+                                      <option value="basic">Básico</option>
+                                      <option value="conversational">Conversacional</option>
+                                      <option value="professional">Profesional</option>
+                                      <option value="native">Nativo</option>
+                                    </select>
+                                  </div>
+                                </div>
+                              </article>
+                            ))}
+                          </div>
+                        )}
+                      </section>
 
                       <div className="button-row">
                         <button className="primary" type="submit" disabled={busy}>
