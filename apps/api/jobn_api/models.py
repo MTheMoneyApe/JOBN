@@ -205,6 +205,7 @@ class ProfileDraftResponse(BaseModel):
     technical_skills: list[str] = Field(default_factory=list, max_length=500)
     nontechnical_skills: list[str] = Field(default_factory=list, max_length=500)
     languages: list[Language] = Field(default_factory=list, max_length=100)
+    professional_links: list[HttpUrl] = Field(default_factory=list, max_length=50)
     evidence: list[ProfileDraftEvidence] = Field(default_factory=list, max_length=500)
     warnings: list[str] = Field(default_factory=list, max_length=100)
 
