@@ -117,6 +117,77 @@ Languages: Spanish (native), English (professional)
     }
 
 
+def test_profile_draft_parses_sectioned_two_page_cv_shape():
+    draft = build_profile_draft(
+        """MARCO FREITES
+CUSTOMER SUPPORT SPECIALIST | DEFI & WEB3 USER ONBOARDING
+(+34) 603589325 | marcofreites1@gmail.com | https://www.linkedin.com/in/marcobtc |
+https://x.com/MTheMoneyApe
+
+ABOUT ME
+Customer-obsessed Web3 Support & User Onboarding Specialist with 10 years of hands-on crypto
+experience since 2016. Proven track record assisting users across non-custodial wallets, DeFi
+protocols, cross-chain bridges, and automated on-chain platforms.
+
+WORK EXPERIENCE
+Ambassador, Cofounder & Community Support Lead | CryptoConnect
+Act as a frontline point of contact for Web3 users.
+Official Ambassador & User Onboarding Specialist | Cultura C3
+Support users across South America, Latin America, and Europe.
+Europe Community Manager & Contributor | Logos Network
+Provide user support and educational documentation.
+Content Creator & Educational Guide Writer | CoinMarketCap
+Create clear, accessible educational articles.
+Marco Freites — Customer Support Specialist | Glider Page 1 of 2
+Ecosystem Contributor & Onboarding Guide Creator | Monad
+Active Monad ecosystem contributor.
+Customer Service & High-Volume Operations | Llaollao, GoodNews & Amazon (Barcelona)
+Delivered direct, empathetic customer assistance.
+
+EDUCATION
+IUT Antonio José de Sucre
+Técnico Superior Universitario en Tecnología Mecánica Mención Mantenimiento | October 2020 – 2023
+U.E Santa Joaquina de Vedruna
+High School | October 2012 – July 2020
+
+SKILLS
+Web3 Customer Support & Ticket Resolution • Non-Custodial Wallets & Self-Custody • DeFi
+Primitives (Swaps, Lending, Bridges, Rebalancing, Yield) • Chain Abstraction & Cross-Chain UX
+
+LANGUAGES
+Spanish — Native | English — Advanced / Professional Working Proficiency (C1) | Catalan — Basic
+Marco Freites — Customer Support Specialist | Glider Page 2 of 2
+""",
+        file_name="marco.pdf",
+        media_type="application/pdf",
+        sha256="sectioned-real-shape",
+    )
+
+    assert draft.name == "MARCO FREITES"
+    assert draft.headline == "CUSTOMER SUPPORT SPECIALIST | DEFI & WEB3 USER ONBOARDING"
+    assert draft.email == "marcofreites1@gmail.com"
+    assert draft.summary.startswith("Customer-obsessed Web3 Support")
+    assert len(draft.work_experience) == 6
+    assert draft.work_experience[0].title == "Ambassador, Cofounder & Community Support Lead"
+    assert draft.work_experience[0].employer == "CryptoConnect"
+    assert draft.work_experience[-1].employer == "Llaollao, GoodNews & Amazon"
+    assert draft.work_experience[-1].location == "Barcelona"
+    assert len(draft.education) == 2
+    assert draft.education[0].institution == "IUT Antonio José de Sucre"
+    assert draft.education[0].credential.startswith("Técnico Superior Universitario")
+    assert draft.education[0].start_date == "October 2020"
+    assert draft.education[0].end_date == "2023"
+    assert [item.name for item in draft.languages] == ["Spanish", "English", "Catalan"]
+    assert [item.proficiency for item in draft.languages] == [
+        "native",
+        "professional",
+        "basic",
+    ]
+    assert "DeFi Primitives (Swaps, Lending, Bridges, Rebalancing, Yield)" in draft.technical_skills
+    assert all("High School" not in item.title for item in draft.work_experience)
+    assert all("Spanish" not in item.title for item in draft.work_experience)
+
+
 def test_profile_draft_does_not_turn_education_or_languages_into_jobs():
     draft = build_profile_draft(
         """Marco Example - Product Builder
