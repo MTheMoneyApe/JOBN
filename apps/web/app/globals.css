@@ -29,10 +29,10 @@ button:disabled { cursor: not-allowed; opacity: 0.45; }
 :where(a, button, input, textarea):focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
 .skip-link { position: fixed; inset-block-start: 0.75rem; inset-inline-start: 0.75rem; z-index: 10; transform: translateY(-180%); border-radius: 0.5rem; background: var(--accent); color: var(--accent-ink); padding: 0.75rem 1rem; }
 .skip-link:focus { transform: translateY(0); }
-.site-header { display: flex; align-items: center; justify-content: space-between; max-inline-size: 90rem; margin-inline: auto; padding: 1.2rem clamp(1rem, 4vw, 3rem); border-block-end: 1px solid #243238; }
+.site-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem 1.25rem; max-inline-size: 90rem; margin-inline: auto; padding: 1.2rem clamp(1rem, 4vw, 3rem); border-block-end: 1px solid #243238; }
 .brand { display: flex; align-items: center; gap: 0.65rem; color: inherit; font-weight: 800; letter-spacing: 0.12em; text-decoration: none; }
-.site-header nav { display: flex; gap: 1rem; }
-.site-header nav a { color: var(--muted); padding: 0.7rem; }
+.site-header nav { display: flex; flex-wrap: wrap; gap: 0.35rem 1rem; min-inline-size: 0; max-inline-size: 100%; }
+.site-header nav a { color: var(--muted); padding: 0.7rem; white-space: nowrap; }
 .site-header nav a[aria-current="page"] { color: var(--accent); }
 .brand-mark { display: grid; place-items: center; inline-size: 2rem; block-size: 2rem; border-radius: 0.4rem; background: var(--accent); color: var(--accent-ink); }
 .privacy-pill { color: var(--muted); font-size: 0.9rem; }
@@ -127,5 +127,5 @@ blockquote { margin-inline: 0; border-inline-start: 2px solid #648087; color: va
 .job-detail h2 { padding-inline-end: 8rem; }
 .button-link { display: inline-flex; min-block-size: 48px; align-items: center; border: 1px solid #4b6068; border-radius: 0.65rem; color: var(--ink); padding: 0.7rem 1rem; text-decoration: none; }
 @media (max-width: 60rem) { .shell { grid-template-columns: 1fr; } .system-card { border-inline-end: 0; border-block-end: 1px solid #243238; padding-block: 2.5rem; } h1 { max-inline-size: 18ch; } .privacy-note { margin-block-start: 0; } }
-@media (max-width: 42rem) { .site-header { flex-wrap: wrap; padding-inline: 1rem; } .privacy-pill { font-size: 0.76rem; } .workspace { padding-inline: 1rem; } .steps { grid-template-columns: repeat(2, 1fr); } .steps button { font-size: 0.85rem; } .field-grid, .jobs-tools { grid-template-columns: 1fr; gap: 0; } .item { align-items: flex-start; flex-direction: column; } .button-row > button { flex: 1 1 auto; } }
+@media (max-width: 42rem) { .site-header { padding-inline: 1rem; } .site-header nav { gap: 0.25rem 0.5rem; } .site-header nav a { padding: 0.5rem 0.6rem; } .privacy-pill { font-size: 0.76rem; } .workspace { padding-inline: 1rem; } .steps { grid-template-columns: repeat(2, 1fr); } .steps button { font-size: 0.85rem; } .field-grid, .jobs-tools { grid-template-columns: 1fr; gap: 0; } .item { align-items: flex-start; flex-direction: column; } .button-row > button { flex: 1 1 auto; } }
 @media (pointer: coarse) { button, input, textarea { min-block-size: 52px; } }
