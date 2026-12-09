@@ -111,6 +111,7 @@ class CandidateEvidenceSnapshot(BaseModel):
             work_experience=self.work_experience,
             technical_skills=self.technical_skills,
             nontechnical_skills=self.nontechnical_skills,
+            confirmed_facts=self.confirmed_facts,
         )
         return experience_years(candidate_obj, today=date.today())
 

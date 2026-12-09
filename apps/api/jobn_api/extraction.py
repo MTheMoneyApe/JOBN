@@ -56,9 +56,14 @@ SECTION_LABELS = {
     "technical skills",
     "experience",
     "work experience",
+    "professional experience",
     "employment",
+    "employment history",
+    "work history",
+    "career history",
     "experiencia",
     "experiencia laboral",
+    "experiencia profesional",
     "education",
     "educación",
     "educacion",
@@ -165,6 +170,16 @@ def build_profile_draft(
         warnings.append("No se detectó un correo; tendrás que añadirlo antes de guardar.")
     if not work_experience:
         warnings.append("No se detectó experiencia laboral estructurada de forma fiable.")
+    if summary and re.search(
+        r"\b\d+\+?\s*(?:years?(?:\s+of)?\s+experience|años?\s+de\s+experiencia)\b",
+        summary,
+        re.IGNORECASE,
+    ):
+        has_dated_experience = any(item.start_date for item in work_experience)
+        if not has_dated_experience:
+            warnings.append(
+                "El resumen incluye años de experiencia, pero faltan fechas estructuradas en la experiencia laboral; las afirmaciones cuantitativas sin fechas verificables se omitirán de los documentos generados."
+            )
 
     return ProfileDraftResponse(
         file_name=file_name,
@@ -373,61 +388,135 @@ def _parse_date_range(value: str) -> tuple[str | None, str | None]:
     return match.group("start").strip() or None, match.group("end").strip() or None
 
 
+_DATE_TOKEN_PATTERN = (
+    r"(?:(?:19|20)\d{2}(?:-(?:0[1-9]|1[0-2])(?:-(?:0[1-9]|[12]\d|3[01]))?)?"
+    r"|(?:0?[1-9]|1[0-2])/(?:19|20)\d{2}"
+    r"|(?:jan|january|feb|february|mar|march|apr|april|may|jun|june|jul|july|aug|august|sep|sept|september|oct|october|nov|november|dec|december|ene|enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|diciembre)\s+(?:19|20)\d{2})"
+)
+_END_DATE_TOKEN_PATTERN = (
+    rf"(?:{_DATE_TOKEN_PATTERN}|present|current|now|ongoing|actual|actualidad)"
+)
+_ROLE_HEADER_DATE_RE = re.compile(
+    rf"^(?P<title>.+?)\s+(?P<start>{_DATE_TOKEN_PATTERN})\s*(?:-|–|—|\bto\b|\bhasta\b)\s*(?P<end>{_END_DATE_TOKEN_PATTERN})$",
+    re.IGNORECASE,
+)
+
+
+def _split_employer_location(value: str) -> tuple[str, str | None]:
+    location_match = re.match(r"^(?P<employer>.+?)\s*\((?P<location>[^()]+)\)$", value.strip())
+    if location_match:
+        return location_match.group("employer").strip(), location_match.group("location").strip() or None
+    return value.strip(), None
+
+
 def _parse_work_experience(lines: list[str]) -> list[WorkExperience]:
     """Parse employment inside an explicit experience section first.
 
-    Once the section boundary is known, `Title | Employer` becomes safe and
+    Once the section boundary is known, `Title | Employer` and
+    `Title StartDate - EndDate` / `Employer (Location)` become safe and
     useful for common human-designed resumes. Outside that section we keep the
     stricter labeled fallback so education/languages can never become jobs.
     """
     section = _section_lines(
         lines,
-        ("work experience", "experience", "employment", "experiencia", "experiencia laboral"),
+        (
+            "work experience",
+            "professional experience",
+            "experience",
+            "employment",
+            "employment history",
+            "work history",
+            "career history",
+            "experiencia",
+            "experiencia laboral",
+            "experiencia profesional",
+        ),
     )
     results: list[WorkExperience] = []
 
     if section:
         current: dict[str, str | None] | None = None
         descriptions: list[str] = []
+        expecting_employer = False
 
         def flush() -> None:
-            nonlocal current, descriptions
-            if current is None:
+            nonlocal current, descriptions, expecting_employer
+            if current is None or not (current.get("employer") or "").strip():
+                current = None
+                descriptions = []
+                expecting_employer = False
                 return
             try:
                 item = WorkExperience(
                     title=str(current["title"]).strip(),
                     employer=str(current["employer"]).strip(),
+                    start_date=(current.get("start_date") or "").strip() or None,
+                    end_date=(current.get("end_date") or "").strip() or None,
                     location=(current.get("location") or "").strip() or None,
                     description=" ".join(descriptions).strip() or None,
                 )
             except ValidationError:
                 current = None
                 descriptions = []
+                expecting_employer = False
                 return
             if item not in results:
                 results.append(item)
             current = None
             descriptions = []
+            expecting_employer = False
 
         for line in section:
             if "|" in line:
-                left, right = (part.strip() for part in line.split("|", 1))
+                parts = [part.strip() for part in line.split("|") if part.strip()]
                 if (
-                    1 <= len(left) <= 200
-                    and 1 <= len(right) <= 200
+                    len(parts) >= 2
+                    and 1 <= len(parts[0]) <= 200
+                    and 1 <= len(parts[1]) <= 200
                     and "@" not in line
                     and not re.search(r"\bpage\s+\d+\s+of\s+\d+\b", line, re.IGNORECASE)
                 ):
                     flush()
-                    location = None
-                    employer = right
-                    location_match = re.match(r"^(?P<employer>.+?)\s*\((?P<location>[^()]+)\)$", right)
-                    if location_match:
-                        employer = location_match.group("employer").strip()
-                        location = location_match.group("location").strip()
-                    current = {"title": left, "employer": employer, "location": location}
+                    employer, location = _split_employer_location(parts[1])
+                    start_date, end_date = (None, None)
+                    if len(parts) >= 3:
+                        start_date, end_date = _parse_date_range(parts[2])
+                    current = {
+                        "title": parts[0],
+                        "employer": employer,
+                        "location": location,
+                        "start_date": start_date,
+                        "end_date": end_date,
+                    }
+                    expecting_employer = False
                     continue
+
+            role_match = _ROLE_HEADER_DATE_RE.match(line)
+            if (
+                role_match
+                and "@" not in line
+                and not line.lstrip().startswith(("•", "-", "*"))
+                and 1 <= len(role_match.group("title").strip()) <= 150
+            ):
+                flush()
+                current = {
+                    "title": role_match.group("title").strip(),
+                    "employer": "",
+                    "location": None,
+                    "start_date": role_match.group("start").strip(),
+                    "end_date": role_match.group("end").strip(),
+                }
+                expecting_employer = True
+                continue
+
+            if expecting_employer and current is not None:
+                employer, location = _split_employer_location(line)
+                if 1 <= len(employer) <= 200 and "@" not in employer:
+                    current["employer"] = employer
+                    current["location"] = location
+                    expecting_employer = False
+                    continue
+
             if current is not None:
                 descriptions.append(line)
 

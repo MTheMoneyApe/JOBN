@@ -62,6 +62,7 @@ type GenerateResponse = {
   generation_mode: GenerationMode;
   assisted_status: AssistedStatus;
   fallback_reason?: string | null;
+  warnings?: string[];
 };
 
 type DiffListResponse = {
@@ -85,6 +86,7 @@ type GenerationOutcomeBanner = {
   generation_mode: GenerationMode;
   assisted_status: AssistedStatus;
   fallback_reason?: string | null;
+  warnings?: string[];
 };
 
 function messageFrom(value: unknown): string {
@@ -353,6 +355,7 @@ export default function DocumentsPage() {
         generation_mode: created.generation_mode,
         assisted_status: created.assisted_status,
         fallback_reason: created.fallback_reason,
+        warnings: created.warnings ?? [],
       };
       setLastOutcome(outcome);
       await loadProfileDocuments(selectedProfileId, token, created.document.id);
@@ -712,6 +715,16 @@ export default function DocumentsPage() {
               <p className="external-warning" role="status">
                 <strong>{formatGenerationBanner(activeOutcome)}</strong>
               </p>
+            )}
+            {activeOutcome?.warnings && activeOutcome.warnings.length > 0 && (
+              <div className="external-warning" role="status">
+                <strong>Aviso de evidencia:</strong>
+                <ul>
+                  {activeOutcome.warnings.map((warning) => (
+                    <li key={warning}>{warning}</li>
+                  ))}
+                </ul>
+              </div>
             )}
             {selectedDoc ? (
               <dl className="status-list">

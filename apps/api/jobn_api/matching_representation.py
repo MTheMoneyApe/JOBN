@@ -1,9 +1,54 @@
 import hashlib
 import json
+import re
 from datetime import date
 from typing import Any
 
 from .matching_models import CandidateSnapshot, JobSnapshot
+
+_CURRENT_DATE_TOKENS = {"present", "current", "now", "ongoing", "actual", "actualidad"}
+_MONTH_MAP = {
+    "jan": 1,
+    "january": 1,
+    "ene": 1,
+    "enero": 1,
+    "feb": 2,
+    "february": 2,
+    "febrero": 2,
+    "mar": 3,
+    "march": 3,
+    "marzo": 3,
+    "apr": 4,
+    "april": 4,
+    "abr": 4,
+    "abril": 4,
+    "may": 5,
+    "mayo": 5,
+    "jun": 6,
+    "june": 6,
+    "junio": 6,
+    "jul": 7,
+    "july": 7,
+    "julio": 7,
+    "aug": 8,
+    "august": 8,
+    "ago": 8,
+    "agosto": 8,
+    "sep": 9,
+    "sept": 9,
+    "september": 9,
+    "septiembre": 9,
+    "oct": 10,
+    "october": 10,
+    "octubre": 10,
+    "nov": 11,
+    "november": 11,
+    "noviembre": 11,
+    "dec": 12,
+    "december": 12,
+    "dic": 12,
+    "diciembre": 12,
+}
 
 
 def _canonical(value: Any) -> str:
@@ -60,8 +105,6 @@ def normalized_skills(candidate: CandidateSnapshot) -> set[str]:
 
 def experience_years(candidate: CandidateSnapshot, today: date | None = None) -> float | None:
     today = today or date.today()
-    days = 0
-    usable = False
 
     items: list[dict[str, Any]] = list(candidate.work_experience)
     for fact in candidate.confirmed_facts:
@@ -72,6 +115,7 @@ def experience_years(candidate: CandidateSnapshot, today: date | None = None) ->
             items.append(value)
 
     seen: set[tuple[str, str, str, str]] = set()
+    intervals: list[tuple[date, date]] = []
     for item in items:
         identity = (
             str(item.get("employer") or "").strip().casefold(),
@@ -84,19 +128,51 @@ def experience_years(candidate: CandidateSnapshot, today: date | None = None) ->
         seen.add(identity)
 
         start = _date(item.get("start_date"))
-        end = _date(item.get("end_date")) if item.get("end_date") else today
+        raw_end = item.get("end_date")
+        if raw_end is None or (
+            isinstance(raw_end, str)
+            and (not raw_end.strip() or raw_end.strip().casefold() in _CURRENT_DATE_TOKENS)
+        ):
+            end = today
+        else:
+            end = _date(raw_end)
         if start and end and end >= start:
-            usable = True
-            days += (end - start).days
-    return round(days / 365.25, 2) if usable else None
+            intervals.append((start, end))
+
+    if not intervals:
+        return None
+
+    merged: list[tuple[date, date]] = []
+    for start, end in sorted(intervals):
+        if merged and start <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], end))
+        else:
+            merged.append((start, end))
+
+    days = sum((end - start).days for start, end in merged)
+    return round(days / 365.25, 2)
 
 
 def _date(value: Any) -> date | None:
     if not isinstance(value, str):
         return None
-    for candidate in (value, f"{value}-01", f"{value}-01-01"):
+    cleaned = value.strip()
+    if not cleaned:
+        return None
+    for candidate in (cleaned, f"{cleaned}-01", f"{cleaned}-01-01"):
         try:
             return date.fromisoformat(candidate)
         except ValueError:
             continue
+
+    slash_match = re.match(r"^(?P<month>0?[1-9]|1[0-2])/(?P<year>(?:19|20)\d{2})$", cleaned)
+    if slash_match:
+        return date(int(slash_match.group("year")), int(slash_match.group("month")), 1)
+
+    word_match = re.match(r"^(?P<month>[A-Za-z]+)\s+(?P<year>(?:19|20)\d{2})$", cleaned)
+    if word_match:
+        month = _MONTH_MAP.get(word_match.group("month").casefold())
+        if month is not None:
+            return date(int(word_match.group("year")), month, 1)
+
     return None
