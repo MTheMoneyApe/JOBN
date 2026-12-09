@@ -457,39 +457,76 @@ export default function Home() {
     });
   }
 
+  function buildPreferencesPayload(form: FormData, current: Preferences | null): Preferences {
+    const minimumSalaryRaw = String(form.get("minimum_salary") ?? "").trim();
+    const parsedSalary = minimumSalaryRaw ? Number(minimumSalaryRaw) : null;
+    return {
+      desired_roles: splitList(String(form.get("desired_roles") ?? "")),
+      industries: current?.industries ?? [],
+      countries: splitList(String(form.get("countries") ?? "")),
+      cities: splitList(String(form.get("cities") ?? "")),
+      workplace_modes: form.getAll("workplace_modes").map(String),
+      employment_types: current?.employment_types ?? [],
+      working_hours: current?.working_hours ?? null,
+      experience_level: current?.experience_level ?? null,
+      minimum_salary: parsedSalary !== null && !Number.isNaN(parsedSalary) ? parsedSalary : null,
+      currency: String(form.get("currency") ?? "").trim().toUpperCase() || null,
+      languages: current?.languages ?? [],
+      availability: current?.availability ?? null,
+      conventional_jobs: current?.conventional_jobs ?? true,
+      web3_jobs: current?.web3_jobs ?? false,
+      freelance: current?.freelance ?? false,
+      excluded_employers: splitList(String(form.get("excluded_employers") ?? "")),
+      excluded_industries: current?.excluded_industries ?? [],
+      mandatory_requirements: current?.mandatory_requirements ?? [],
+    };
+  }
+
   async function savePreferences(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!profile) return;
     const form = new FormData(event.currentTarget);
+    const payload = buildPreferencesPayload(form, preferences);
 
     await run(async () => {
       const saved = await request<Preferences>(`/api/v1/profiles/${profile.id}/preferences`, {
         method: "PUT",
-        body: JSON.stringify({
-          desired_roles: splitList(String(form.get("desired_roles") ?? "")),
-          industries: [],
-          countries: splitList(String(form.get("countries") ?? "")),
-          cities: splitList(String(form.get("cities") ?? "")),
-          workplace_modes: form.getAll("workplace_modes"),
-          employment_types: [],
-          working_hours: null,
-          experience_level: null,
-          minimum_salary: form.get("minimum_salary") ? Number(form.get("minimum_salary")) : null,
-          currency: String(form.get("currency") ?? "").toUpperCase() || null,
-          languages: [],
-          availability: null,
-          conventional_jobs: true,
-          web3_jobs: false,
-          freelance: false,
-          excluded_employers: splitList(String(form.get("excluded_employers") ?? "")),
-          excluded_industries: [],
-          mandatory_requirements: [],
-        }),
+        body: JSON.stringify(payload),
       });
       setPreferences(saved);
       await loadProfileData(profile.id);
       setSetupActive(false);
       setNotice("Configuración lista. Tu dashboard ya está preparado.");
+    });
+  }
+
+  async function saveExistingPreferences(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!profile) return;
+    const form = new FormData(event.currentTarget);
+    const payload = buildPreferencesPayload(form, preferences);
+
+    await run(async () => {
+      const saved = await request<Preferences>(`/api/v1/profiles/${profile.id}/preferences`, {
+        method: "PUT",
+        body: JSON.stringify(payload),
+      });
+      setPreferences(saved);
+      let matchesRecalculated = false;
+      if (dashboardJobs.length > 0) {
+        try {
+          await request(`/api/v1/profiles/${profile.id}/matches/refresh`, { method: "POST" });
+          matchesRecalculated = true;
+        } catch {
+          /* Matching refresh failure should not block saving preferences. */
+        }
+      }
+      await loadProfileData(profile.id);
+      setNotice(
+        matchesRecalculated
+          ? "Preferencias guardadas y coincidencias recalculadas. JOBN revisará la vigencia de las candidaturas que dependan de estos datos."
+          : "Preferencias guardadas. JOBN las usará al calcular nuevas coincidencias.",
+      );
     });
   }
 
@@ -1143,48 +1180,88 @@ export default function Home() {
                     <p>
                       Estas preferencias vienen de ti, no del CV. Puedes cambiarlas más adelante.
                     </p>
-                    <form onSubmit={savePreferences}>
+                    <form key={preferences ? JSON.stringify(preferences) : "step3-prefs"} onSubmit={savePreferences}>
                       <div className="field">
                         <label htmlFor="desired-roles">Roles objetivo</label>
                         <input
                           id="desired-roles"
                           name="desired_roles"
-                          defaultValue={preferences?.desired_roles.join(", ") ?? profile.headline ?? ""}
+                          defaultValue={preferences?.desired_roles.join(", ") || profile.headline || ""}
                         />
                       </div>
                       <div className="field-grid">
                         <div className="field">
                           <label htmlFor="countries">Países</label>
-                          <input id="countries" name="countries" defaultValue={preferences?.countries.join(", ")} />
+                          <input id="countries" name="countries" defaultValue={preferences?.countries.join(", ") ?? ""} />
                         </div>
                         <div className="field">
                           <label htmlFor="cities">Ciudades</label>
                           <input
                             id="cities"
                             name="cities"
-                            defaultValue={preferences?.cities.join(", ") ?? profile.location ?? ""}
+                            defaultValue={preferences?.cities.join(", ") || profile.location || ""}
                           />
                         </div>
                         <div className="field">
                           <label htmlFor="minimum-salary">Salario mínimo opcional</label>
-                          <input id="minimum-salary" name="minimum_salary" type="number" min="0" />
+                          <input
+                            id="minimum-salary"
+                            name="minimum_salary"
+                            type="number"
+                            min="0"
+                            defaultValue={preferences?.minimum_salary ?? ""}
+                          />
                         </div>
                         <div className="field">
                           <label htmlFor="currency">Moneda</label>
-                          <input id="currency" name="currency" maxLength={3} placeholder="EUR" />
+                          <input
+                            id="currency"
+                            name="currency"
+                            maxLength={3}
+                            placeholder="EUR"
+                            defaultValue={preferences?.currency ?? ""}
+                          />
                         </div>
                       </div>
                       <fieldset>
                         <legend>Modalidad</legend>
                         <div className="checks">
-                          <label><input type="checkbox" name="workplace_modes" value="remote" /> Remoto</label>
-                          <label><input type="checkbox" name="workplace_modes" value="hybrid" /> Híbrido</label>
-                          <label><input type="checkbox" name="workplace_modes" value="onsite" /> Presencial</label>
+                          <label>
+                            <input
+                              type="checkbox"
+                              name="workplace_modes"
+                              value="remote"
+                              defaultChecked={preferences?.workplace_modes.includes("remote") ?? false}
+                            />{" "}
+                            Remoto
+                          </label>
+                          <label>
+                            <input
+                              type="checkbox"
+                              name="workplace_modes"
+                              value="hybrid"
+                              defaultChecked={preferences?.workplace_modes.includes("hybrid") ?? false}
+                            />{" "}
+                            Híbrido
+                          </label>
+                          <label>
+                            <input
+                              type="checkbox"
+                              name="workplace_modes"
+                              value="onsite"
+                              defaultChecked={preferences?.workplace_modes.includes("onsite") ?? false}
+                            />{" "}
+                            Presencial
+                          </label>
                         </div>
                       </fieldset>
                       <div className="field">
                         <label htmlFor="excluded-employers">Empresas que no quieres ver</label>
-                        <input id="excluded-employers" name="excluded_employers" />
+                        <input
+                          id="excluded-employers"
+                          name="excluded_employers"
+                          defaultValue={preferences?.excluded_employers.join(", ") ?? ""}
+                        />
                       </div>
                       <button className="primary" type="submit" disabled={busy}>Terminar configuración</button>
                     </form>
@@ -1277,7 +1354,7 @@ export default function Home() {
               </section>
 
               <details className="panel" id="profile">
-                <summary><strong>Perfil y datos personales</strong></summary>
+                <summary><strong>Perfil, datos personales y preferencias</strong></summary>
                 <p className="step-kicker">Perfil local listo</p>
                 <h2>Tu información profesional</h2>
                 <p>
@@ -1340,6 +1417,106 @@ export default function Home() {
                 </div>
                 <button className="primary" type="submit" disabled={busy}>Guardar cambios</button>
               </form>
+
+              <section aria-labelledby="profile-preferences-heading">
+                <h3 id="profile-preferences-heading">Preferencias laborales</h3>
+                <p>
+                  Ajusta los roles, ubicación, modalidad o salario mínimo que buscas. Al guardar, JOBN recalculará
+                  tus coincidencias y revisará la vigencia de tus candidaturas.
+                </p>
+                <form
+                  key={preferences ? JSON.stringify(preferences) : "profile-prefs-loading"}
+                  onSubmit={saveExistingPreferences}
+                >
+                  <div className="field">
+                    <label htmlFor="pref-desired-roles">Roles objetivo</label>
+                    <input
+                      id="pref-desired-roles"
+                      name="desired_roles"
+                      defaultValue={preferences?.desired_roles.join(", ") ?? ""}
+                    />
+                  </div>
+                  <div className="field-grid">
+                    <div className="field">
+                      <label htmlFor="pref-countries">Países</label>
+                      <input
+                        id="pref-countries"
+                        name="countries"
+                        defaultValue={preferences?.countries.join(", ") ?? ""}
+                      />
+                    </div>
+                    <div className="field">
+                      <label htmlFor="pref-cities">Ciudades</label>
+                      <input
+                        id="pref-cities"
+                        name="cities"
+                        defaultValue={preferences?.cities.join(", ") ?? ""}
+                      />
+                    </div>
+                    <div className="field">
+                      <label htmlFor="pref-minimum-salary">Salario mínimo opcional</label>
+                      <input
+                        id="pref-minimum-salary"
+                        name="minimum_salary"
+                        type="number"
+                        min="0"
+                        defaultValue={preferences?.minimum_salary ?? ""}
+                      />
+                    </div>
+                    <div className="field">
+                      <label htmlFor="pref-currency">Moneda</label>
+                      <input
+                        id="pref-currency"
+                        name="currency"
+                        maxLength={3}
+                        placeholder="EUR"
+                        defaultValue={preferences?.currency ?? ""}
+                      />
+                    </div>
+                  </div>
+                  <fieldset>
+                    <legend>Modalidad</legend>
+                    <div className="checks">
+                      <label>
+                        <input
+                          type="checkbox"
+                          name="workplace_modes"
+                          value="remote"
+                          defaultChecked={preferences?.workplace_modes.includes("remote") ?? false}
+                        />{" "}
+                        Remoto
+                      </label>
+                      <label>
+                        <input
+                          type="checkbox"
+                          name="workplace_modes"
+                          value="hybrid"
+                          defaultChecked={preferences?.workplace_modes.includes("hybrid") ?? false}
+                        />{" "}
+                        Híbrido
+                      </label>
+                      <label>
+                        <input
+                          type="checkbox"
+                          name="workplace_modes"
+                          value="onsite"
+                          defaultChecked={preferences?.workplace_modes.includes("onsite") ?? false}
+                        />{" "}
+                        Presencial
+                      </label>
+                    </div>
+                  </fieldset>
+                  <div className="field">
+                    <label htmlFor="pref-excluded-employers">Empresas que no quieres ver</label>
+                    <input
+                      id="pref-excluded-employers"
+                      name="excluded_employers"
+                      defaultValue={preferences?.excluded_employers.join(", ") ?? ""}
+                    />
+                  </div>
+                  <button className="primary" type="submit" disabled={busy}>Guardar preferencias</button>
+                </form>
+              </section>
 
               <div className="item-list">
                 <article className="item">
