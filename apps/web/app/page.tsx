@@ -737,7 +737,7 @@ export default function Home() {
       <main className="shell">
         <aside className="system-card" aria-labelledby="system-title">
           <div>
-            <p className="eyebrow">AI Career Agent</p>
+            <p className="eyebrow">Agente profesional local</p>
             <h1 id="main-heading" tabIndex={-1}>Tu carrera, bajo tu control.</h1>
             <p className="lede">
               JOBN hace el trabajo pesado. Tú revisas los datos y tomas las decisiones.

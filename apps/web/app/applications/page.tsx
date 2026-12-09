@@ -388,20 +388,20 @@ function formatEvidenceItem(ref: AnswerEvidenceRef): { primary: string; secondar
 }
 
 function formatStalenessReason(reason: string): string {
-  if (reason === "source_profile_changed") return "Profile changed (tu perfil fue modificado)";
-  if (reason === "source_job_changed") return "Job changed (la oferta fue actualizada)";
-  if (reason === "target_job_closed") return "Job closed (la oferta está cerrada)";
+  if (reason === "source_profile_changed") return "Perfil modificado (tu perfil fue modificado)";
+  if (reason === "source_job_changed") return "Oferta modificada (la oferta fue actualizada)";
+  if (reason === "target_job_closed") return "Oferta cerrada (la oferta está cerrada)";
   if (reason.startsWith("resume_")) {
-    return "Resume changed (el CV adjunto quedó obsoleto o cambió de estado)";
+    return "CV modificado (el CV adjunto quedó obsoleto o cambió de estado)";
   }
   if (reason.startsWith("cover_letter_")) {
-    return "Cover letter changed (la carta adjunta quedó obsoleta o cambió de estado)";
+    return "Carta modificada (la carta adjunta quedó obsoleta o cambió de estado)";
   }
   if (reason.startsWith("fact_provenance_changed:")) {
-    return "Confirmed fact changed (un hecho citado como evidencia dejó de estar confirmado)";
+    return "Evidencia modificada (un hecho citado como evidencia dejó de estar confirmado)";
   }
   if (reason.startsWith("document_provenance_changed:")) {
-    return "Referenced document changed (un documento citado como evidencia dejó de estar aprobado)";
+    return "Documento de referencia modificado (un documento citado como evidencia dejó de estar aprobado)";
   }
   return reason.replaceAll("_", " ");
 }
@@ -421,7 +421,7 @@ function formatEventLabel(eventType: string): string {
     case "answer_confirmed":
       return "Respuesta confirmada por el usuario";
     case "staleness_detected":
-      return "Vigencia invalidada (stale)";
+      return "Vigencia invalidada";
     case "state_changed":
       return "Cambio de estado";
     case "opened_external":
@@ -436,20 +436,66 @@ function formatEventLabel(eventType: string): string {
 }
 
 const QUESTION_TYPES: Array<{ value: QuestionType; label: string }> = [
-  { value: "unknown", label: "Detectar automáticamente (unknown)" },
-  { value: "short_text", label: "Texto corto (short_text)" },
-  { value: "long_text", label: "Texto largo (long_text)" },
-  { value: "yes_no", label: "Sí / No (yes_no)" },
-  { value: "number", label: "Número (number)" },
-  { value: "date", label: "Fecha (date)" },
-  { value: "url", label: "URL (url)" },
-  { value: "email", label: "Correo electrónico (email)" },
-  { value: "phone", label: "Teléfono (phone)" },
-  { value: "single_select", label: "Selección única (single_select)" },
-  { value: "multi_select", label: "Selección múltiple (multi_select)" },
-  { value: "file_request", label: "Solicitud de archivo (file_request)" },
-  { value: "attestation", label: "Declaración legal (attestation)" },
+  { value: "unknown", label: "Detectar automáticamente" },
+  { value: "short_text", label: "Texto corto" },
+  { value: "long_text", label: "Texto largo" },
+  { value: "yes_no", label: "Sí / No" },
+  { value: "number", label: "Número" },
+  { value: "date", label: "Fecha" },
+  { value: "url", label: "URL" },
+  { value: "email", label: "Correo electrónico" },
+  { value: "phone", label: "Teléfono" },
+  { value: "single_select", label: "Selección única" },
+  { value: "multi_select", label: "Selección múltiple" },
+  { value: "file_request", label: "Solicitud de archivo" },
+  { value: "attestation", label: "Declaración legal" },
 ];
+
+function questionTypeLabel(questionType: QuestionType): string {
+  if (questionType === "unknown") return "Sin especificar";
+  return QUESTION_TYPES.find((item) => item.value === questionType)?.label ?? questionType;
+}
+
+function questionSourceLabel(source: ApplicationQuestion["source"]): string {
+  switch (source) {
+    case "manual":
+      return "Manual";
+    case "pasted":
+      return "Pegada";
+    case "imported":
+      return "Importada";
+  }
+}
+
+function docStateLabel(state: string): string {
+  switch (state) {
+    case "draft":
+      return "borrador";
+    case "reviewed":
+      return "revisado";
+    case "approved":
+      return "aprobado";
+    case "stale":
+      return "necesita actualización";
+    case "superseded":
+      return "sustituido";
+    default:
+      return state;
+  }
+}
+
+function eligibilityStateLabel(state: string): string {
+  switch (state) {
+    case "eligible":
+      return "Elegible";
+    case "blocked":
+      return "No elegible por una restricción";
+    case "needs_review":
+      return "Requiere revisión";
+    default:
+      return state.replaceAll("_", " ");
+  }
+}
 
 export default function ApplicationsPage() {
   const [token, setToken] = useState("");
@@ -1281,7 +1327,7 @@ export default function ApplicationsPage() {
 
       <main className="jobs-shell">
         <header className="jobs-intro">
-          <p className="eyebrow">Application Assistant</p>
+          <p className="eyebrow">Asistente de candidaturas</p>
           <h1 id="applications-heading" tabIndex={-1}>
             Prepara la candidatura. Tú decides cuándo enviarla.
           </h1>
@@ -1410,7 +1456,7 @@ export default function ApplicationsPage() {
                 <option value="">Sin coincidencia asociada</option>
                 {matchesForCreate.map((m) => (
                   <option key={m.id} value={m.id}>
-                    {m.title} · {m.score.toFixed(1)}/100 ({m.eligibility_state.replaceAll("_", " ")})
+                    {m.title} · {m.score.toFixed(1)}/100 ({eligibilityStateLabel(m.eligibility_state)})
                   </option>
                 ))}
                 {contextMatchId &&
@@ -1588,7 +1634,7 @@ export default function ApplicationsPage() {
                   <dt>CV adjunto</dt>
                   <dd>
                     {selectedAppResume
-                      ? `${selectedAppResume.title} (${selectedAppResume.state})`
+                      ? `${selectedAppResume.title} (${docStateLabel(selectedAppResume.state)})`
                       : selectedApp.resume_document_id
                         ? "CV vinculado"
                         : "Sin CV"}
@@ -1598,7 +1644,7 @@ export default function ApplicationsPage() {
                   <dt>Carta de presentación</dt>
                   <dd>
                     {selectedAppCover
-                      ? `${selectedAppCover.title} (${selectedAppCover.state})`
+                      ? `${selectedAppCover.title} (${docStateLabel(selectedAppCover.state)})`
                       : selectedApp.cover_letter_document_id
                         ? "Carta vinculada"
                         : "No adjunta (opcional)"}
@@ -1781,7 +1827,7 @@ export default function ApplicationsPage() {
                   <div className="external-warning">
                     <h3 id="confirm-withdraw-heading">Confirmar retirada de candidatura</h3>
                     <p id="confirm-withdraw-desc">
-                      La candidatura pasará a estado WITHDRAWN. El historial local permanecerá
+                      La candidatura pasará al estado Retirada. El historial local permanecerá
                       conservado en SQLCipher y no se eliminará.
                     </p>
                     <div className="field">
@@ -1836,13 +1882,13 @@ export default function ApplicationsPage() {
                 <h2 id="readiness-heading">Estado del paquete</h2>
                 <dl className="status-list">
                   <div>
-                    <dt>Resume approved</dt>
+                    <dt>CV aprobado</dt>
                     <dd data-state={readiness.has_approved_resume ? "ok" : "warn"}>
                       {readiness.has_approved_resume ? "✓ Aprobado y vigente" : "✕ Pendiente"}
                     </dd>
                   </div>
                   <div>
-                    <dt>Cover letter approved</dt>
+                    <dt>Carta de presentación aprobada</dt>
                     <dd
                       data-state={
                         !selectedApp.cover_letter_document_id || readiness.has_approved_cover_letter
@@ -1858,7 +1904,7 @@ export default function ApplicationsPage() {
                     </dd>
                   </div>
                   <div>
-                    <dt>Required questions completed</dt>
+                    <dt>Preguntas obligatorias completadas</dt>
                     <dd data-state={readiness.missing_required_question_ids.length === 0 ? "ok" : "warn"}>
                       {readiness.missing_required_question_ids.length === 0
                         ? "✓ Completadas"
@@ -1866,7 +1912,7 @@ export default function ApplicationsPage() {
                     </dd>
                   </div>
                   <div>
-                    <dt>Sensitive answers confirmed</dt>
+                    <dt>Respuestas sensibles confirmadas</dt>
                     <dd
                       data-state={
                         readiness.unconfirmed_sensitive_question_ids.length === 0 ? "ok" : "warn"
@@ -1878,7 +1924,7 @@ export default function ApplicationsPage() {
                     </dd>
                   </div>
                   <div>
-                    <dt>Sources current</dt>
+                    <dt>Fuentes vigentes</dt>
                     <dd data-state={!readiness.is_stale && readiness.job_is_open ? "ok" : "warn"}>
                       {!readiness.is_stale && readiness.job_is_open
                         ? "✓ Vigentes y oferta abierta"
@@ -1886,7 +1932,7 @@ export default function ApplicationsPage() {
                     </dd>
                   </div>
                   <div>
-                    <dt>Ready for review</dt>
+                    <dt>Lista para revisión</dt>
                     <dd data-state={readiness.is_ready ? "ok" : "warn"}>
                       {readiness.is_ready ? "✓ Sí" : "✕ No"}
                     </dd>
@@ -2049,8 +2095,9 @@ export default function ApplicationsPage() {
                     </label>
                   </div>
                   <p className="hint">
-                    Las preguntas <code>MANUAL ONLY</code> nunca se envían a IA ni reciben
-                    sugerencias automáticas. Tus respuestas ya confirmadas se conservan intactas.
+                    Las preguntas de <strong>Solo respuesta manual</strong> nunca se envían a IA ni
+                    reciben sugerencias automáticas. Tus respuestas ya confirmadas se conservan
+                    intactas.
                   </p>
                   <div className="button-row">
                     <button
@@ -2145,7 +2192,8 @@ export default function ApplicationsPage() {
                         </header>
 
                         <p className="meta">
-                          Tipo: {question.question_type} · Origen: {question.source}
+                          Tipo: {questionTypeLabel(question.question_type)} · Origen:{" "}
+                          {questionSourceLabel(question.source)}
                           {ans ? ` · Modo: ${generationModeLabel(ans.generation_mode)}` : ""}
                           {ans?.user_confirmed_at ? ` · Confirmada: ${ans.user_confirmed_at}` : ""}
                         </p>

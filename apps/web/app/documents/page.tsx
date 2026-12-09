@@ -141,6 +141,25 @@ function generationModeLabel(mode: GenerationMode): string {
   }
 }
 
+function diffOperationLabel(operation: string): string {
+  switch (operation) {
+    case "ADD_FROM_VERIFIED_SOURCE":
+      return "Añadido desde fuente verificada";
+    case "KEEP":
+      return "Conservado";
+    case "REORDER":
+      return "Reordenado";
+    case "REPHRASE":
+      return "Reformulado";
+    case "SHORTEN":
+      return "Resumido";
+    case "OMIT":
+      return "Omitido";
+    default:
+      return operation.replaceAll("_", " ");
+  }
+}
+
 function formatGenerationBanner(outcome: GenerationOutcomeBanner): string {
   if (outcome.assisted_status === "assisted_success") {
     return "Asistencia local aplicada y validada contra tu evidencia confirmada.";
@@ -658,8 +677,8 @@ export default function DocumentsPage() {
                 onChange={(event) => setDocumentType(event.target.value as DocumentType)}
                 disabled={busy}
               >
-                <option value="resume">CV ATS (resume)</option>
-                <option value="cover_letter">Carta de presentación (cover_letter)</option>
+                <option value="resume">CV ATS</option>
+                <option value="cover_letter">Carta de presentación</option>
               </select>
             </div>
 
@@ -755,14 +774,14 @@ export default function DocumentsPage() {
                 <div>
                   <dt>Evidencia y cambios</dt>
                   <dd>
-                    {selectedDoc.claims.length} afirmaciones · {selectedDiffs.length} diffs ·{" "}
+                    {selectedDoc.claims.length} afirmaciones · {selectedDiffs.length} cambios ·{" "}
                     {selectedDoc.exports.length} exportaciones
                   </dd>
                 </div>
               </dl>
             ) : (
               <p className="empty">
-                Genera o selecciona un borrador para revisar su contenido, diffs, vigencia y
+                Genera o selecciona un borrador para revisar su contenido, cambios, vigencia y
                 descarga.
               </p>
             )}
@@ -859,7 +878,7 @@ export default function DocumentsPage() {
                     <article key={diff.id} className="fact">
                       <header>
                         <strong>{diff.section}</strong>
-                        <span className="badge">{diff.operation}</span>
+                        <span className="badge">{diffOperationLabel(diff.operation)}</span>
                       </header>
                       <p className="meta">{diff.reason}</p>
                       {diff.before_text && (

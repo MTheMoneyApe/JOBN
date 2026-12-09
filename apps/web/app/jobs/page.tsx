@@ -35,6 +35,34 @@ function errorMessage(value: unknown) {
   return "La operación no pudo completarse.";
 }
 
+function provenanceStateLabel(state: string): string {
+  switch (state) {
+    case "direct_ats_verified":
+      return "ATS directo verificado";
+    case "superteam_agent_verified":
+      return "Superteam verificado";
+    case "firecrawl_web_discovered":
+      return "Descubierta en la web";
+    default:
+      return state.replaceAll("_", " ");
+  }
+}
+
+function workplaceTypeLabel(workplaceType: string): string {
+  switch (workplaceType) {
+    case "remote":
+      return "Remoto";
+    case "hybrid":
+      return "Híbrido";
+    case "onsite":
+      return "Presencial";
+    case "unknown":
+      return "No especificada";
+    default:
+      return workplaceType;
+  }
+}
+
 function sourceIdentifier(sourceType: string, value: string): string {
   const trimmed = value.trim();
   if (!trimmed) return "";
@@ -149,11 +177,13 @@ export default function JobsPage() {
             `${created.label} añadida · ${synced.fetched ?? 0} empleo(s) verificado(s).`,
           );
         } else {
-          setNotice(
-            `${created.label} fue añadida, pero la fuente respondió con un fallo. Puedes reintentarlo con Sincronizar.`,
+          setError(
+            synced.error
+              ? `${created.label} añadida, pero falló la sincronización: ${synced.error}`
+              : `${created.label} añadida, pero la fuente respondió con un fallo. Puedes reintentarlo con Sincronizar.`,
           );
         }
-      } catch {
+      } catch (reason) {
         try {
           await load();
         } catch {
@@ -163,8 +193,9 @@ export default function JobsPage() {
               : [...current, created],
           );
         }
-        setNotice(
-          `${created.label} añadida. El motor local no respondió al primer sync; pulsa Sincronizar para reintentarlo.`,
+        const detail = reason instanceof Error ? ` (${reason.message})` : "";
+        setError(
+          `${created.label} añadida, pero no se pudo completar la primera sincronización${detail}. Pulsa Sincronizar para reintentarlo.`,
         );
       }
     });
@@ -177,11 +208,15 @@ export default function JobsPage() {
         { method: "POST" },
       );
       await load();
-      setNotice(
-        result.status === "success"
-          ? `${source.label}: ${result.fetched ?? 0} empleo(s) verificado(s).`
-          : `${source.label}: la sincronización falló; revisa el estado de la fuente.`,
-      );
+      if (result.status === "success") {
+        setNotice(`${source.label}: ${result.fetched ?? 0} empleo(s) verificado(s).`);
+      } else {
+        setError(
+          result.error
+            ? `${source.label}: falló la sincronización (${result.error}).`
+            : `${source.label}: la sincronización falló; revisa el estado de la fuente.`,
+        );
+      }
     });
   }
 
@@ -360,7 +395,7 @@ export default function JobsPage() {
         <form action="/api/v1/jobs/discover/firecrawl" method="post" aria-labelledby="firecrawl-title" onSubmit={firecrawl}><h2 id="firecrawl-title">Búsqueda web opcional</h2>{externalSearchConfigured && <p className="hint">La búsqueda externa ya se ha usado en este espacio local; sus resultados permanecen cifrados.</p>}<p id="firecrawl-warning" className="external-warning"><strong>Firecrawl es externo y opcional.</strong> Solo si confirmas esta búsqueda, los términos, ubicación y preferencia remota saldrán de este dispositivo. JOBN no envía tu perfil, CV, skills ni historial.</p><div className="field"><label htmlFor="external-query">Términos públicos <span aria-hidden="true">*</span></label><input id="external-query" name="query" required minLength={2} maxLength={300} aria-describedby="firecrawl-warning" /></div><div className="field-grid"><div className="field"><label htmlFor="external-location">Ubicación pública</label><input id="external-location" name="location" maxLength={150} /></div><div className="field"><label htmlFor="external-remote">Modalidad</label><select id="external-remote" name="remote"><option value="any">Cualquiera</option><option value="true">Remoto</option><option value="false">Presencial</option></select></div></div><button className="primary" type="submit" disabled={busy}>Confirmar búsqueda externa</button></form>
       </div>
 
-      <section aria-labelledby="results-title"><h2 id="results-title">Resultados ({jobs.length})</h2>{jobs.length === 0 ? <p className="empty">No hay empleos para estos filtros. Los fallos se muestran arriba.</p> : <ul className="job-grid" role="list">{jobs.map((job) => <li key={job.id}><article className="job-card"><header><span className="badge">{job.provenance_state.replaceAll("_", " ")}</span><h3>{job.title}</h3><p>{job.company}</p></header><dl><div><dt>Ubicación</dt><dd>{[job.location, job.country].filter(Boolean).join(", ") || "No indicada"}</dd></div><div><dt>Modalidad</dt><dd>{job.workplace_type}</dd></div><div><dt>Verificado</dt><dd>{new Date(job.last_verified).toLocaleString()}</dd></div></dl><button type="button" onClick={() => setSelected(job)}>Inspeccionar <span className="visually-hidden">{job.title} en {job.company}</span></button></article></li>)}</ul>}</section>
+      <section aria-labelledby="results-title"><h2 id="results-title">Resultados ({jobs.length})</h2>{jobs.length === 0 ? <p className="empty">No hay empleos para estos filtros. Los fallos se muestran arriba.</p> : <ul className="job-grid" role="list">{jobs.map((job) => <li key={job.id}><article className="job-card"><header><span className="badge">{provenanceStateLabel(job.provenance_state)}</span><h3>{job.title}</h3><p>{job.company}</p></header><dl><div><dt>Ubicación</dt><dd>{[job.location, job.country].filter(Boolean).join(", ") || "No indicada"}</dd></div><div><dt>Modalidad</dt><dd>{workplaceTypeLabel(job.workplace_type)}</dd></div><div><dt>Verificado</dt><dd>{new Date(job.last_verified).toLocaleString()}</dd></div></dl><button type="button" onClick={() => setSelected(job)}>Inspeccionar <span className="visually-hidden">{job.title} en {job.company}</span></button></article></li>)}</ul>}</section>
 
       {selected && (() => {
         const descriptionParagraphs = formatJobDescription(selected.description);
