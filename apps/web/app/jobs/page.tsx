@@ -4,6 +4,7 @@ import { FormEvent, useEffect, useState } from "react";
 import Link from "next/link";
 
 import { MainNav } from "../_components/main-nav";
+import { formatJobDescription } from "../_lib/job-description";
 import { bootstrapLocalSession, localFetch } from "../_lib/local-api";
 
 type Job = {
@@ -361,7 +362,23 @@ export default function JobsPage() {
 
       <section aria-labelledby="results-title"><h2 id="results-title">Resultados ({jobs.length})</h2>{jobs.length === 0 ? <p className="empty">No hay empleos para estos filtros. Los fallos se muestran arriba.</p> : <ul className="job-grid" role="list">{jobs.map((job) => <li key={job.id}><article className="job-card"><header><span className="badge">{job.provenance_state.replaceAll("_", " ")}</span><h3>{job.title}</h3><p>{job.company}</p></header><dl><div><dt>Ubicación</dt><dd>{[job.location, job.country].filter(Boolean).join(", ") || "No indicada"}</dd></div><div><dt>Modalidad</dt><dd>{job.workplace_type}</dd></div><div><dt>Verificado</dt><dd>{new Date(job.last_verified).toLocaleString()}</dd></div></dl><button type="button" onClick={() => setSelected(job)}>Inspeccionar <span className="visually-hidden">{job.title} en {job.company}</span></button></article></li>)}</ul>}</section>
 
-      {selected && <aside className="job-detail" aria-labelledby="job-detail-title"><button type="button" onClick={() => setSelected(null)}>Cerrar detalle</button><h2 id="job-detail-title">{selected.title}</h2><p className="lede">{selected.company} · {[selected.location, selected.country].filter(Boolean).join(", ") || "Ubicación no indicada"}</p><p>{selected.description || "La fuente no proporcionó descripción."}</p>{(selected.compensation_text || selected.compensation_min || selected.compensation_max) && <p><strong>Compensación:</strong> {selected.compensation_text || `${selected.compensation_min ?? "?"}–${selected.compensation_max ?? "?"} ${selected.currency ?? ""}`}</p>}<div className="button-row">{selected.public_job_url && <a className="button-link" href={selected.public_job_url} target="_blank" rel="noreferrer">Abrir publicación original</a>}{selected.application_url && <a className="button-link primary" href={selected.application_url} target="_blank" rel="noreferrer">Abrir solicitud</a>}</div></aside>}
+      {selected && (() => {
+        const descriptionParagraphs = formatJobDescription(selected.description);
+        return (
+          <aside className="job-detail" aria-labelledby="job-detail-title">
+            <button type="button" onClick={() => setSelected(null)}>Cerrar detalle</button>
+            <h2 id="job-detail-title">{selected.title}</h2>
+            <p className="lede">{selected.company} · {[selected.location, selected.country].filter(Boolean).join(", ") || "Ubicación no indicada"}</p>
+            {descriptionParagraphs.length > 0 ? (
+              descriptionParagraphs.map((paragraph, index) => <p key={index}>{paragraph}</p>)
+            ) : (
+              <p>La fuente no proporcionó descripción.</p>
+            )}
+            {(selected.compensation_text || selected.compensation_min || selected.compensation_max) && <p><strong>Compensación:</strong> {selected.compensation_text || `${selected.compensation_min ?? "?"}–${selected.compensation_max ?? "?"} ${selected.currency ?? ""}`}</p>}
+            <div className="button-row">{selected.public_job_url && <a className="button-link" href={selected.public_job_url} target="_blank" rel="noreferrer">Abrir publicación original</a>}{selected.application_url && <a className="button-link primary" href={selected.application_url} target="_blank" rel="noreferrer">Abrir solicitud</a>}</div>
+          </aside>
+        );
+      })()}
     </main>
   </>;
 }
