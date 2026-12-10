@@ -1,0 +1,69 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [feat/**]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Backend (Ruff & Pytest)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up uv and Python 3.12
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+          enable-cache: true
+
+      - name: Install Python dependencies from lockfile
+        run: uv sync --all-packages --all-groups --frozen
+
+      - name: Run Ruff lint check
+        run: uv run --project apps/api ruff check apps/api
+
+      - name: Run backend pytest suite (excluding opt-in live integrations)
+        run: uv run --project apps/api pytest -c apps/api/pyproject.toml -rs
+
+  frontend:
+    name: Frontend (Typecheck, Lint, XSS Tests, Build)
+    runs-on: ubuntu-latest
+    env:
+      CI: "true"
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "pnpm"
+
+      - name: Install frontend dependencies from lockfile
+        run: pnpm install --frozen-lockfile
+
+      - name: TypeScript typecheck
+        run: pnpm typecheck
+
+      - name: ESLint
+        run: pnpm lint
+
+      - name: Frontend security / XSS tests
+        run: node --test apps/web/app/_lib/job-description.test.mjs
+
+      - name: Next.js production build
+        run: pnpm build

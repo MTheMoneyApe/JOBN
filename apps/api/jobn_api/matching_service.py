@@ -1,6 +1,7 @@
 import httpx
 
 from .embedding_client import EmbeddingError, LocalEmbeddingClient
+from .local_requirement_client import LocalRequirementClient, RequirementExtractionError
 from .matching_engine import score_match
 from .matching_repository import MatchingRepository
 from .matching_representation import candidate_text, content_hash, job_text
@@ -12,12 +13,19 @@ class MatchingService:
         self,
         repository: MatchingRepository,
         embedder: LocalEmbeddingClient | None = None,
+        requirement_analyzer: LocalRequirementClient | None = None,
     ):
-        self.repository, self.embedder = repository, embedder
+        self.repository = repository
+        self.embedder = embedder
+        self.requirement_analyzer = requirement_analyzer
 
     async def status(self) -> dict:
         if self.embedder is None:
-            return {"mode": "deterministic", "semantic_available": False}
+            return {
+                "mode": "deterministic",
+                "semantic_available": False,
+                "requirement_assist_enabled": self.requirement_analyzer is not None,
+            }
         try:
             identity = await self.embedder.identity()
             return {
@@ -25,9 +33,28 @@ class MatchingService:
                 "semantic_available": True,
                 "model": identity.model_name,
                 "provider": identity.provider,
+                "requirement_assist_enabled": self.requirement_analyzer is not None,
             }
         except (EmbeddingError, httpx.HTTPError, OSError):
-            return {"mode": "deterministic", "semantic_available": False}
+            return {
+                "mode": "deterministic",
+                "semantic_available": False,
+                "requirement_assist_enabled": self.requirement_analyzer is not None,
+            }
+
+    async def _requirements(self, description: str | None):
+        deterministic = deterministic_requirements(description)
+        if (
+            self.requirement_analyzer is None
+            or not description
+            or deterministic.required_skills
+            or deterministic.preferred_skills
+        ):
+            return deterministic
+        try:
+            return await self.requirement_analyzer.analyze(description)
+        except (RequirementExtractionError, httpx.HTTPError, OSError):
+            return deterministic
 
     async def refresh(self, profile_id: str, limit: int = 100) -> list:
         candidate = self.repository.candidate(profile_id)
@@ -72,7 +99,7 @@ class MatchingService:
                 identity = profile_vector = model_id = None
         results = []
         for job in jobs:
-            analysis = deterministic_requirements(job.description)
+            analysis = await self._requirements(job.description)
             job_input, job_vector = job_text(job), None
             job_hash = content_hash(job_input)
             self.repository.save_analysis(job.id, job_hash, analysis)

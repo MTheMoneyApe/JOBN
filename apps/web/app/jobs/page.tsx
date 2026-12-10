@@ -3,7 +3,9 @@
 import { FormEvent, useEffect, useState } from "react";
 import Link from "next/link";
 
-const API = "http://127.0.0.1:8000";
+import { MainNav } from "../_components/main-nav";
+import { formatJobDescription } from "../_lib/job-description";
+import { bootstrapLocalSession, localFetch } from "../_lib/local-api";
 
 type Job = {
   id: string; title: string; company: string; description?: string | null;
@@ -13,7 +15,16 @@ type Job = {
   public_job_url?: string | null; application_url?: string | null; last_verified: string;
   status: string; provenance_state: string;
 };
-type Source = { id: string; label: string; source_type: string; enabled: boolean; last_sync_at?: string | null; last_success_at?: string | null; last_error?: string | null };
+type Source = {
+  id: string;
+  label: string;
+  source_type: string;
+  source_identifier: string;
+  enabled: boolean;
+  last_sync_at?: string | null;
+  last_success_at?: string | null;
+  last_error?: string | null;
+};
 
 function errorMessage(value: unknown) {
   if (typeof value === "object" && value) {
@@ -22,6 +33,55 @@ function errorMessage(value: unknown) {
     if (typeof payload.detail === "string") return payload.detail;
   }
   return "La operación no pudo completarse.";
+}
+
+function provenanceStateLabel(state: string): string {
+  switch (state) {
+    case "direct_ats_verified":
+      return "ATS directo verificado";
+    case "superteam_agent_verified":
+      return "Superteam verificado";
+    case "firecrawl_web_discovered":
+      return "Descubierta en la web";
+    default:
+      return state.replaceAll("_", " ");
+  }
+}
+
+function workplaceTypeLabel(workplaceType: string): string {
+  switch (workplaceType) {
+    case "remote":
+      return "Remoto";
+    case "hybrid":
+      return "Híbrido";
+    case "onsite":
+      return "Presencial";
+    case "unknown":
+      return "No especificada";
+    default:
+      return workplaceType;
+  }
+}
+
+function sourceIdentifier(sourceType: string, value: string): string {
+  const trimmed = value.trim();
+  if (!trimmed) return "";
+
+  let parsed: URL | null = null;
+  try {
+    parsed = new URL(trimmed.includes("://") ? trimmed : `https://${trimmed}`);
+  } catch {
+    return trimmed.replace(/^\/+|\/+$/g, "");
+  }
+
+  const parts = parsed.pathname.split("/").filter(Boolean);
+  if (parts.length === 0) return trimmed.replace(/^\/+|\/+$/g, "");
+
+  const identifier = parts[0];
+  if (sourceType === "lever" && parsed.hostname.toLowerCase().startsWith("jobs.eu.lever.co")) {
+    return `eu:${identifier}`;
+  }
+  return identifier;
 }
 
 export default function JobsPage() {
@@ -37,7 +97,7 @@ export default function JobsPage() {
     const headers = new Headers(init.headers);
     if (session) headers.set("X-JOBN-Session", session);
     if (init.body) headers.set("Content-Type", "application/json");
-    const response = await fetch(`${API}${path}`, { ...init, headers });
+    const response = await localFetch(path, { ...init, headers });
     if (!response.ok) {
       let payload: unknown;
       try { payload = await response.json(); } catch { payload = null; }
@@ -58,10 +118,8 @@ export default function JobsPage() {
   useEffect(() => {
     void (async () => {
       try {
-        const response = await fetch(`${API}/api/session`);
-        if (!response.ok) throw new Error(`Backend local no disponible (HTTP ${response.status}).`);
-        const session = await response.json() as { token: string };
-        setToken(session.token); await load(session.token);
+        const sessionToken = await bootstrapLocalSession();
+        setToken(sessionToken); await load(sessionToken);
       } catch (reason) { setError(reason instanceof Error ? reason.message : "Backend local no disponible."); }
     })();
     // Initial local session bootstrap only.
@@ -72,6 +130,114 @@ export default function JobsPage() {
     setBusy(true); setError(""); setNotice("");
     try { await action(); } catch (reason) { setError(reason instanceof Error ? reason.message : "Error inesperado."); }
     finally { setBusy(false); }
+  }
+
+  async function syncCreatedSource(source: Source) {
+    try {
+      return await request<{ status: string; fetched?: number; error?: string }>(
+        `/api/v1/job-sources/${source.id}/sync`,
+        { method: "POST" },
+      );
+    } catch {
+      await new Promise((resolve) => window.setTimeout(resolve, 750));
+      return request<{ status: string; fetched?: number; error?: string }>(
+        `/api/v1/job-sources/${source.id}/sync`,
+        { method: "POST" },
+      );
+    }
+  }
+
+  function addSource(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const data = new FormData(form);
+    const sourceType = String(data.get("source_type") ?? "");
+    const label = String(data.get("label") ?? "").trim();
+    const rawIdentifier = String(data.get("source_identifier") ?? "").trim();
+    const identifier = sourceIdentifier(sourceType, rawIdentifier);
+
+    void run(async () => {
+      const created = await request<Source>("/api/v1/job-sources", {
+        method: "POST",
+        body: JSON.stringify({
+          source_type: sourceType,
+          label,
+          source_identifier: identifier,
+          enabled: true,
+        }),
+      });
+
+      form.reset();
+
+      try {
+        const synced = await syncCreatedSource(created);
+        await load();
+        if (synced.status === "success") {
+          setNotice(
+            `${created.label} añadida · ${synced.fetched ?? 0} empleo(s) verificado(s).`,
+          );
+        } else {
+          setError(
+            synced.error
+              ? `${created.label} añadida, pero falló la sincronización: ${synced.error}`
+              : `${created.label} añadida, pero la fuente respondió con un fallo. Puedes reintentarlo con Sincronizar.`,
+          );
+        }
+      } catch (reason) {
+        try {
+          await load();
+        } catch {
+          setSources((current) =>
+            current.some((source) => source.id === created.id)
+              ? current
+              : [...current, created],
+          );
+        }
+        const detail = reason instanceof Error ? ` (${reason.message})` : "";
+        setError(
+          `${created.label} añadida, pero no se pudo completar la primera sincronización${detail}. Pulsa Sincronizar para reintentarlo.`,
+        );
+      }
+    });
+  }
+
+  function syncSource(source: Source) {
+    void run(async () => {
+      const result = await request<{ status: string; fetched?: number; error?: string }>(
+        `/api/v1/job-sources/${source.id}/sync`,
+        { method: "POST" },
+      );
+      await load();
+      if (result.status === "success") {
+        setNotice(`${source.label}: ${result.fetched ?? 0} empleo(s) verificado(s).`);
+      } else {
+        setError(
+          result.error
+            ? `${source.label}: falló la sincronización (${result.error}).`
+            : `${source.label}: la sincronización falló; revisa el estado de la fuente.`,
+        );
+      }
+    });
+  }
+
+  function toggleSource(source: Source) {
+    void run(async () => {
+      await request<Source>(`/api/v1/job-sources/${source.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ enabled: !source.enabled }),
+      });
+      await load();
+      setNotice(`${source.label} ${source.enabled ? "deshabilitada" : "habilitada"}.`);
+    });
+  }
+
+  function deleteSource(source: Source) {
+    if (!window.confirm(`¿Eliminar la fuente "${source.label}"? Los empleos que no pertenezcan a ninguna otra fuente también se eliminarán.`)) return;
+    void run(async () => {
+      await request<void>(`/api/v1/job-sources/${source.id}`, { method: "DELETE" });
+      await load();
+      setNotice(`${source.label} eliminada.`);
+    });
   }
 
   function filter(event: FormEvent<HTMLFormElement>) {
@@ -111,25 +277,143 @@ export default function JobsPage() {
     });
   }
 
+  const directSources = sources.filter((source) => source.source_type !== "firecrawl");
+  const externalSearchConfigured = sources.some((source) => source.source_type === "firecrawl");
+
   return <>
     <a className="skip-link" href="#jobs-heading">Saltar a empleos</a>
-    <header className="site-header"><Link className="brand" href="/"><span className="brand-mark" aria-hidden="true">J</span> JOBN</Link><nav aria-label="Principal"><Link aria-current="page" href="/jobs">Empleos</Link><Link href="/matches">Coincidencias</Link><Link href="/">Perfil</Link></nav><div className="privacy-pill"><span aria-hidden="true">●</span> SQLCipher local</div></header>
+    <header className="site-header"><Link className="brand" href="/"><span className="brand-mark" aria-hidden="true">J</span> JOBN</Link><MainNav current="jobs" /><div className="privacy-pill"><span aria-hidden="true">●</span> SQLCipher local</div></header>
     <main className="jobs-shell">
-      <header className="jobs-intro"><p className="eyebrow">Descubrimiento verificable</p><h1 id="jobs-heading" tabIndex={-1}>Empleos reales, evidencia clara.</h1><p className="lede">Consulta fuentes públicas configuradas y conserva cada resultado en el almacenamiento cifrado local.</p><button className="primary" type="button" onClick={refreshSources} disabled={busy}>Actualizar fuentes directas</button></header>
+      <header className="jobs-intro"><p className="eyebrow">Descubrimiento verificable</p><h1 id="jobs-heading" tabIndex={-1}>Encuentra empleos sin salir de JOBN.</h1><p className="lede">Añade fuentes públicas directas, sincronízalas y conserva cada resultado en tu almacenamiento cifrado local.</p><button className="primary" type="button" onClick={refreshSources} disabled={busy || directSources.filter((source) => source.enabled).length === 0}>Actualizar fuentes habilitadas</button></header>
       <div className="announcer" role="status" aria-live="polite">{notice}</div>
       {error && <div className="error-banner" role="alert"><strong>Error de fuente.</strong> {error}</div>}
       {busy && <progress aria-label="Consultando fuentes" />}
 
-      <section className="source-grid" aria-labelledby="sources-title"><h2 id="sources-title">Estado de fuentes</h2>{sources.length === 0 ? <p className="empty">No hay fuentes configuradas.</p> : <ul role="list">{sources.map((source) => <li key={source.id}><strong>{source.label}</strong><span className="badge">{source.source_type}</span><p>{source.enabled ? "Habilitada" : "Deshabilitada"} · Último éxito: {source.last_success_at ? new Date(source.last_success_at).toLocaleString() : "sin verificar"}</p>{source.last_error && <p className="source-error">Fallo: {source.last_error}</p>}</li>)}</ul>}</section>
+      <section className="source-grid" aria-labelledby="sources-title">
+        <h2 id="sources-title">Fuentes directas</h2>
+        <p>
+          Conecta portales públicos de empresas. JOBN consulta directamente el ATS elegido;
+          no envía tu CV, perfil ni preferencias.
+        </p>
+
+        <form aria-labelledby="add-source-title" onSubmit={addSource}>
+          <h3 id="add-source-title">Añadir una fuente</h3>
+          <div className="field-grid">
+            <div className="field">
+              <label htmlFor="source-type">Proveedor</label>
+              <select id="source-type" name="source_type" defaultValue="lever" required>
+                <option value="lever">Lever</option>
+                <option value="greenhouse">Greenhouse</option>
+                <option value="ashby">Ashby</option>
+              </select>
+            </div>
+            <div className="field">
+              <label htmlFor="source-label">Empresa</label>
+              <input
+                id="source-label"
+                name="label"
+                required
+                minLength={1}
+                maxLength={200}
+                placeholder="Ej. BTSE"
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="source-identifier">URL pública del portal o identificador</label>
+              <input
+                id="source-identifier"
+                name="source_identifier"
+                required
+                minLength={1}
+                maxLength={300}
+                autoCorrect="off"
+                spellCheck={false}
+                aria-describedby="source-identifier-help"
+                placeholder="Ej. https://jobs.lever.co/BTSE"
+              />
+              <span className="hint" id="source-identifier-help">
+                Puedes pegar la URL completa. JOBN extrae automáticamente la parte pública necesaria.
+              </span>
+            </div>
+          </div>
+          <button className="primary" type="submit" disabled={busy}>
+            Añadir y sincronizar
+          </button>
+        </form>
+
+        {directSources.length === 0 ? (
+          <div className="empty">
+            <strong>Aún no hay fuentes.</strong>
+            <p>Añade una empresa arriba para obtener empleos reales sin usar terminal.</p>
+          </div>
+        ) : (
+          <ul role="list">
+            {directSources.map((source) => (
+              <li key={source.id}>
+                <div>
+                  <strong>{source.label}</strong>{" "}
+                  <span className="badge">{source.source_type}</span>
+                </div>
+                <p>
+                  {source.enabled ? "Habilitada" : "Deshabilitada"} ·{" "}
+                  Último éxito:{" "}
+                  {source.last_success_at
+                    ? new Date(source.last_success_at).toLocaleString()
+                    : "sin verificar"}
+                </p>
+                <p className="hint">Portal: {source.source_identifier}</p>
+                {source.last_error && <p className="source-error">Fallo: {source.last_error}</p>}
+                <div className="button-row">
+                  <button
+                    type="button"
+                    onClick={() => syncSource(source)}
+                    disabled={busy || !source.enabled || source.source_type === "firecrawl"}
+                  >
+                    Sincronizar
+                  </button>
+                  <button type="button" onClick={() => toggleSource(source)} disabled={busy}>
+                    {source.enabled ? "Deshabilitar" : "Habilitar"}
+                  </button>
+                  <button type="button" onClick={() => deleteSource(source)} disabled={busy}>
+                    Eliminar
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+        {directSources.some((source) => source.source_type === "superteam") && (
+          <p className="privacy-note">
+            <strong>Superteam:</strong> usa la integración configurada localmente. Si falta la
+            credencial, JOBN lo mostrará como no disponible en vez de simular resultados.
+          </p>
+        )}
+      </section>
 
       <div className="jobs-tools">
         <search><form action="/api/v1/jobs" method="get" aria-labelledby="filters-title" onSubmit={filter}><h2 id="filters-title">Filtros locales</h2><div className="field-grid"><div className="field"><label htmlFor="job-text">Texto</label><input id="job-text" name="text" type="search" autoCorrect="off" spellCheck={false} /></div><div className="field"><label htmlFor="job-company">Empresa</label><input id="job-company" name="company" /></div><div className="field"><label htmlFor="job-location">Ubicación</label><input id="job-location" name="location" /></div><div className="field"><label htmlFor="job-country">País</label><input id="job-country" name="country" autoComplete="country-name" /></div><div className="field"><label htmlFor="job-workplace">Modalidad</label><select id="job-workplace" name="workplace_type"><option value="">Todas</option><option value="remote">Remoto</option><option value="hybrid">Híbrido</option><option value="onsite">Presencial</option></select></div><div className="field"><label htmlFor="job-source">Fuente</label><select id="job-source" name="source"><option value="">Todas</option><option value="greenhouse">Greenhouse</option><option value="lever">Lever</option><option value="ashby">Ashby</option><option value="superteam">Superteam</option><option value="firecrawl">Firecrawl</option></select></div><div className="field"><label htmlFor="job-status">Estado</label><select id="job-status" name="status"><option value="open">Abierto</option><option value="closed">Cerrado</option><option value="">Todos</option></select></div></div><button type="submit" disabled={busy}>Aplicar filtros</button></form></search>
-        <form action="/api/v1/jobs/discover/firecrawl" method="post" aria-labelledby="firecrawl-title" onSubmit={firecrawl}><h2 id="firecrawl-title">Buscar con Firecrawl</h2><p id="firecrawl-warning" className="external-warning"><strong>Búsqueda externa:</strong> los términos, ubicación y preferencia remota saldrán de este dispositivo. JOBN no envía tu perfil ni tu CV.</p><div className="field"><label htmlFor="external-query">Términos públicos <span aria-hidden="true">*</span></label><input id="external-query" name="query" required minLength={2} maxLength={300} aria-describedby="firecrawl-warning" /></div><div className="field-grid"><div className="field"><label htmlFor="external-location">Ubicación pública</label><input id="external-location" name="location" maxLength={150} /></div><div className="field"><label htmlFor="external-remote">Modalidad</label><select id="external-remote" name="remote"><option value="any">Cualquiera</option><option value="true">Remoto</option><option value="false">Presencial</option></select></div></div><button className="primary" type="submit" disabled={busy}>Confirmar búsqueda externa</button></form>
+        <form action="/api/v1/jobs/discover/firecrawl" method="post" aria-labelledby="firecrawl-title" onSubmit={firecrawl}><h2 id="firecrawl-title">Búsqueda web opcional</h2>{externalSearchConfigured && <p className="hint">La búsqueda externa ya se ha usado en este espacio local; sus resultados permanecen cifrados.</p>}<p id="firecrawl-warning" className="external-warning"><strong>Firecrawl es externo y opcional.</strong> Solo si confirmas esta búsqueda, los términos, ubicación y preferencia remota saldrán de este dispositivo. JOBN no envía tu perfil, CV, skills ni historial.</p><div className="field"><label htmlFor="external-query">Términos públicos <span aria-hidden="true">*</span></label><input id="external-query" name="query" required minLength={2} maxLength={300} aria-describedby="firecrawl-warning" /></div><div className="field-grid"><div className="field"><label htmlFor="external-location">Ubicación pública</label><input id="external-location" name="location" maxLength={150} /></div><div className="field"><label htmlFor="external-remote">Modalidad</label><select id="external-remote" name="remote"><option value="any">Cualquiera</option><option value="true">Remoto</option><option value="false">Presencial</option></select></div></div><button className="primary" type="submit" disabled={busy}>Confirmar búsqueda externa</button></form>
       </div>
 
-      <section aria-labelledby="results-title"><h2 id="results-title">Resultados ({jobs.length})</h2>{jobs.length === 0 ? <p className="empty">No hay empleos para estos filtros. Los fallos se muestran arriba.</p> : <ul className="job-grid" role="list">{jobs.map((job) => <li key={job.id}><article className="job-card"><header><span className="badge">{job.provenance_state.replaceAll("_", " ")}</span><h3>{job.title}</h3><p>{job.company}</p></header><dl><div><dt>Ubicación</dt><dd>{[job.location, job.country].filter(Boolean).join(", ") || "No indicada"}</dd></div><div><dt>Modalidad</dt><dd>{job.workplace_type}</dd></div><div><dt>Verificado</dt><dd>{new Date(job.last_verified).toLocaleString()}</dd></div></dl><button type="button" onClick={() => setSelected(job)}>Inspeccionar <span className="visually-hidden">{job.title} en {job.company}</span></button></article></li>)}</ul>}</section>
+      <section aria-labelledby="results-title"><h2 id="results-title">Resultados ({jobs.length})</h2>{jobs.length === 0 ? <p className="empty">No hay empleos para estos filtros. Los fallos se muestran arriba.</p> : <ul className="job-grid" role="list">{jobs.map((job) => <li key={job.id}><article className="job-card"><header><span className="badge">{provenanceStateLabel(job.provenance_state)}</span><h3>{job.title}</h3><p>{job.company}</p></header><dl><div><dt>Ubicación</dt><dd>{[job.location, job.country].filter(Boolean).join(", ") || "No indicada"}</dd></div><div><dt>Modalidad</dt><dd>{workplaceTypeLabel(job.workplace_type)}</dd></div><div><dt>Verificado</dt><dd>{new Date(job.last_verified).toLocaleString()}</dd></div></dl><button type="button" onClick={() => setSelected(job)}>Inspeccionar <span className="visually-hidden">{job.title} en {job.company}</span></button></article></li>)}</ul>}</section>
 
-      {selected && <aside className="job-detail" aria-labelledby="job-detail-title"><button type="button" onClick={() => setSelected(null)}>Cerrar detalle</button><h2 id="job-detail-title">{selected.title}</h2><p className="lede">{selected.company} · {[selected.location, selected.country].filter(Boolean).join(", ") || "Ubicación no indicada"}</p><p>{selected.description || "La fuente no proporcionó descripción."}</p>{(selected.compensation_text || selected.compensation_min || selected.compensation_max) && <p><strong>Compensación:</strong> {selected.compensation_text || `${selected.compensation_min ?? "?"}–${selected.compensation_max ?? "?"} ${selected.currency ?? ""}`}</p>}<div className="button-row">{selected.public_job_url && <a className="button-link" href={selected.public_job_url} target="_blank" rel="noreferrer">Abrir publicación original</a>}{selected.application_url && <a className="button-link primary" href={selected.application_url} target="_blank" rel="noreferrer">Abrir solicitud</a>}</div></aside>}
+      {selected && (() => {
+        const descriptionParagraphs = formatJobDescription(selected.description);
+        return (
+          <aside className="job-detail" aria-labelledby="job-detail-title">
+            <button type="button" onClick={() => setSelected(null)}>Cerrar detalle</button>
+            <h2 id="job-detail-title">{selected.title}</h2>
+            <p className="lede">{selected.company} · {[selected.location, selected.country].filter(Boolean).join(", ") || "Ubicación no indicada"}</p>
+            {descriptionParagraphs.length > 0 ? (
+              descriptionParagraphs.map((paragraph, index) => <p key={index}>{paragraph}</p>)
+            ) : (
+              <p>La fuente no proporcionó descripción.</p>
+            )}
+            {(selected.compensation_text || selected.compensation_min || selected.compensation_max) && <p><strong>Compensación:</strong> {selected.compensation_text || `${selected.compensation_min ?? "?"}–${selected.compensation_max ?? "?"} ${selected.currency ?? ""}`}</p>}
+            <div className="button-row">{selected.public_job_url && <a className="button-link" href={selected.public_job_url} target="_blank" rel="noreferrer">Abrir publicación original</a>}{selected.application_url && <a className="button-link primary" href={selected.application_url} target="_blank" rel="noreferrer">Abrir solicitud</a>}</div>
+          </aside>
+        );
+      })()}
     </main>
   </>;
 }

@@ -38,6 +38,7 @@ class CandidateSnapshot(BaseModel):
 
 
 class PreferenceSnapshot(BaseModel):
+    desired_roles: list[str] = Field(default_factory=list)
     workplace_modes: list[str] = Field(default_factory=list)
     employment_types: list[str] = Field(default_factory=list)
     countries: list[str] = Field(default_factory=list)
@@ -111,6 +112,6 @@ class MatchResult(BaseModel):
     profile_content_hash: str
     job_content_hash: str
     embedding_model_identity: str | None = None
-    algorithm_version: str = "m04-v1"
+    algorithm_version: str = "m08-c1"
     score_is_probability: bool = False
     reference_threshold: int = 75

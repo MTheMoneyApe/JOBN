@@ -4,8 +4,8 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 
 import { VoiceBriefingPanel } from "../_components/voice-briefing-panel";
-
-const API = "http://127.0.0.1:8000";
+import { MainNav } from "../_components/main-nav";
+import { bootstrapLocalSession, localFetch } from "../_lib/local-api";
 
 type Profile = { id: string; name: string };
 type MatchingStatus = {
@@ -13,7 +13,7 @@ type MatchingStatus = {
   semantic_available: boolean;
   model?: string;
 };
-type Constraint = { state: "pass" | "fail" | "unknown"; evidence?: string | null };
+type Constraint = { state: "PASS" | "FAIL" | "UNKNOWN"; evidence?: string | null };
 type Match = {
   id: string;
   job_id: string;
@@ -59,7 +59,7 @@ function parseConstraints(value: string): Array<[string, Constraint]> {
     return Object.entries(parsed).filter((entry): entry is [string, Constraint] => {
       const constraint = entry[1] as Constraint;
       return typeof constraint === "object" && constraint !== null &&
-        ["pass", "fail", "unknown"].includes(constraint.state);
+        ["PASS", "FAIL", "UNKNOWN"].includes(constraint.state);
     });
   } catch {
     return [];
@@ -68,6 +68,47 @@ function parseConstraints(value: string): Array<[string, Constraint]> {
 
 function score(value?: number | null): string {
   return value == null ? "Sin evidencia" : `${value.toFixed(1)} / 100`;
+}
+
+function provenanceStateLabel(state: string): string {
+  switch (state) {
+    case "direct_ats_verified":
+      return "ATS directo verificado";
+    case "superteam_agent_verified":
+      return "Superteam verificado";
+    case "firecrawl_web_discovered":
+      return "Descubierta en la web";
+    default:
+      return state.replaceAll("_", " ");
+  }
+}
+
+function eligibilityStateLabel(state: string): string {
+  switch (state) {
+    case "eligible":
+      return "Elegible";
+    case "blocked":
+      return "No elegible por una restricción";
+    case "needs_review":
+      return "Requiere revisión";
+    default:
+      return state.replaceAll("_", " ");
+  }
+}
+
+function unknownComponentLabel(key: string): string {
+  switch (key) {
+    case "semantic":
+      return "Relevancia semántica";
+    case "skills":
+      return "Skills";
+    case "experience":
+      return "Experiencia";
+    case "preferences":
+      return "Preferencias";
+    default:
+      return key.replaceAll("_", " ");
+  }
 }
 
 export default function MatchesPage() {
@@ -82,7 +123,7 @@ export default function MatchesPage() {
   async function request<T>(path: string, init: RequestInit = {}, session = token): Promise<T> {
     const headers = new Headers(init.headers);
     if (session) headers.set("X-JOBN-Session", session);
-    const response = await fetch(`${API}${path}`, { ...init, headers });
+    const response = await localFetch(path, { ...init, headers });
     if (!response.ok) {
       let payload: unknown = null;
       try { payload = await response.json(); } catch { /* HTTP status remains explicit. */ }
@@ -104,18 +145,16 @@ export default function MatchesPage() {
   useEffect(() => {
     void (async () => {
       try {
-        const sessionResponse = await fetch(`${API}/api/session`);
-        if (!sessionResponse.ok) throw new Error(`Backend local no disponible (HTTP ${sessionResponse.status}).`);
-        const session = await sessionResponse.json() as { token: string };
-        setToken(session.token);
+        const sessionToken = await bootstrapLocalSession();
+        setToken(sessionToken);
         const [matchingStatus, profiles] = await Promise.all([
-          request<MatchingStatus>("/api/v1/matching/status", {}, session.token),
-          request<Profile[]>("/api/v1/profiles", {}, session.token),
+          request<MatchingStatus>("/api/v1/matching/status", {}, sessionToken),
+          request<Profile[]>("/api/v1/profiles", {}, sessionToken),
         ]);
         setStatus(matchingStatus);
         if (profiles[0]) {
           setProfile(profiles[0]);
-          await loadMatches(profiles[0].id, session.token);
+          await loadMatches(profiles[0].id, sessionToken);
         }
       } catch (reason) {
         setError(reason instanceof Error ? reason.message : "Backend local no disponible.");
@@ -145,7 +184,7 @@ export default function MatchesPage() {
 
   return <>
     <a className="skip-link" href="#matches-heading">Saltar a coincidencias</a>
-    <header className="site-header"><Link className="brand" href="/"><span className="brand-mark" aria-hidden="true">J</span> JOBN</Link><nav aria-label="Principal"><Link href="/jobs">Empleos</Link><Link aria-current="page" href="/matches">Coincidencias</Link><Link href="/">Perfil</Link></nav><div className="privacy-pill"><span aria-hidden="true">●</span> Análisis local</div></header>
+    <header className="site-header"><Link className="brand" href="/"><span className="brand-mark" aria-hidden="true">J</span> JOBN</Link><MainNav current="matches" /><div className="privacy-pill"><span aria-hidden="true">●</span> Análisis local</div></header>
     <main className="jobs-shell">
       <header className="jobs-intro"><p className="eyebrow">Matching explicable</p><h1 id="matches-heading" tabIndex={-1}>Compatibilidad con evidencia.</h1><p className="lede">El score mide compatibilidad con tu perfil confirmado. No es una probabilidad de contratación, una garantía ni una decisión de solicitud.</p><button className="primary" type="button" onClick={() => void refresh()} disabled={busy || !profile}>Actualizar análisis local</button></header>
 
@@ -165,8 +204,8 @@ export default function MatchesPage() {
           const matchedSkills = parseList(match.matched_skills_json);
           const skillGaps = parseList(match.skill_gaps_json);
           const unknowns = parseList(match.unknowns_json);
-          const conflicts = parseConstraints(match.hard_constraints_json).filter(([, item]) => item.state === "fail");
-          return <li key={match.id}><article className="job-card"><header><span className="badge">{match.provenance_state.replaceAll("_", " ")}</span><h3>{match.title}</h3><p>{match.company}</p></header><div><p><strong>{match.score.toFixed(1)} / 100</strong> de compatibilidad · cobertura de evidencia {match.evidence_coverage.toFixed(0)}%</p><p><strong>Elegibilidad:</strong> {match.eligibility_state.replaceAll("_", " ")}</p><dl><div><dt>Semántica</dt><dd>{score(match.semantic_score)}</dd></div><div><dt>Skills</dt><dd>{score(match.skills_score)}</dd></div><div><dt>Experiencia</dt><dd>{score(match.experience_score)}</dd></div><div><dt>Preferencias</dt><dd>{score(match.preferences_score)}</dd></div></dl><h4>Skills coincidentes</h4><p>{matchedSkills.length ? matchedSkills.join(", ") : "Ninguna confirmada"}</p><h4>Brechas de skills</h4><p>{skillGaps.length ? skillGaps.join(", ") : "Ninguna explícita"}</p><h4>Conflictos obligatorios</h4><p>{conflicts.length ? conflicts.map(([name, item]) => `${name}: ${item.evidence ?? "conflicto explícito"}`).join("; ") : "Ninguno explícito"}</p><h4>Evidencia desconocida</h4><p>{unknowns.length ? unknowns.join(", ") : "Ninguna"}</p></div>{profile && <VoiceBriefingPanel target={{ kind: "match", profileId: profile.id, jobId: match.job_id }} sessionToken={token} contextLabel={`${match.title} · ${match.company}`} />}<footer><div className="button-row">{profile && <Link className="button-link" href={`/documents?profile_id=${encodeURIComponent(profile.id)}&job_id=${encodeURIComponent(match.job_id)}&match_id=${encodeURIComponent(match.id)}`}>Preparar documentos</Link>}{profile && <Link className="button-link" href={`/applications?profile_id=${encodeURIComponent(profile.id)}&job_id=${encodeURIComponent(match.job_id)}&match_id=${encodeURIComponent(match.id)}`}>Preparar candidatura</Link>}{match.public_job_url ? <a className="button-link" href={match.public_job_url} target="_blank" rel="noreferrer">Abrir publicación original de {match.company}</a> : <p>La fuente no proporcionó un enlace público.</p>}</div></footer></article></li>;
+          const conflicts = parseConstraints(match.hard_constraints_json).filter(([, item]) => item.state === "FAIL");
+          return <li key={match.id}><article className="job-card"><header><span className="badge">{provenanceStateLabel(match.provenance_state)}</span><h3>{match.title}</h3><p>{match.company}</p></header><div><p><strong>{match.score.toFixed(1)} / 100</strong> de compatibilidad · cobertura de evidencia {match.evidence_coverage.toFixed(0)}%</p><p><strong>Elegibilidad:</strong> {eligibilityStateLabel(match.eligibility_state)}</p><dl><div><dt>Semántica</dt><dd>{score(match.semantic_score)}</dd></div><div><dt>Skills</dt><dd>{score(match.skills_score)}</dd></div><div><dt>Experiencia</dt><dd>{score(match.experience_score)}</dd></div><div><dt>Preferencias</dt><dd>{score(match.preferences_score)}</dd></div></dl><h4>Skills coincidentes</h4><p>{matchedSkills.length ? matchedSkills.join(", ") : "Ninguna confirmada"}</p><h4>Brechas de skills</h4><p>{skillGaps.length ? skillGaps.join(", ") : "Ninguna explícita"}</p><h4>Conflictos obligatorios</h4><p>{conflicts.length ? conflicts.map(([name, item]) => `${name}: ${item.evidence ?? "conflicto explícito"}`).join("; ") : "Ninguno explícito"}</p><h4>Evidencia desconocida</h4><p>{unknowns.length ? unknowns.map(unknownComponentLabel).join(", ") : "Ninguna"}</p></div>{profile && <VoiceBriefingPanel target={{ kind: "match", profileId: profile.id, jobId: match.job_id }} sessionToken={token} contextLabel={`${match.title} · ${match.company}`} />}<footer><div className="button-row">{profile && <Link className="button-link" href={`/documents?profile_id=${encodeURIComponent(profile.id)}&job_id=${encodeURIComponent(match.job_id)}&match_id=${encodeURIComponent(match.id)}`}>Preparar documentos</Link>}{profile && <Link className="button-link" href={`/applications?profile_id=${encodeURIComponent(profile.id)}&job_id=${encodeURIComponent(match.job_id)}&match_id=${encodeURIComponent(match.id)}`}>Preparar candidatura</Link>}{match.public_job_url ? <a className="button-link" href={match.public_job_url} target="_blank" rel="noreferrer">Abrir publicación original de {match.company}</a> : <p>La fuente no proporcionó un enlace público.</p>}</div></footer></article></li>;
         })}</ul>}
       </section>
     </main>

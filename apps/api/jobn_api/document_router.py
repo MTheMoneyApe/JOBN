@@ -28,6 +28,7 @@ from .document_export import (
     UnsupportedExportFormatError,
 )
 from .document_models import (
+    DiffOperation,
     DocumentClaim,
     DocumentDiff,
     DocumentDraft,
@@ -99,6 +100,7 @@ class GenerateDocumentResponse(BaseModel):
         "deterministic_fallback",
     ]
     fallback_reason: str | None = None
+    warnings: list[str] = Field(default_factory=list)
 
 
 class DocumentDiffListResponse(BaseModel):
@@ -106,6 +108,14 @@ class DocumentDiffListResponse(BaseModel):
 
     document_id: str
     diffs: list[DocumentDiff]
+
+
+def _extract_generation_warnings(draft: DocumentDraft) -> list[str]:
+    warnings: list[str] = []
+    for diff in draft.diffs:
+        if diff.operation == DiffOperation.OMIT and diff.reason and diff.reason not in warnings:
+            warnings.append(diff.reason)
+    return warnings
 
 
 def _to_api_document(draft: DocumentDraft) -> DocumentApiResponse:
@@ -184,6 +194,7 @@ def create_document_router(
                     generation_mode=assisted.generation_mode,
                     assisted_status=assisted.status,
                     fallback_reason=assisted.fallback_reason,
+                    warnings=_extract_generation_warnings(assisted.draft),
                 )
 
             draft = document_service.generate_and_save_draft(
@@ -198,6 +209,7 @@ def create_document_router(
                 generation_mode=draft.generation_mode,
                 assisted_status="deterministic_only",
                 fallback_reason=None,
+                warnings=_extract_generation_warnings(draft),
             )
         except StorageLockedError as exc:
             raise _http_error(
