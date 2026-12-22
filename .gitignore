@@ -13,3 +13,7 @@ target/
 *.log
 *.pid
 *.tsbuildinfo
+apps/web/out/
+apps/desktop/src-tauri/target/
+apps/api/build/
+apps/api/dist/
