@@ -158,10 +158,12 @@ def service_env(tmp_path):
     )
 
     fact_rust = "fact-b-rust-confirmed"
+    fact_support_text = "fact-b-support-text"
     fact_k8s_pending = "fact-b-k8s-pending"
     fact_cobol_rejected = "fact-b-cobol-rejected"
     for fid, rstate, val, excerpt in (
         (fact_rust, "confirmed", {"name": "Rust", "years": 5}, "5 years production Rust"),
+        (fact_support_text, "confirmed", {"text": "Customer Support"}, "Customer Support"),
         (fact_k8s_pending, "pending", {"name": "Kubernetes", "years": 8}, "Pending K8s"),
         (fact_cobol_rejected, "rejected", {"name": "COBOL", "years": 10}, "Rejected COBOL"),
     ):
@@ -302,6 +304,7 @@ def service_env(tmp_path):
         "job_hash": job_hash,
         "match_id": low_score_match_id,
         "fact_rust": fact_rust,
+        "fact_support_text": fact_support_text,
         "fact_k8s_pending": fact_k8s_pending,
         "fact_cobol_rejected": fact_cobol_rejected,
         "resume_id": resume_id,
@@ -309,6 +312,20 @@ def service_env(tmp_path):
         "min_resume_id": min_resume_id,
     }
     storage.lock()
+
+
+def test_legacy_text_skill_fact_is_authoritative_for_applications(service_env):
+    candidate = collect_application_candidate_evidence(
+        service_env["storage"],
+        service_env["profile_id"],
+        as_of_date=date(2026, 11, 28),
+    )
+    skills = candidate.authoritative_skills()
+
+    assert "customer support" in skills
+    display_name, evidence_ref = skills["customer support"]
+    assert display_name == "Customer Support"
+    assert evidence_ref.source_id == service_env["fact_support_text"]
 
 
 def test_packet_creation_rules_and_low_match_score_not_a_gate(service_env):

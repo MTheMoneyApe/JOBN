@@ -1,3 +1,4 @@
+import re
 import uuid
 from typing import Any
 
@@ -15,6 +16,23 @@ from .document_models import (
     DocumentType,
     EvidenceReference,
 )
+
+_EXPERIENCE_YEARS_CLAIM_RE = re.compile(
+    r"\b(\d+)\+?\s*years?(?:\s+of)?\s+experience\b",
+    re.IGNORECASE,
+)
+
+
+def _summary_has_unverified_experience_years(
+    summary: str | None, verified_years: float | None
+) -> bool:
+    if not summary or not summary.strip():
+        return False
+    verified = verified_years or 0.0
+    for match in _EXPERIENCE_YEARS_CLAIM_RE.finditer(summary):
+        if float(match.group(1)) > (verified + 0.5):
+            return True
+    return False
 
 
 def deterministic_id(namespace_seed: str, key: str) -> str:
@@ -106,13 +124,41 @@ class DeterministicResumeGenerator:
         # Do not synthesize dynamic years-of-experience or unsupported adjectives.
         summary_lines: list[str] = []
         summary_ev_refs: list[EvidenceReference] = []
+        summary_omitted = bool(
+            candidate.summary
+            and _summary_has_unverified_experience_years(
+                candidate.summary, candidate.total_experience_years
+            )
+        )
 
-        if candidate.summary:
+        if candidate.summary and not summary_omitted:
             summary_lines.append(candidate.summary.strip())
             ev_item = candidate.evidence_items.get("profile:summary")
             if ev_item:
                 summary_ev_refs.append(ev_item.to_reference())
         else:
+            if summary_omitted:
+                omit_ev = (
+                    [candidate.evidence_items["profile:summary"].to_reference()]
+                    if "profile:summary" in candidate.evidence_items
+                    else []
+                )
+                diffs.append(
+                    DocumentDiff(
+                        id=deterministic_id(doc_id, "diff:summary_omit"),
+                        document_id=doc_id,
+                        section="summary",
+                        operation=DiffOperation.OMIT,
+                        before_text=candidate.summary,
+                        after_text=None,
+                        reason=(
+                            "Excluded unverified quantitative experience claim from summary "
+                            "because structured work experience dates are missing or insufficient."
+                        ),
+                        evidence=omit_ev,
+                        created_at=self.timestamp,
+                    )
+                )
             matched_names = [s for s in job.matched_skills[:4] if s.casefold() in allowed_claims.skills]
             if matched_names:
                 summary_lines.append(
@@ -138,6 +184,7 @@ class DeterministicResumeGenerator:
                             )
 
         summary_text = " ".join(summary_lines) if summary_lines else None
+        use_copied_summary = bool(candidate.summary and not summary_omitted)
         if summary_text and summary_ev_refs:
             c_id = deterministic_id(doc_id, "claim:summary")
             claims.append(
@@ -145,7 +192,7 @@ class DeterministicResumeGenerator:
                     id=c_id,
                     document_id=doc_id,
                     generated_text=summary_text,
-                    transformation_type="rephrase" if not candidate.summary else "direct_copy",
+                    transformation_type="direct_copy" if use_copied_summary else "rephrase",
                     evidence=summary_ev_refs,
                     validation_state=ClaimValidationState.verified,
                     created_at=self.timestamp,
@@ -158,10 +205,10 @@ class DeterministicResumeGenerator:
                     section="summary",
                     operation=(
                         DiffOperation.KEEP
-                        if candidate.summary
+                        if use_copied_summary
                         else DiffOperation.ADD_FROM_VERIFIED_SOURCE
                     ),
-                    before_text=candidate.summary,
+                    before_text=candidate.summary if use_copied_summary else None,
                     after_text=summary_text,
                     reason="Tailored summary highlighting verified experience",
                     evidence=summary_ev_refs,
@@ -613,11 +660,31 @@ class DeterministicCoverLetterGenerator:
             if top_ev_id in candidate.evidence_items:
                 exp_ev_refs.append(candidate.evidence_items[top_ev_id].to_reference())
 
-        if candidate.summary:
+        if candidate.summary and not _summary_has_unverified_experience_years(
+            candidate.summary, candidate.total_experience_years
+        ):
             exp_lines.append(candidate.summary.strip())
             sum_ev = candidate.evidence_items.get("profile:summary")
             if sum_ev:
                 exp_ev_refs.append(sum_ev.to_reference())
+        elif candidate.summary:
+            sum_ev = candidate.evidence_items.get("profile:summary")
+            diffs.append(
+                DocumentDiff(
+                    id=deterministic_id(doc_id, "diff:cover_letter_summary_omit"),
+                    document_id=doc_id,
+                    section="cover_letter_summary",
+                    operation=DiffOperation.OMIT,
+                    before_text=candidate.summary,
+                    after_text=None,
+                    reason=(
+                        "Excluded unverified quantitative experience claim from cover letter "
+                        "because structured work experience dates are missing or insufficient."
+                    ),
+                    evidence=[sum_ev.to_reference()] if sum_ev else [],
+                    created_at=self.timestamp,
+                )
+            )
 
         experience_body = " ".join(exp_lines)
         if experience_body and exp_ev_refs:

@@ -4,10 +4,13 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from jobn_api.embedding_client import EmbeddingIdentity
+from jobn_api.local_requirement_client import RequirementExtractionError
 from jobn_api.matching_models import (
     CandidateSnapshot,
     JobSnapshot,
     PreferenceSnapshot,
+    RequirementAnalysis,
+    RequirementEvidence,
 )
 from jobn_api.matching_router import create_matching_router
 from jobn_api.matching_service import MatchingService
@@ -100,6 +103,57 @@ def test_service_reuses_unchanged_profile_and_job_embedding_cache():
     assert len(repository.matches) == 1
 
 
+@dataclass
+class FakeRequirementAnalyzer:
+    calls: int = 0
+    fail: bool = False
+
+    async def analyze(self, description):
+        self.calls += 1
+        if self.fail:
+            raise RequirementExtractionError("local analyzer unavailable")
+        return RequirementAnalysis(
+            required_skills=["Rust"],
+            evidence=[
+                RequirementEvidence(
+                    kind="required_skill",
+                    value="Rust",
+                    excerpt="Rust",
+                )
+            ],
+            analyzer_identity="fake-local",
+        )
+
+
+def test_service_uses_requirement_assist_only_when_deterministic_is_empty():
+    import asyncio
+
+    analyzer = FakeRequirementAnalyzer()
+    service = MatchingService(FakeRepository(), requirement_analyzer=analyzer)
+
+    assisted = asyncio.run(service._requirements("Rust"))
+    deterministic = asyncio.run(service._requirements("Required skills: Python"))
+
+    assert assisted.required_skills == ["Rust"]
+    assert assisted.analyzer_identity == "fake-local"
+    assert deterministic.required_skills == ["Python"]
+    assert analyzer.calls == 1
+
+
+def test_service_requirement_assist_failure_falls_back_to_deterministic():
+    import asyncio
+
+    analyzer = FakeRequirementAnalyzer(fail=True)
+    service = MatchingService(FakeRepository(), requirement_analyzer=analyzer)
+
+    result = asyncio.run(service._requirements("General engineering role"))
+
+    assert result.required_skills == []
+    assert result.preferred_skills == []
+    assert result.analyzer_identity == "deterministic-v1"
+    assert analyzer.calls == 1
+
+
 def test_service_reduced_mode_and_additive_router_contract():
     repository = FakeRepository()
     service = MatchingService(repository)
@@ -107,7 +161,11 @@ def test_service_reduced_mode_and_additive_router_contract():
     app.include_router(create_matching_router(service, no_auth))
     with TestClient(app) as client:
         status = client.get("/api/v1/matching/status")
-        assert status.json() == {"mode": "deterministic", "semantic_available": False}
+        assert status.json() == {
+            "mode": "deterministic",
+            "semantic_available": False,
+            "requirement_assist_enabled": False,
+        }
         refreshed = client.post("/api/v1/profiles/profile-1/matches/refresh?limit=10")
         assert refreshed.status_code == 200
         result = refreshed.json()[0]

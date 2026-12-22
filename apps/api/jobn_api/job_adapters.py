@@ -148,6 +148,33 @@ class GreenhouseAdapter(JobAdapter):
         )
 
 
+def _lever_description(item: dict) -> str | None:
+    parts: list[str] = []
+
+    main = sanitize_html(item.get("descriptionPlain") or item.get("description"))
+    if main:
+        parts.append(main)
+
+    for section in item.get("lists") or []:
+        if not isinstance(section, dict):
+            continue
+        heading = str(section.get("text") or "").strip()
+        body = sanitize_html(section.get("content"))
+        if not body:
+            continue
+        lines = [line.strip() for line in body.splitlines() if line.strip()]
+        if not lines:
+            continue
+        bullets = "\n".join(f"- {line}" for line in lines)
+        parts.append(f"{heading}:\n{bullets}" if heading else bullets)
+
+    additional = sanitize_html(item.get("additionalPlain") or item.get("additional"))
+    if additional:
+        parts.append(additional)
+
+    return "\n\n".join(parts) or None
+
+
 class LeverAdapter(JobAdapter):
     source_type = "lever"
 
@@ -168,7 +195,7 @@ class LeverAdapter(JobAdapter):
             external_id=str(item["id"]),
             title=item["text"],
             company=self.label,
-            description=sanitize_html(item.get("descriptionPlain") or item.get("description")),
+            description=_lever_description(item),
             location=location,
             workplace_type=workplace(location, item.get("workplaceType")),
             employment_type=categories.get("commitment"),

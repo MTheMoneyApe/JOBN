@@ -9,11 +9,11 @@ from jobn_api.repository import Repository
 from jobn_api.storage import EncryptedStorage
 
 
-def make_docx() -> bytes:
+def make_docx(text: str = "Ada Example\nContact ada@example.com") -> bytes:
     buffer = io.BytesIO()
     document = Document()
-    document.add_paragraph("Ada Example")
-    document.add_paragraph("Contact ada@example.com")
+    for line in text.splitlines():
+        document.add_paragraph(line)
     document.save(buffer)
     return buffer.getvalue()
 
@@ -24,6 +24,46 @@ def make_pdf() -> bytes:
     writer.add_blank_page(width=612, height=792)
     writer.write(buffer)
     return buffer.getvalue()
+
+
+def test_cv_first_profile_draft_is_in_memory_and_does_not_create_profile(tmp_path, monkeypatch):
+    encrypted_storage = EncryptedStorage(tmp_path)
+    monkeypatch.setattr(main, "storage", encrypted_storage)
+    monkeypatch.setattr(main, "repository", Repository(encrypted_storage))
+
+    with TestClient(main.app) as client:
+        session = client.get("/api/session").json()["token"]
+        headers = {"X-JOBN-Session": session}
+        payload = make_docx(
+            """Elena Vega - Senior Product Manager
+Email: elena.vega@example.com | Phone: +34 611 222 333 | https://www.linkedin.com/in/elena-vega
+Location: Madrid, Spain
+Summary: 6 years leading B2B SaaS analytics products.
+Experience: Senior Product Manager at DataFlow Inc (2021-01 to 2026-01)
+Skills: Python, SQL, Product Strategy, Figma"""
+        )
+
+        response = client.post(
+            "/api/v1/profile-drafts/from-resume",
+            headers=headers,
+            files={
+                "document": (
+                    "elena.docx",
+                    payload,
+                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                )
+            },
+        )
+
+        assert response.status_code == 200
+        draft = response.json()
+        assert draft["name"] == "Elena Vega"
+        assert draft["email"] == "elena.vega@example.com"
+        assert draft["headline"] == "Senior Product Manager"
+        assert draft["location"] == "Madrid, Spain"
+        assert draft["professional_links"] == ["https://www.linkedin.com/in/elena-vega"]
+        assert draft["work_experience"][0]["employer"] == "DataFlow Inc"
+        assert client.get("/api/v1/profiles", headers=headers).json() == []
 
 
 def test_authenticated_profile_resume_fact_privacy_flow(tmp_path, monkeypatch):
@@ -205,3 +245,25 @@ def test_cors_rejects_untrusted_origin(tmp_path, monkeypatch):
         )
         assert response.status_code == 400
         assert "access-control-allow-origin" not in response.headers
+
+
+def test_cors_allows_private_network_for_loopback_origins(tmp_path, monkeypatch):
+    encrypted_storage = EncryptedStorage(tmp_path)
+    monkeypatch.setattr(main, "storage", encrypted_storage)
+    monkeypatch.setattr(main, "repository", Repository(encrypted_storage))
+
+    with TestClient(main.app) as client:
+        for origin in main.CORS_WEB_ORIGINS:
+            response = client.options(
+                "/api/v1/matching/status",
+                headers={
+                    "Origin": origin,
+                    "Access-Control-Request-Method": "GET",
+                    "Access-Control-Request-Headers": "x-jobn-session",
+                    "Access-Control-Request-Private-Network": "true",
+                },
+            )
+
+            assert response.status_code == 200
+            assert response.headers["access-control-allow-origin"] == origin
+            assert response.headers["access-control-allow-private-network"] == "true"

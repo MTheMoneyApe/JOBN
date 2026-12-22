@@ -191,7 +191,7 @@ class ApplicationCandidateEvidence(BaseModel):
                     )
         for fact in self.confirmed_facts:
             if fact.fact_type == "skill":
-                raw_name = fact.value.get("name")
+                raw_name = fact.value.get("name") or fact.value.get("text")
                 if isinstance(raw_name, str) and raw_name.strip():
                     clean = raw_name.strip()
                     norm = clean.casefold()
@@ -211,7 +211,7 @@ class ApplicationCandidateEvidence(BaseModel):
         for fact in self.confirmed_facts:
             if fact.fact_type != "skill":
                 continue
-            raw_name = fact.value.get("name")
+            raw_name = fact.value.get("name") or fact.value.get("text")
             years = fact.value.get("years")
             if (
                 isinstance(raw_name, str)

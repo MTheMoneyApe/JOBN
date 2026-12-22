@@ -48,7 +48,11 @@ class DiscoveryService:
             async with semaphore:
                 return await self.sync_source(source_id)
 
-        sources = [item for item in self.repository.list_sources() if item.enabled]
+        sources = [
+            item
+            for item in self.repository.list_sources()
+            if item.enabled and item.source_type != SourceType.firecrawl
+        ]
         return await asyncio.gather(*(limited(item.id) for item in sources))
 
     async def firecrawl(self, query, location, remote, limit) -> dict:

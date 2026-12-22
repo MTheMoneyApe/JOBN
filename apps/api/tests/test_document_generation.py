@@ -135,6 +135,24 @@ def gen_env(tmp_path):
         ),
     )
 
+    # Legacy confirmed manual fact using {"text": ...} must remain authoritative.
+    conn.execute(
+        "INSERT INTO resume_facts(id,profile_id,fact_type,value_json,source_resume_id,source_excerpt,"
+        "extraction_method,review_state,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
+        (
+            "fact-conf-text",
+            profile_id,
+            "skill",
+            json.dumps({"text": "Customer Support"}),
+            "resume-gen-1",
+            "Customer Support",
+            "manual",
+            "confirmed",
+            timestamp,
+            timestamp,
+        ),
+    )
+
     # 2. Pending fact (must NOT be used)
     conn.execute(
         "INSERT INTO resume_facts(id,profile_id,fact_type,value_json,source_resume_id,source_excerpt,"
@@ -237,6 +255,8 @@ def test_candidate_evidence_snapshot(gen_env):
     # Confirmed fact included
     assert any(f["id"] == "fact-conf-1" for f in snapshot.confirmed_facts)
     assert "Distributed Systems" in snapshot.all_skills
+    assert "Customer Support" in snapshot.all_skills
+    assert snapshot.evidence_items["fact:fact-conf-text"].canonical_value == "Customer Support"
 
     # Pending fact excluded
     assert not any(f["id"] == "fact-pend-1" for f in snapshot.confirmed_facts)

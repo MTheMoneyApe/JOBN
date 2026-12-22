@@ -55,5 +55,23 @@ class LocalRequirementClient:
         for item in analysis.evidence:
             if item.excerpt not in description:
                 raise RequirementExtractionError("Requirement evidence is not present in job text")
+            if item.value.casefold() not in item.excerpt.casefold():
+                raise RequirementExtractionError("Requirement value is not supported by its evidence")
+
+        required_evidence = {
+            item.value.casefold()
+            for item in analysis.evidence
+            if item.kind == "required_skill"
+        }
+        preferred_evidence = {
+            item.value.casefold()
+            for item in analysis.evidence
+            if item.kind == "preferred_skill"
+        }
+        if any(item.casefold() not in required_evidence for item in analysis.required_skills):
+            raise RequirementExtractionError("Required skill lacks exact evidence")
+        if any(item.casefold() not in preferred_evidence for item in analysis.preferred_skills):
+            raise RequirementExtractionError("Preferred skill lacks exact evidence")
+
         analysis.analyzer_identity = f"ollama-local:{self.model}"
         return analysis

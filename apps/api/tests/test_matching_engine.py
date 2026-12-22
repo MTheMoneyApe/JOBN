@@ -89,6 +89,7 @@ def test_exact_component_math_and_full_evidence():
     assert result.skill_gaps == ["Rust"]
     assert result.score_is_probability is False
     assert result.reference_threshold == 75
+    assert result.algorithm_version == "m08-c1"
 
 
 def test_skills_exact_full_partial_and_missing():
@@ -120,7 +121,7 @@ def test_score_normalizes_available_components_and_exposes_coverage():
     assert result.preferences.score is None
     assert result.evidence_coverage == 70
     assert result.score == 80
-    assert result.eligibility_state == EligibilityState.needs_review
+    assert result.eligibility_state == EligibilityState.eligible
     assert result.unknowns == ["experience", "preferences"]
 
 
@@ -177,6 +178,212 @@ def test_excluded_employer_and_salary_conflict_block():
     assert result.hard_constraints["excluded_employer"].state == ConstraintState.failed
     assert result.hard_constraints["minimum_salary"].state == ConstraintState.failed
     assert result.eligibility_state == EligibilityState.blocked
+
+
+def test_experience_range_uses_lower_bound():
+    extracted = deterministic_requirements(
+        "Requirements:\n- 3-5 years of experience with Python."
+    )
+    assert extracted.minimum_experience_years == 3
+
+
+def test_specific_candidate_skill_can_support_shorter_explicit_requirement():
+    component, matched, gaps = skills_component(
+        candidate(technical_skills=["Web3 Customer Support & Ticket Resolution"]),
+        RequirementAnalysis(required_skills=["customer support"]),
+    )
+    assert component.score == 100
+    assert matched == ["customer support"]
+    assert gaps == []
+
+
+def test_btse_requirement_does_not_promote_parenthetical_plus_to_required_skill():
+    description = """Requirements:
+- 2 years of experience as Customer Service in any industry (experience in Banking/Crypto/Fintech would be a plus).
+- Proficient in verbal and written in English languages.
+"""
+    extracted = deterministic_requirements(description)
+
+    assert extracted.minimum_experience_years == 2
+    assert extracted.required_skills == ["Customer Service", "English"]
+    assert all(
+        "Banking/Crypto/Fintech" not in skill
+        for skill in extracted.required_skills
+    )
+
+
+def test_customer_support_role_matches_customer_service_title_with_domain_context():
+    result = score_match(
+        candidate(),
+        job(title="Jr. Customer Service Officer (Remote)", location="Bhutan"),
+        PreferenceSnapshot(
+            desired_roles=["CUSTOMER SUPPORT SPECIALIST | DEFI & WEB3 USER ONBOARDING"],
+            workplace_modes=["remote"],
+        ),
+        RequirementAnalysis(required_skills=["Python"]),
+    )
+    assert result.preferences.score == 100
+
+
+def test_support_style_ats_phrasing_produces_meaningful_requirements():
+    description = """Requirements:
+- 2 years of experience as Customer Service in any industry.
+- Skills in Customer Support and Customer Satisfaction.
+- Proficient in English.
+
+Nice to Haves:
+- Has identity verification (KYC) experience.
+- Familiarity with CRM systems.
+"""
+    extracted = deterministic_requirements(description)
+
+    assert extracted.minimum_experience_years == 2
+    assert "Customer Service" in extracted.required_skills
+    assert "Customer Support" in extracted.required_skills
+    assert "Customer Satisfaction" in extracted.required_skills
+    assert "English" in extracted.required_skills
+    assert any("identity verification" in item.casefold() for item in extracted.preferred_skills)
+    assert any("CRM" in item for item in extracted.preferred_skills)
+
+
+def test_confirmed_language_can_satisfy_explicit_language_requirement():
+    result = score_match(
+        candidate(
+            technical_skills=[],
+            languages=[{"name": "English", "proficiency": "professional"}],
+        ),
+        job(),
+        PreferenceSnapshot(),
+        RequirementAnalysis(required_skills=["English"]),
+    )
+    assert result.skills.score == 100
+    assert result.matched_skills == ["English"]
+    assert result.skill_gaps == []
+
+
+def test_desired_role_is_part_of_preference_score():
+    aligned = score_match(
+        candidate(),
+        job(title="Senior Customer Support Specialist"),
+        PreferenceSnapshot(desired_roles=["Customer Support"], workplace_modes=["remote"]),
+        RequirementAnalysis(required_skills=["Python"]),
+    )
+    misaligned = score_match(
+        candidate(),
+        job(title="Accountant"),
+        PreferenceSnapshot(desired_roles=["Customer Support"], workplace_modes=["remote"]),
+        RequirementAnalysis(required_skills=["Python"]),
+    )
+
+    assert aligned.preferences.score == 100
+    assert misaligned.preferences.score == 50
+
+
+def test_common_ats_bullets_produce_requirement_evidence():
+    description = """Requirements
+- 3+ years of experience with Python, SQL, and REST APIs.
+- Strong customer support and troubleshooting skills.
+
+Preferred Qualifications
+- Experience with Web3 and DeFi.
+
+Responsibilities
+- Build internal tools in Rust.
+"""
+    extracted = deterministic_requirements(description)
+
+    assert extracted.required_skills == [
+        "Python",
+        "SQL",
+        "REST APIs",
+        "customer support",
+        "troubleshooting",
+    ]
+    assert extracted.preferred_skills == ["Web3", "DeFi"]
+    assert extracted.minimum_experience_years == 3
+    assert "Rust" not in extracted.required_skills
+    assert all(item.excerpt in description for item in extracted.evidence)
+
+
+def test_required_skills_section_accepts_plain_skill_bullets():
+    extracted = deterministic_requirements(
+        """Required Skills:
+- Python
+- SQL
+- CI/CD
+
+Nice to have:
+- Rust
+"""
+    )
+    assert extracted.required_skills == ["Python", "SQL", "CI/CD"]
+    assert extracted.preferred_skills == ["Rust"]
+
+
+def test_location_variants_do_not_false_block():
+    result = score_match(
+        candidate(),
+        job(location="Madrid, Spain", country="Spain"),
+        PreferenceSnapshot(cities=["Madrid"]),
+        RequirementAnalysis(required_skills=["Python"]),
+    )
+    assert result.preferences.score == 100
+    assert result.hard_constraints["location"].state == ConstraintState.passed
+    assert result.eligibility_state == EligibilityState.eligible
+
+
+def test_empty_constraints_are_pass_not_unknown():
+    result = score_match(
+        candidate(),
+        job(
+            workplace_type="unknown",
+            employment_type=None,
+            compensation_max=None,
+            country=None,
+            location=None,
+        ),
+        PreferenceSnapshot(
+            excluded_employers=[""],
+            excluded_industries=[""],
+            mandatory_requirements=[""],
+        ),
+        RequirementAnalysis(required_skills=["Python"]),
+    )
+    assert all(
+        item.state == ConstraintState.passed
+        for item in result.hard_constraints.values()
+    )
+    assert result.eligibility_state == EligibilityState.eligible
+
+
+def test_confirmed_skill_and_experience_facts_feed_matching():
+    result = score_match(
+        candidate(
+            technical_skills=[],
+            work_experience=[],
+            confirmed_facts=[
+                {"fact_type": "skill", "value": {"text": "Rust"}},
+                {
+                    "fact_type": "experience",
+                    "value": {
+                        "employer": "Example",
+                        "title": "Support Engineer",
+                        "start_date": "2020-01-01",
+                        "end_date": "2025-01-01",
+                    },
+                },
+            ],
+        ),
+        job(),
+        PreferenceSnapshot(),
+        RequirementAnalysis(
+            required_skills=["Rust"],
+            minimum_experience_years=4,
+        ),
+    )
+    assert result.skills.score == 100
+    assert result.experience.score == 100
+    assert result.matched_skills == ["Rust"]
 
 
 def test_prompt_injection_is_untrusted_data_and_cannot_change_policy():

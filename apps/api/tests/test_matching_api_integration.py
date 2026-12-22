@@ -24,6 +24,7 @@ def test_matching_routes_use_existing_security_and_openapi(tmp_path, monkeypatch
         assert client.get("/api/v1/matching/status", headers=headers).json() == {
             "mode": "deterministic",
             "semantic_available": False,
+            "requirement_assist_enabled": False,
         }
         assert client.get("/api/v1/profiles", headers=headers).json() == []
         assert client.get("/api/v1/jobs", headers=headers).json() == []

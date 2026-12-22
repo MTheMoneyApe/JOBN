@@ -39,6 +39,33 @@ async def test_partial_source_failure_is_isolated(service, monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_bulk_sync_skips_firecrawl_external_search_source(service, monkeypatch):
+    discovery, repository = service
+    direct = repository.create_source(
+        JobSourceCreate(source_type=SourceType.lever, label="Direct", source_identifier="direct")
+    )
+    firecrawl = repository.create_source(
+        JobSourceCreate(
+            source_type=SourceType.firecrawl,
+            label="External search",
+            source_identifier="external-search",
+        )
+    )
+    called: list[str] = []
+
+    async def sync(source_id):
+        called.append(source_id)
+        return {"source_id": source_id, "status": "success", "fetched": 1}
+
+    monkeypatch.setattr(discovery, "sync_source", sync)
+    results = await discovery.sync_enabled()
+
+    assert called == [direct.id]
+    assert [result["source_id"] for result in results] == [direct.id]
+    assert firecrawl.id not in called
+
+
+@pytest.mark.asyncio
 async def test_source_failure_records_health_and_sync_run(service, monkeypatch):
     discovery, repository = service
     source = repository.create_source(
