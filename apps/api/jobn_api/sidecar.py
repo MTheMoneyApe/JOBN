@@ -5,8 +5,8 @@ import threading
 
 import uvicorn
 
-from .config import Settings
-from .main import _resolve_desktop_token, create_app
+from jobn_api.config import Settings
+from jobn_api.main import _resolve_desktop_token, create_app
 
 
 def _watch_stdin_eof(server: uvicorn.Server) -> None:
