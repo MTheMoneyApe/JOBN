@@ -1,4 +1,5 @@
 import secrets
+from collections.abc import Callable
 from contextlib import asynccontextmanager
 from typing import Annotated
 
@@ -64,6 +65,13 @@ from .voice_delivery_service import VoiceDeliveryService
 from .voice_router import create_voice_router
 from .vonage_client import VonageConfigurationError, VonageVoiceClient
 
+DESKTOP_TAURI_ORIGINS = (
+    "http://tauri.localhost",
+    "https://tauri.localhost",
+    "tauri://localhost",
+)
+MIN_DESKTOP_TOKEN_LENGTH = 32
+
 
 class UploadTooLargeError(RuntimeError):
     pass
@@ -128,13 +136,29 @@ class ResumeUploadLimitMiddleware:
         await response(scope, receive, send)
 
 
-@asynccontextmanager
-async def lifespan(_app: FastAPI):
-    storage.unlock()
-    try:
-        yield
-    finally:
-        storage.lock()
+class DesktopOriginMiddleware:
+    def __init__(self, app: ASGIApp, allowed_origins: list[str]):
+        self.app = app
+        self.allowed_origins = {origin.rstrip("/") for origin in allowed_origins if origin}
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http":
+            for header_name, header_value in scope.get("headers", []):
+                if header_name.lower() == b"origin":
+                    origin = header_value.decode("latin-1").strip().rstrip("/")
+                    if origin not in self.allowed_origins:
+                        response = JSONResponse(
+                            status_code=status.HTTP_403_FORBIDDEN,
+                            content={
+                                "error": {
+                                    "code": "forbidden_origin",
+                                    "message": "Untrusted request origin",
+                                }
+                            },
+                        )
+                        await response(scope, receive, send)
+                        return
+        await self.app(scope, receive, send)
 
 
 def _cors_web_origins(primary: str) -> list[str]:
@@ -150,46 +174,26 @@ def _cors_web_origins(primary: str) -> list[str]:
     return origins
 
 
-CORS_WEB_ORIGINS = _cors_web_origins(settings.web_origin)
-UPLOAD_BODY_LIMIT = settings.max_resume_bytes + 64 * 1024
-MultiPartParser.spool_max_size = UPLOAD_BODY_LIMIT
-app = FastAPI(title="JOBN API", docs_url=None, redoc_url=None, lifespan=lifespan)
-app.add_middleware(ResumeUploadLimitMiddleware, max_body_bytes=UPLOAD_BODY_LIMIT)
-app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"])
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=CORS_WEB_ORIGINS,
-    allow_credentials=False,
-    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
-    allow_headers=["Content-Type", "X-JOBN-Session", "X-JOBN-Confirm"],
-    allow_private_network=True,
-)
-storage, ollama, token = (
-    EncryptedStorage(settings.data_dir),
-    OllamaClient(settings.ollama_url),
-    secrets.token_urlsafe(32),
-)
-repository = Repository(storage)
-job_repository = JobRepository(storage)
-discovery = DiscoveryService(job_repository, settings)
-matching_repository = MatchingRepository(storage)
-matching_service = MatchingService(
-    matching_repository,
-    LocalEmbeddingClient(settings.ollama_url),
-    requirement_analyzer=(
-        LocalRequirementClient(settings.ollama_url, settings.extraction_model)
-        if settings.matching_requirement_ai_enabled
-        else None
-    ),
-)
-document_service = DocumentService(
-    storage,
-    local_client=LocalDocumentClient(settings.ollama_url),
-)
-application_service = ApplicationService(
-    storage,
-    local_client=LocalApplicationClient(settings.ollama_url),
-)
+def _desktop_cors_origins(app_settings: Settings) -> list[str]:
+    origins = list(DESKTOP_TAURI_ORIGINS)
+    if "web_origin" in app_settings.model_fields_set:
+        configured = app_settings.web_origin.strip().rstrip("/")
+        if configured and configured not in origins:
+            origins.append(configured)
+    return origins
+
+
+def _resolve_desktop_token(app_settings: Settings) -> str:
+    raw_token = (
+        app_settings.desktop_token.get_secret_value()
+        if app_settings.desktop_token is not None
+        else ""
+    )
+    if len(raw_token) < MIN_DESKTOP_TOKEN_LENGTH:
+        raise RuntimeError(
+            "JOBN_DESKTOP_TOKEN must be set and at least 32 characters in desktop mode"
+        )
+    return raw_token
 
 
 def build_optional_elevenlabs_client(
@@ -221,12 +225,6 @@ def build_optional_elevenlabs_client(
     return client if client.is_configured else None
 
 
-voice_briefing_service = VoiceBriefingService(
-    storage,
-    elevenlabs_client=build_optional_elevenlabs_client(settings),
-)
-
-
 def build_optional_vonage_client(
     app_settings: Settings,
     *,
@@ -256,38 +254,514 @@ def build_optional_vonage_client(
     return client if client.is_configured else None
 
 
+CORS_WEB_ORIGINS = _cors_web_origins(settings.web_origin)
+UPLOAD_BODY_LIMIT = settings.max_resume_bytes + 64 * 1024
+MultiPartParser.spool_max_size = UPLOAD_BODY_LIMIT
+storage, ollama, token = (
+    EncryptedStorage(settings.data_dir),
+    OllamaClient(settings.ollama_url),
+    secrets.token_urlsafe(32),
+)
+repository = Repository(storage)
+job_repository = JobRepository(storage)
+discovery = DiscoveryService(job_repository, settings)
+matching_repository = MatchingRepository(storage)
+matching_service = MatchingService(
+    matching_repository,
+    LocalEmbeddingClient(settings.ollama_url),
+    requirement_analyzer=(
+        LocalRequirementClient(settings.ollama_url, settings.extraction_model)
+        if settings.matching_requirement_ai_enabled
+        else None
+    ),
+)
+document_service = DocumentService(
+    storage,
+    local_client=LocalDocumentClient(settings.ollama_url),
+)
+application_service = ApplicationService(
+    storage,
+    local_client=LocalApplicationClient(settings.ollama_url),
+)
+voice_briefing_service = VoiceBriefingService(
+    storage,
+    elevenlabs_client=build_optional_elevenlabs_client(settings),
+)
 voice_delivery_service = VoiceDeliveryService(
     voice_briefing_service,
     vonage_client=build_optional_vonage_client(settings),
 )
 
 
-@app.get("/health")
-def health():
-    return {"status": "ok"}
+def create_app(
+    app_settings: Settings | None = None,
+    *,
+    on_ready: Callable[[], None] | None = None,
+) -> FastAPI:
+    use_module_globals = app_settings is None
+    effective_settings = settings if app_settings is None else app_settings
+    is_desktop = effective_settings.mode == "desktop"
 
+    if is_desktop:
+        resolved_token = _resolve_desktop_token(effective_settings)
+    elif use_module_globals:
+        resolved_token = token
+    else:
+        resolved_token = secrets.token_urlsafe(32)
 
-@app.get("/api/session")
-def session():
-    return {"token": token}
+    if use_module_globals:
+        local_storage = storage
+        local_ollama = ollama
+        local_repository = repository
+        local_job_repository = job_repository
+        local_discovery = discovery
+        local_matching_service = matching_service
+        local_document_service = document_service
+        local_application_service = application_service
+        local_voice_briefing_service = voice_briefing_service
+        local_voice_delivery_service = voice_delivery_service
+    else:
+        local_storage = EncryptedStorage(effective_settings.data_dir)
+        local_ollama = OllamaClient(effective_settings.ollama_url)
+        local_repository = Repository(local_storage)
+        local_job_repository = JobRepository(local_storage)
+        local_discovery = DiscoveryService(local_job_repository, effective_settings)
+        local_matching_repository = MatchingRepository(local_storage)
+        local_matching_service = MatchingService(
+            local_matching_repository,
+            LocalEmbeddingClient(effective_settings.ollama_url),
+            requirement_analyzer=(
+                LocalRequirementClient(
+                    effective_settings.ollama_url,
+                    effective_settings.extraction_model,
+                )
+                if effective_settings.matching_requirement_ai_enabled
+                else None
+            ),
+        )
+        local_document_service = DocumentService(
+            local_storage,
+            local_client=LocalDocumentClient(effective_settings.ollama_url),
+        )
+        local_application_service = ApplicationService(
+            local_storage,
+            local_client=LocalApplicationClient(effective_settings.ollama_url),
+        )
+        local_voice_briefing_service = VoiceBriefingService(
+            local_storage,
+            elevenlabs_client=build_optional_elevenlabs_client(effective_settings),
+        )
+        local_voice_delivery_service = VoiceDeliveryService(
+            local_voice_briefing_service,
+            vonage_client=build_optional_vonage_client(effective_settings),
+        )
 
+    def get_settings() -> Settings:
+        return settings if use_module_globals else effective_settings
 
-def require_session(x_jobn_session: str = Header(default="")) -> None:
-    if not secrets.compare_digest(x_jobn_session, token):
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid local session")
+    def get_storage() -> EncryptedStorage:
+        return storage if use_module_globals else local_storage
 
+    def get_ollama() -> OllamaClient:
+        return ollama if use_module_globals else local_ollama
 
-def require_storage(_: Annotated[None, Depends(require_session)]) -> None:
-    if not storage.unlocked:
-        raise HTTPException(status.HTTP_423_LOCKED, "encrypted storage is locked")
+    def get_repository() -> Repository:
+        return repository if use_module_globals else local_repository
 
+    def get_job_repository() -> JobRepository:
+        return job_repository if use_module_globals else local_job_repository
 
-Secured = Annotated[None, Depends(require_storage)]
-app.include_router(create_matching_router(matching_service, require_storage))
-app.include_router(create_document_router(document_service, require_storage))
-app.include_router(create_application_router(application_service, require_storage))
-app.include_router(create_voice_router(voice_briefing_service, require_storage))
-app.include_router(create_voice_delivery_router(voice_delivery_service, require_storage))
+    def get_discovery() -> DiscoveryService:
+        return discovery if use_module_globals else local_discovery
+
+    def get_token() -> str:
+        if use_module_globals and not is_desktop:
+            return token
+        return resolved_token
+
+    @asynccontextmanager
+    async def app_lifespan(_app: FastAPI):
+        active_storage = get_storage()
+        active_storage.unlock()
+        if on_ready is not None:
+            on_ready()
+        try:
+            yield
+        finally:
+            active_storage.lock()
+
+    upload_body_limit = effective_settings.max_resume_bytes + 64 * 1024
+    MultiPartParser.spool_max_size = upload_body_limit
+
+    fastapi_app = FastAPI(
+        title="JOBN API",
+        docs_url=None,
+        redoc_url=None,
+        lifespan=app_lifespan,
+    )
+    fastapi_app.state.settings = effective_settings
+    fastapi_app.state.storage = local_storage
+
+    cors_origins = (
+        _desktop_cors_origins(effective_settings)
+        if is_desktop
+        else _cors_web_origins(effective_settings.web_origin)
+    )
+    allowed_hosts = ["127.0.0.1", "localhost"] if is_desktop else ["127.0.0.1", "localhost", "testserver"]
+
+    fastapi_app.add_middleware(ResumeUploadLimitMiddleware, max_body_bytes=upload_body_limit)
+    fastapi_app.add_middleware(
+        CORSMiddleware,
+        allow_origins=cors_origins,
+        allow_credentials=False,
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+        allow_headers=["Content-Type", "X-JOBN-Session", "X-JOBN-Confirm"],
+        allow_private_network=not is_desktop,
+    )
+    if is_desktop:
+        fastapi_app.add_middleware(DesktopOriginMiddleware, allowed_origins=cors_origins)
+    fastapi_app.add_middleware(TrustedHostMiddleware, allowed_hosts=allowed_hosts)
+
+    def require_session(x_jobn_session: str = Header(default="")) -> None:
+        if not secrets.compare_digest(x_jobn_session, get_token()):
+            raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid local session")
+
+    def require_storage(_: Annotated[None, Depends(require_session)]) -> None:
+        if not get_storage().unlocked:
+            raise HTTPException(status.HTTP_423_LOCKED, "encrypted storage is locked")
+
+    Secured = Annotated[None, Depends(require_storage)]
+
+    @fastapi_app.get("/health")
+    def health():
+        return {"status": "ok"}
+
+    @fastapi_app.get("/api/session")
+    def session():
+        if is_desktop:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "session endpoint disabled")
+        return {"token": get_token()}
+
+    fastapi_app.include_router(create_matching_router(local_matching_service, require_storage))
+    fastapi_app.include_router(create_document_router(local_document_service, require_storage))
+    fastapi_app.include_router(create_application_router(local_application_service, require_storage))
+    fastapi_app.include_router(create_voice_router(local_voice_briefing_service, require_storage))
+    fastapi_app.include_router(
+        create_voice_delivery_router(local_voice_delivery_service, require_storage)
+    )
+
+    @fastapi_app.exception_handler(NotFoundError)
+    async def not_found_handler(_request, exception: NotFoundError):
+        return _error_response(status.HTTP_404_NOT_FOUND, "not_found", str(exception))
+
+    @fastapi_app.exception_handler(DuplicateResumeError)
+    async def duplicate_handler(_request, exception: DuplicateResumeError):
+        return _error_response(status.HTTP_409_CONFLICT, "duplicate_resume", str(exception))
+
+    @fastapi_app.exception_handler(ResumeValidationError)
+    async def resume_validation_handler(_request, exception: ResumeValidationError):
+        return _error_response(status.HTTP_422_UNPROCESSABLE_ENTITY, "invalid_resume", str(exception))
+
+    @fastapi_app.exception_handler(StorageLockedError)
+    async def locked_handler(_request, _exception: StorageLockedError):
+        return _error_response(status.HTTP_423_LOCKED, "storage_locked", "Encrypted storage is locked")
+
+    @fastapi_app.exception_handler(AdapterError)
+    async def adapter_handler(_request, exception: AdapterError):
+        return _error_response(status.HTTP_503_SERVICE_UNAVAILABLE, "source_unavailable", str(exception))
+
+    @fastapi_app.get("/api/status")
+    async def system_status(_: Annotated[None, Depends(require_session)]):
+        active_ollama = get_ollama()
+        active_storage = get_storage()
+        active_settings = get_settings()
+        available = await active_ollama.available()
+        models = await active_ollama.models() if available else []
+        memory = psutil.virtual_memory()
+        blockers = []
+        if not active_storage.unlocked:
+            blockers.append("encrypted storage locked")
+        if not available:
+            blockers.append("Ollama unavailable")
+        missing = [model for model in ("qwen3:1.7b", "nomic-embed-text:latest") if model not in models]
+        if missing:
+            blockers.append("missing models: " + ", ".join(missing))
+        return {
+            "backend": "ok",
+            "storage": {
+                "encrypted": True,
+                "unlocked": active_storage.unlocked,
+                "vector_backend": "encrypted_blob_numpy",
+            },
+            "ollama": {"available": available, "models": models, "sequential": True},
+            "hardware": {
+                "ram_total_gib": round(memory.total / 2**30, 1),
+                "ram_available_gib": round(memory.available / 2**30, 1),
+            },
+            "mode": active_settings.mode,
+            "ready": not blockers,
+            "blockers": blockers,
+        }
+
+    @fastapi_app.get("/api/v1/storage/status")
+    def storage_status(_: Annotated[None, Depends(require_session)]):
+        return {"encrypted": True, "unlocked": get_storage().unlocked}
+
+    @fastapi_app.post("/api/v1/storage/lock")
+    def lock_storage(_: Annotated[None, Depends(require_session)]):
+        get_storage().lock()
+        return {"encrypted": True, "unlocked": False}
+
+    @fastapi_app.post("/api/v1/storage/unlock")
+    def unlock_storage(_: Annotated[None, Depends(require_session)]):
+        get_storage().unlock()
+        return {"encrypted": True, "unlocked": True}
+
+    @fastapi_app.get("/api/v1/profiles")
+    def list_profiles(_: Secured):
+        return get_repository().list_profiles()
+
+    @fastapi_app.post(
+        "/api/v1/profile-drafts/from-resume",
+        response_model=ProfileDraftResponse,
+    )
+    async def draft_profile_from_resume(
+        _: Secured,
+        document: Annotated[UploadFile, File()],
+    ):
+        active_settings = get_settings()
+        content = await document.read(active_settings.max_resume_bytes + 1)
+        parsed = parse_resume(content, document.filename, active_settings.max_resume_bytes)
+        if not parsed.extractable:
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_ENTITY,
+                "resume contains no extractable text",
+            )
+        return build_profile_draft(
+            parsed.text,
+            file_name=parsed.file_name,
+            media_type=parsed.media_type,
+            sha256=parsed.sha256,
+        )
+
+    @fastapi_app.post("/api/v1/profiles", status_code=status.HTTP_201_CREATED)
+    def create_profile(profile: ProfileCreate, _: Secured):
+        return get_repository().create_profile(profile)
+
+    @fastapi_app.get("/api/v1/profiles/{profile_id}")
+    def get_profile(profile_id: str, _: Secured):
+        return get_repository().get_profile(profile_id)
+
+    @fastapi_app.patch("/api/v1/profiles/{profile_id}")
+    def update_profile(profile_id: str, update: ProfileUpdate, _: Secured):
+        return get_repository().update_profile(profile_id, update)
+
+    @fastapi_app.delete("/api/v1/profiles/{profile_id}", status_code=status.HTTP_204_NO_CONTENT)
+    def delete_profile(
+        profile_id: str,
+        _: Secured,
+        x_jobn_confirm: str = Header(default=""),
+    ):
+        require_confirmation(x_jobn_confirm, "delete-profile")
+        get_repository().delete_profile(profile_id)
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+    @fastapi_app.get("/api/v1/profiles/{profile_id}/export")
+    def export_profile(profile_id: str, _: Secured):
+        return get_repository().export_profile(profile_id)
+
+    @fastapi_app.get("/api/v1/profiles/{profile_id}/preferences")
+    def get_preferences(profile_id: str, _: Secured):
+        return get_repository().get_preferences(profile_id)
+
+    @fastapi_app.put("/api/v1/profiles/{profile_id}/preferences")
+    def put_preferences(profile_id: str, preferences: Preferences, _: Secured):
+        return get_repository().put_preferences(profile_id, preferences)
+
+    @fastapi_app.get("/api/v1/profiles/{profile_id}/resumes")
+    def list_resumes(profile_id: str, _: Secured):
+        return get_repository().list_resumes(profile_id)
+
+    @fastapi_app.post(
+        "/api/v1/profiles/{profile_id}/resumes/import",
+        status_code=status.HTTP_201_CREATED,
+    )
+    async def import_resume(
+        profile_id: str,
+        _: Secured,
+        document: Annotated[UploadFile, File()],
+    ):
+        active_settings = get_settings()
+        content = await document.read(active_settings.max_resume_bytes + 1)
+        parsed = parse_resume(content, document.filename, active_settings.max_resume_bytes)
+        return get_repository().create_resume(
+            profile_id,
+            parsed.file_name,
+            parsed.media_type,
+            parsed.sha256,
+            content,
+            parsed.text,
+            parsed.extractable,
+        )
+
+    @fastapi_app.get("/api/v1/resumes/{resume_id}")
+    def get_resume(resume_id: str, _: Secured):
+        return get_repository().get_resume(resume_id)
+
+    @fastapi_app.post("/api/v1/resumes/{resume_id}/activate")
+    def activate_resume(resume_id: str, _: Secured):
+        return get_repository().activate_resume(resume_id)
+
+    @fastapi_app.delete("/api/v1/resumes/{resume_id}", status_code=status.HTTP_204_NO_CONTENT)
+    def delete_resume(
+        resume_id: str,
+        _: Secured,
+        x_jobn_confirm: str = Header(default=""),
+    ):
+        require_confirmation(x_jobn_confirm, "delete-resume")
+        get_repository().delete_resume(resume_id)
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+    @fastapi_app.post("/api/v1/resumes/{resume_id}/extract", response_model=list[FactResponse])
+    async def extract_resume(resume_id: str, request: ExtractRequest, _: Secured):
+        active_repository = get_repository()
+        active_settings = get_settings()
+        resume = active_repository.get_resume(resume_id)
+        if not resume.extractable:
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_ENTITY, "resume contains no extractable text"
+            )
+        if request.use_ai:
+            try:
+                return await extract_with_ollama(
+                    active_repository,
+                    get_ollama(),
+                    resume.profile_id,
+                    resume.id,
+                    resume.extracted_text,
+                    active_settings.extraction_model,
+                )
+            except ExtractionError as exception:
+                raise HTTPException(
+                    status.HTTP_503_SERVICE_UNAVAILABLE, str(exception)
+                ) from exception
+        return store_deterministic_facts(
+            active_repository, resume.profile_id, resume.id, resume.extracted_text
+        )
+
+    @fastapi_app.get("/api/v1/profiles/{profile_id}/facts")
+    def list_facts(profile_id: str, _: Secured):
+        return get_repository().list_facts(profile_id)
+
+    @fastapi_app.post(
+        "/api/v1/profiles/{profile_id}/facts",
+        status_code=status.HTTP_201_CREATED,
+    )
+    def create_fact(profile_id: str, fact: FactCreate, _: Secured):
+        return get_repository().create_fact(profile_id, fact)
+
+    @fastapi_app.patch("/api/v1/facts/{fact_id}")
+    def update_fact(fact_id: str, update: FactUpdate, _: Secured):
+        return get_repository().update_fact(fact_id, update)
+
+    @fastapi_app.post("/api/v1/facts/{fact_id}/confirm")
+    def confirm_fact(fact_id: str, _: Secured):
+        from .models import ReviewState
+
+        return get_repository().set_fact_state(fact_id, ReviewState.confirmed)
+
+    @fastapi_app.post("/api/v1/facts/{fact_id}/reject")
+    def reject_fact(fact_id: str, _: Secured):
+        from .models import ReviewState
+
+        return get_repository().set_fact_state(fact_id, ReviewState.rejected)
+
+    @fastapi_app.delete("/api/v1/facts/{fact_id}", status_code=status.HTTP_204_NO_CONTENT)
+    def delete_fact(
+        fact_id: str,
+        _: Secured,
+        x_jobn_confirm: str = Header(default=""),
+    ):
+        require_confirmation(x_jobn_confirm, "delete-fact")
+        get_repository().delete_fact(fact_id)
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+    @fastapi_app.get("/api/v1/job-sources")
+    def list_job_sources(_: Secured):
+        return get_job_repository().list_sources()
+
+    @fastapi_app.post("/api/v1/job-sources", status_code=status.HTTP_201_CREATED)
+    def create_job_source(source: JobSourceCreate, _: Secured):
+        return get_job_repository().create_source(source)
+
+    @fastapi_app.patch("/api/v1/job-sources/{source_id}")
+    def update_job_source(source_id: str, update: JobSourceUpdate, _: Secured):
+        return get_job_repository().update_source(source_id, update)
+
+    @fastapi_app.delete("/api/v1/job-sources/{source_id}", status_code=status.HTTP_204_NO_CONTENT)
+    def delete_job_source(source_id: str, _: Secured):
+        get_job_repository().delete_source(source_id)
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+    @fastapi_app.post("/api/v1/job-sources/{source_id}/sync")
+    async def sync_job_source(source_id: str, _: Secured):
+        return await get_discovery().sync_source(source_id)
+
+    @fastapi_app.post("/api/v1/jobs/discover")
+    async def discover_jobs(_: Secured):
+        return {"sources": await get_discovery().sync_enabled()}
+
+    @fastapi_app.post("/api/v1/jobs/discover/firecrawl")
+    async def discover_jobs_firecrawl(
+        request: FirecrawlDiscoverRequest,
+        _: Secured,
+        x_jobn_confirm: str = Header(default=""),
+    ):
+        require_confirmation(x_jobn_confirm, "external-search")
+        return await get_discovery().firecrawl(
+            request.query, request.location, request.remote, request.limit
+        )
+
+    @fastapi_app.get("/api/v1/jobs")
+    def list_jobs(
+        _: Secured,
+        text: Annotated[str | None, Query(max_length=300)] = None,
+        company: Annotated[str | None, Query(max_length=200)] = None,
+        location: Annotated[str | None, Query(max_length=200)] = None,
+        country: Annotated[str | None, Query(max_length=100)] = None,
+        workplace_type: Annotated[
+            str | None, Query(pattern="^(remote|hybrid|onsite|unknown)$")
+        ] = None,
+        employment_type: Annotated[str | None, Query(max_length=100)] = None,
+        source: Annotated[str | None, Query(max_length=30)] = None,
+        min_compensation: Annotated[float | None, Query(ge=0)] = None,
+        freshness_days: Annotated[int | None, Query(ge=0, le=3650)] = None,
+        job_status: Annotated[
+            str | None, Query(alias="status", pattern="^(open|closed|unknown)$")
+        ] = None,
+    ):
+        return get_job_repository().list_jobs(
+            text=text,
+            company=company,
+            location=location,
+            country=country,
+            workplace_type=workplace_type,
+            employment_type=employment_type,
+            source=source,
+            min_compensation=min_compensation,
+            freshness_days=freshness_days,
+            status=job_status,
+        )
+
+    @fastapi_app.get("/api/v1/jobs/{job_id}")
+    def get_job(job_id: str, _: Secured):
+        return get_job_repository().get_job(job_id)
+
+    @fastapi_app.get("/api/v1/job-sync-runs")
+    def list_job_sync_runs(_: Secured):
+        return get_job_repository().list_runs()
+
+    return fastapi_app
 
 
 def require_confirmation(value: str, expected: str) -> None:
@@ -298,345 +772,10 @@ def require_confirmation(value: str, expected: str) -> None:
         )
 
 
-@app.exception_handler(NotFoundError)
-async def not_found_handler(_request, exception: NotFoundError):
-    return _error_response(status.HTTP_404_NOT_FOUND, "not_found", str(exception))
-
-
-@app.exception_handler(DuplicateResumeError)
-async def duplicate_handler(_request, exception: DuplicateResumeError):
-    return _error_response(status.HTTP_409_CONFLICT, "duplicate_resume", str(exception))
-
-
-@app.exception_handler(ResumeValidationError)
-async def resume_validation_handler(_request, exception: ResumeValidationError):
-    return _error_response(status.HTTP_422_UNPROCESSABLE_ENTITY, "invalid_resume", str(exception))
-
-
-@app.exception_handler(StorageLockedError)
-async def locked_handler(_request, _exception: StorageLockedError):
-    return _error_response(status.HTTP_423_LOCKED, "storage_locked", "Encrypted storage is locked")
-
-
-@app.exception_handler(AdapterError)
-async def adapter_handler(_request, exception: AdapterError):
-    return _error_response(status.HTTP_503_SERVICE_UNAVAILABLE, "source_unavailable", str(exception))
-
-
 def _error_response(status_code: int, code: str, message: str):
-    from fastapi.responses import JSONResponse
-
     return JSONResponse(
         status_code=status_code, content={"error": {"code": code, "message": message}}
     )
 
 
-@app.get("/api/status")
-async def system_status(_: Annotated[None, Depends(require_session)]):
-    available = await ollama.available()
-    models = await ollama.models() if available else []
-    memory = psutil.virtual_memory()
-    blockers = []
-    if not storage.unlocked:
-        blockers.append("encrypted storage locked")
-    if not available:
-        blockers.append("Ollama unavailable")
-    missing = [model for model in ("qwen3:1.7b", "nomic-embed-text:latest") if model not in models]
-    if missing:
-        blockers.append("missing models: " + ", ".join(missing))
-    return {
-        "backend": "ok",
-        "storage": {
-            "encrypted": True,
-            "unlocked": storage.unlocked,
-            "vector_backend": "encrypted_blob_numpy",
-        },
-        "ollama": {"available": available, "models": models, "sequential": True},
-        "hardware": {
-            "ram_total_gib": round(memory.total / 2**30, 1),
-            "ram_available_gib": round(memory.available / 2**30, 1),
-        },
-        "mode": settings.mode,
-        "ready": not blockers,
-        "blockers": blockers,
-    }
-
-
-@app.get("/api/v1/storage/status")
-def storage_status(_: Annotated[None, Depends(require_session)]):
-    return {"encrypted": True, "unlocked": storage.unlocked}
-
-
-@app.post("/api/v1/storage/lock")
-def lock_storage(_: Annotated[None, Depends(require_session)]):
-    storage.lock()
-    return {"encrypted": True, "unlocked": False}
-
-
-@app.post("/api/v1/storage/unlock")
-def unlock_storage(_: Annotated[None, Depends(require_session)]):
-    storage.unlock()
-    return {"encrypted": True, "unlocked": True}
-
-
-@app.get("/api/v1/profiles")
-def list_profiles(_: Secured):
-    return repository.list_profiles()
-
-
-@app.post(
-    "/api/v1/profile-drafts/from-resume",
-    response_model=ProfileDraftResponse,
-)
-async def draft_profile_from_resume(
-    _: Secured,
-    document: Annotated[UploadFile, File()],
-):
-    content = await document.read(settings.max_resume_bytes + 1)
-    parsed = parse_resume(content, document.filename, settings.max_resume_bytes)
-    if not parsed.extractable:
-        raise HTTPException(
-            status.HTTP_422_UNPROCESSABLE_ENTITY,
-            "resume contains no extractable text",
-        )
-    return build_profile_draft(
-        parsed.text,
-        file_name=parsed.file_name,
-        media_type=parsed.media_type,
-        sha256=parsed.sha256,
-    )
-
-
-@app.post("/api/v1/profiles", status_code=status.HTTP_201_CREATED)
-def create_profile(profile: ProfileCreate, _: Secured):
-    return repository.create_profile(profile)
-
-
-@app.get("/api/v1/profiles/{profile_id}")
-def get_profile(profile_id: str, _: Secured):
-    return repository.get_profile(profile_id)
-
-
-@app.patch("/api/v1/profiles/{profile_id}")
-def update_profile(profile_id: str, update: ProfileUpdate, _: Secured):
-    return repository.update_profile(profile_id, update)
-
-
-@app.delete("/api/v1/profiles/{profile_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_profile(
-    profile_id: str,
-    _: Secured,
-    x_jobn_confirm: str = Header(default=""),
-):
-    require_confirmation(x_jobn_confirm, "delete-profile")
-    repository.delete_profile(profile_id)
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
-
-
-@app.get("/api/v1/profiles/{profile_id}/export")
-def export_profile(profile_id: str, _: Secured):
-    return repository.export_profile(profile_id)
-
-
-@app.get("/api/v1/profiles/{profile_id}/preferences")
-def get_preferences(profile_id: str, _: Secured):
-    return repository.get_preferences(profile_id)
-
-
-@app.put("/api/v1/profiles/{profile_id}/preferences")
-def put_preferences(profile_id: str, preferences: Preferences, _: Secured):
-    return repository.put_preferences(profile_id, preferences)
-
-
-@app.get("/api/v1/profiles/{profile_id}/resumes")
-def list_resumes(profile_id: str, _: Secured):
-    return repository.list_resumes(profile_id)
-
-
-@app.post(
-    "/api/v1/profiles/{profile_id}/resumes/import",
-    status_code=status.HTTP_201_CREATED,
-)
-async def import_resume(
-    profile_id: str,
-    _: Secured,
-    document: Annotated[UploadFile, File()],
-):
-    content = await document.read(settings.max_resume_bytes + 1)
-    parsed = parse_resume(content, document.filename, settings.max_resume_bytes)
-    return repository.create_resume(
-        profile_id,
-        parsed.file_name,
-        parsed.media_type,
-        parsed.sha256,
-        content,
-        parsed.text,
-        parsed.extractable,
-    )
-
-
-@app.get("/api/v1/resumes/{resume_id}")
-def get_resume(resume_id: str, _: Secured):
-    return repository.get_resume(resume_id)
-
-
-@app.post("/api/v1/resumes/{resume_id}/activate")
-def activate_resume(resume_id: str, _: Secured):
-    return repository.activate_resume(resume_id)
-
-
-@app.delete("/api/v1/resumes/{resume_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_resume(
-    resume_id: str,
-    _: Secured,
-    x_jobn_confirm: str = Header(default=""),
-):
-    require_confirmation(x_jobn_confirm, "delete-resume")
-    repository.delete_resume(resume_id)
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
-
-
-@app.post("/api/v1/resumes/{resume_id}/extract", response_model=list[FactResponse])
-async def extract_resume(resume_id: str, request: ExtractRequest, _: Secured):
-    resume = repository.get_resume(resume_id)
-    if not resume.extractable:
-        raise HTTPException(
-            status.HTTP_422_UNPROCESSABLE_ENTITY, "resume contains no extractable text"
-        )
-    if request.use_ai:
-        try:
-            return await extract_with_ollama(
-                repository,
-                ollama,
-                resume.profile_id,
-                resume.id,
-                resume.extracted_text,
-                settings.extraction_model,
-            )
-        except ExtractionError as exception:
-            raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, str(exception)) from exception
-    return store_deterministic_facts(
-        repository, resume.profile_id, resume.id, resume.extracted_text
-    )
-
-
-@app.get("/api/v1/profiles/{profile_id}/facts")
-def list_facts(profile_id: str, _: Secured):
-    return repository.list_facts(profile_id)
-
-
-@app.post(
-    "/api/v1/profiles/{profile_id}/facts",
-    status_code=status.HTTP_201_CREATED,
-)
-def create_fact(profile_id: str, fact: FactCreate, _: Secured):
-    return repository.create_fact(profile_id, fact)
-
-
-@app.patch("/api/v1/facts/{fact_id}")
-def update_fact(fact_id: str, update: FactUpdate, _: Secured):
-    return repository.update_fact(fact_id, update)
-
-
-@app.post("/api/v1/facts/{fact_id}/confirm")
-def confirm_fact(fact_id: str, _: Secured):
-    from .models import ReviewState
-
-    return repository.set_fact_state(fact_id, ReviewState.confirmed)
-
-
-@app.post("/api/v1/facts/{fact_id}/reject")
-def reject_fact(fact_id: str, _: Secured):
-    from .models import ReviewState
-
-    return repository.set_fact_state(fact_id, ReviewState.rejected)
-
-
-@app.delete("/api/v1/facts/{fact_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_fact(
-    fact_id: str,
-    _: Secured,
-    x_jobn_confirm: str = Header(default=""),
-):
-    require_confirmation(x_jobn_confirm, "delete-fact")
-    repository.delete_fact(fact_id)
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
-
-
-@app.get("/api/v1/job-sources")
-def list_job_sources(_: Secured):
-    return job_repository.list_sources()
-
-
-@app.post("/api/v1/job-sources", status_code=status.HTTP_201_CREATED)
-def create_job_source(source: JobSourceCreate, _: Secured):
-    return job_repository.create_source(source)
-
-
-@app.patch("/api/v1/job-sources/{source_id}")
-def update_job_source(source_id: str, update: JobSourceUpdate, _: Secured):
-    return job_repository.update_source(source_id, update)
-
-
-@app.delete("/api/v1/job-sources/{source_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_job_source(source_id: str, _: Secured):
-    job_repository.delete_source(source_id)
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
-
-
-@app.post("/api/v1/job-sources/{source_id}/sync")
-async def sync_job_source(source_id: str, _: Secured):
-    return await discovery.sync_source(source_id)
-
-
-@app.post("/api/v1/jobs/discover")
-async def discover_jobs(_: Secured):
-    return {"sources": await discovery.sync_enabled()}
-
-
-@app.post("/api/v1/jobs/discover/firecrawl")
-async def discover_jobs_firecrawl(
-    request: FirecrawlDiscoverRequest,
-    _: Secured,
-    x_jobn_confirm: str = Header(default=""),
-):
-    require_confirmation(x_jobn_confirm, "external-search")
-    return await discovery.firecrawl(request.query, request.location, request.remote, request.limit)
-
-
-@app.get("/api/v1/jobs")
-def list_jobs(
-    _: Secured,
-    text: Annotated[str | None, Query(max_length=300)] = None,
-    company: Annotated[str | None, Query(max_length=200)] = None,
-    location: Annotated[str | None, Query(max_length=200)] = None,
-    country: Annotated[str | None, Query(max_length=100)] = None,
-    workplace_type: Annotated[str | None, Query(pattern="^(remote|hybrid|onsite|unknown)$")] = None,
-    employment_type: Annotated[str | None, Query(max_length=100)] = None,
-    source: Annotated[str | None, Query(max_length=30)] = None,
-    min_compensation: Annotated[float | None, Query(ge=0)] = None,
-    freshness_days: Annotated[int | None, Query(ge=0, le=3650)] = None,
-    job_status: Annotated[str | None, Query(alias="status", pattern="^(open|closed|unknown)$")] = None,
-):
-    return job_repository.list_jobs(
-        text=text,
-        company=company,
-        location=location,
-        country=country,
-        workplace_type=workplace_type,
-        employment_type=employment_type,
-        source=source,
-        min_compensation=min_compensation,
-        freshness_days=freshness_days,
-        status=job_status,
-    )
-
-
-@app.get("/api/v1/jobs/{job_id}")
-def get_job(job_id: str, _: Secured):
-    return job_repository.get_job(job_id)
-
-
-@app.get("/api/v1/job-sync-runs")
-def list_job_sync_runs(_: Secured):
-    return job_repository.list_runs()
+app = create_app()

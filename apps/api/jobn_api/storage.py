@@ -1,6 +1,7 @@
 import hashlib
 import os
 import secrets
+import sys
 import threading
 from contextlib import contextmanager
 from pathlib import Path
@@ -13,6 +14,18 @@ from sqlalchemy.pool import StaticPool
 from sqlcipher3 import dbapi2 as sqlcipher
 
 ROOT = Path(__file__).resolve().parents[3]
+
+
+def resolve_alembic_ini_path() -> Path:
+    if getattr(sys, "frozen", False):
+        meipass = getattr(sys, "_MEIPASS", None)
+        if meipass:
+            base = Path(meipass)
+            for candidate in (base / "apps" / "api" / "alembic.ini", base / "alembic.ini"):
+                if candidate.exists():
+                    return candidate
+            return base / "apps" / "api" / "alembic.ini"
+    return ROOT / "apps/api/alembic.ini"
 
 
 def derive_key(master: bytes, salt: bytes) -> bytes:
@@ -61,7 +74,7 @@ class EncryptedStorage:
             poolclass=StaticPool,
         )
         connection = engine.connect()
-        config = Config(str(ROOT / "apps/api/alembic.ini"))
+        config = Config(str(resolve_alembic_ini_path()))
         config.attributes["connection"] = connection
         try:
             command.upgrade(config, "head")
