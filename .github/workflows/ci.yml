@@ -132,7 +132,7 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: Install Tauri CLI
-        uses: taiki-e/install-action@cargo-tauri
+        run: cargo install tauri-cli --locked --version "^2"
 
       - name: Run Tauri Rust tests
         run: cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml
