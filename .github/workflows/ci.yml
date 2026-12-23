@@ -2,9 +2,9 @@ name: CI
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, develop]
   push:
-    branches: [feat/**]
+    branches: [feat/**, develop]
 
 permissions:
   contents: read
@@ -36,7 +36,7 @@ jobs:
         run: uv run --project apps/api pytest -c apps/api/pyproject.toml -rs
 
   frontend:
-    name: Frontend (Typecheck, Lint, XSS Tests, Build)
+    name: Frontend (Typecheck, Lint, XSS Tests, Build & Static Export)
     runs-on: ubuntu-latest
     env:
       CI: "true"
@@ -67,3 +67,104 @@ jobs:
 
       - name: Next.js production build
         run: pnpm build
+
+      - name: Next.js desktop static export build
+        env:
+          JOBN_DESKTOP_EXPORT: "1"
+        run: pnpm --filter web build
+
+      - name: Verify static export routes and audit bundle for secrets/storage
+        run: |
+          for f in index.html jobs/index.html matches/index.html documents/index.html applications/index.html; do
+            test -f "apps/web/out/$f" || { echo "Missing apps/web/out/$f"; exit 1; }
+          done
+          if grep -rnE 'JOBN_DESKTOP_TOKEN|ELEVENLABS_API_KEY|VONAGE_PRIVATE_KEY|localStorage|sessionStorage' apps/web/out/; then
+            echo "Forbidden string found in apps/web/out/"
+            exit 1
+          fi
+          echo "Static export audit passed"
+
+  desktop-windows:
+    name: Desktop Windows (Sidecar & Tauri v2 Prototype)
+    runs-on: windows-latest
+    env:
+      CI: "true"
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up uv and Python 3.12
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+          enable-cache: true
+
+      - name: Install Python dependencies from lockfile
+        run: uv sync --all-packages --all-groups --frozen
+
+      - name: Run Windows SQLCipher, API & sidecar tests
+        run: uv run --project apps/api pytest -c apps/api/pyproject.toml apps/api/tests/test_storage.py apps/api/tests/test_api.py apps/api/tests/test_desktop_sidecar.py -rs
+
+      - name: Build PyInstaller onedir sidecar and stage into Tauri resources
+        run: pwsh -File scripts/build-sidecar.ps1 -StageDesktop
+
+      - name: Run packaged sidecar smoke test on Windows
+        run: uv run --project apps/api python scripts/smoke-sidecar.py --bin apps/api/dist/jobn-api/jobn-api.exe
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "pnpm"
+
+      - name: Install frontend dependencies from lockfile
+        run: pnpm install --frozen-lockfile
+
+      - name: Build static frontend export for Tauri
+        env:
+          JOBN_DESKTOP_EXPORT: "1"
+        run: pnpm --filter web build
+
+      - name: Set up Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install Tauri CLI
+        uses: taiki-e/install-action@cargo-tauri
+
+      - name: Run Tauri Rust tests
+        run: cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml
+
+      - name: Build unsigned Windows Tauri v2 prototype & installers
+        working-directory: apps/desktop/src-tauri
+        run: cargo tauri build
+
+      - name: Compute Windows SHA-256 checksums
+        shell: pwsh
+        run: |
+          $targets = @(Get-Item "apps/api/dist/jobn-api/jobn-api.exe")
+          $installers = Get-ChildItem -Path "apps/desktop/src-tauri/target/release/bundle" -Recurse -File -Include *.exe,*.msi
+          if (-not $installers) {
+            throw "No Windows NSIS/MSI installers found under apps/desktop/src-tauri/target/release/bundle"
+          }
+          $targets += $installers
+          $lines = foreach ($item in $targets) {
+            $hash = (Get-FileHash -Path $item.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            $rel = [System.IO.Path]::GetRelativePath((Get-Location).Path, $item.FullName) -replace '\\','/'
+            "$hash  $rel"
+          }
+          $lines | Set-Content -Path "checksums-windows.txt" -Encoding UTF8
+          Get-Content -Path "checksums-windows.txt"
+
+      - name: Upload unsigned Windows prototype artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: jobn-windows-prototype-unsigned
+          path: |
+            checksums-windows.txt
+            apps/desktop/src-tauri/target/release/bundle/nsis/*.exe
+            apps/desktop/src-tauri/target/release/bundle/msi/*.msi
+          if-no-files-found: error
+          retention-days: 7
