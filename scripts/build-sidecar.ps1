@@ -20,7 +20,7 @@ if (Test-Path $WorkTarget) {
     Remove-Item -Recurse -Force $WorkTarget
 }
 
-uv run --project (Join-Path $RootDir "apps\api") pyinstaller `
+uv run --with "pyinstaller>=6.11,<7" --project (Join-Path $RootDir "apps\api") pyinstaller `
     --noconfirm `
     --clean `
     --distpath $DistDir `
