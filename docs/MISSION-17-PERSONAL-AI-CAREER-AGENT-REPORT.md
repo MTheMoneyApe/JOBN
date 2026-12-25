@@ -3,6 +3,7 @@
 - **Mission:** `M17` — Personal AI Career Agent
 - **Date:** `2026-12-25`
 - **Branch:** `cursor/m17-personal-career-agent-53b7` (branched from `develop`)
+- **Implementation commit:** `4ab42b5f9db5041979329fcb1bc20c1079197065`
 - **Base Integration Branch:** `develop`
 - **Protected `main`:** Untouched
 - **Verdict:** `IMPLEMENTATION_COMPLETE` · `CLOUD_PASS` · `WINDOWS_LOCAL_PENDING`
