@@ -20,8 +20,10 @@ from .matching_representation import (
     candidate_text,
     content_hash,
     experience_years,
+    input_fingerprint,
     job_text,
     normalized_skills,
+    preferences_text,
 )
 from .storage import cosine_similarity, encode_vector
 
@@ -263,6 +265,10 @@ def score_match(
     unknowns = [name for name, item in components.items() if item.state == EvidenceState.unknown]
     if not math.isfinite(score):
         raise ValueError("Calculated match score is not finite")
+    profile_hash = content_hash(candidate_text(candidate))
+    job_hash = content_hash(job_text(job))
+    preferences_hash = content_hash(preferences_text(preferences))
+    algorithm_version = "m08-c1"
     return MatchResult(
         profile_id=candidate.profile_id,
         job_id=job.id,
@@ -289,9 +295,17 @@ def score_match(
             "evidence_coverage": float(available_weight),
             "disclaimer": "Compatibility score, not a hiring probability or guarantee.",
         },
-        profile_content_hash=content_hash(candidate_text(candidate)),
-        job_content_hash=content_hash(job_text(job)),
+        profile_content_hash=profile_hash,
+        job_content_hash=job_hash,
+        preferences_content_hash=preferences_hash,
+        input_fingerprint=input_fingerprint(
+            profile_hash,
+            job_hash,
+            preferences_hash,
+            algorithm_version,
+        ),
         embedding_model_identity=embedding_model_identity,
+        algorithm_version=algorithm_version,
     )
 
 
