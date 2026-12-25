@@ -6,23 +6,26 @@ Security & architectural boundaries:
 - Enforces JOBN's local session and unlocked-storage gate on every route via the
   injected `require_storage` dependency.
 - Delegates all generation, staleness, approval, and export logic to `DocumentService`.
-- Returns raw bytes in memory for TXT and ATS-friendly DOCX exports with
-  `Cache-Control: no-store` and strictly sanitized `Content-Disposition: attachment`.
+- Returns raw bytes in memory for TXT, ATS-friendly DOCX, and single-column ATS PDF
+  exports with `Cache-Control: no-store` and strictly sanitized
+  `Content-Disposition: attachment`.
 - Never exposes SQL, filesystem paths, encryption material, prompts, raw model output,
   or cross-profile identifiers in API error responses.
-- Deletion is intentionally omitted here (handled in later integration with `main.py`'s
-  explicit destructive-confirmation guard).
+- Deletion requires `X-JOBN-Confirm: delete-document`.
 """
 
 import re
+import secrets
 from collections.abc import Callable
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
 from pydantic import BaseModel, ConfigDict, Field
 
+from .document_edit import findings_from_claims
 from .document_export import (
     DOCX_MIME_TYPE,
+    PDF_MIME_TYPE,
     TXT_MIME_TYPE,
     DocumentNotApprovedError,
     UnsupportedExportFormatError,
@@ -44,7 +47,8 @@ from .document_validation import DocumentValidationError
 from .repository import NotFoundError
 from .storage import StorageLockedError
 
-_SAFE_HEADER_FILENAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]*\.(txt|docx)$")
+_SAFE_HEADER_FILENAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]*\.(txt|docx|pdf)$")
+DELETE_DOCUMENT_CONFIRM = "delete-document"
 
 
 class GenerateDocumentRequest(BaseModel):
@@ -87,6 +91,7 @@ class DocumentApiResponse(BaseModel):
     claims: list[DocumentClaim] = Field(default_factory=list)
     diffs: list[DocumentDiff] = Field(default_factory=list)
     exports: list[DocumentExportMetadata] = Field(default_factory=list)
+    validation_findings: list[str] = Field(default_factory=list)
 
 
 class GenerateDocumentResponse(BaseModel):
@@ -110,6 +115,24 @@ class DocumentDiffListResponse(BaseModel):
     diffs: list[DocumentDiff]
 
 
+class EditDocumentRequest(BaseModel):
+    """Human edit payload for a tailored ATS document. Extra fields are forbidden."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    title: str | None = Field(default=None, min_length=1, max_length=300)
+    plain_text: str | None = Field(default=None, min_length=1, max_length=100_000)
+    content_json: dict[str, Any] | None = None
+
+
+class EditDocumentResponse(BaseModel):
+    """Edited document plus the latest evidence / EXPERIENCE_INFLATION findings."""
+
+    document: DocumentApiResponse
+    validation_findings: list[str] = Field(default_factory=list)
+    is_valid: bool
+
+
 def _extract_generation_warnings(draft: DocumentDraft) -> list[str]:
     warnings: list[str] = []
     for diff in draft.diffs:
@@ -119,9 +142,12 @@ def _extract_generation_warnings(draft: DocumentDraft) -> list[str]:
 
 
 def _to_api_document(draft: DocumentDraft) -> DocumentApiResponse:
+    payload = draft.model_dump()
+    payload.pop("validation_findings", None)
     return DocumentApiResponse(
-        **draft.model_dump(),
+        **payload,
         is_document_approved=draft.is_document_approved,
+        validation_findings=findings_from_claims(draft.claims),
     )
 
 
@@ -339,6 +365,93 @@ def create_document_router(
                 "invalid_document_state",
                 "Stale or superseded documents cannot be approved; generate a fresh draft instead.",
             ) from exc
+        except DocumentValidationError as exc:
+            raise _http_error(
+                status.HTTP_422_UNPROCESSABLE_CONTENT,
+                "document_validation_failed",
+                "Document did not satisfy evidence validation requirements.",
+            ) from exc
+
+    @router.patch(
+        "/documents/{document_id}",
+        response_model=EditDocumentResponse,
+    )
+    def edit_document(
+        document_id: str,
+        request: EditDocumentRequest,
+        response: Response,
+    ) -> EditDocumentResponse:
+        response.headers["Cache-Control"] = "no-store"
+        try:
+            saved, validation = document_service.edit_document(
+                document_id,
+                title=request.title,
+                plain_text=request.plain_text,
+                content_json=request.content_json,
+            )
+            api_doc = _to_api_document(saved)
+            findings = validation.errors or api_doc.validation_findings
+            return EditDocumentResponse(
+                document=api_doc,
+                validation_findings=findings,
+                is_valid=validation.is_valid,
+            )
+        except StorageLockedError as exc:
+            raise _http_error(
+                status.HTTP_423_LOCKED,
+                "storage_locked",
+                "Encrypted storage is locked.",
+            ) from exc
+        except NotFoundError as exc:
+            raise _http_error(
+                status.HTTP_404_NOT_FOUND,
+                "not_found",
+                _safe_not_found_message(exc),
+            ) from exc
+        except DocumentStateTransitionError as exc:
+            raise _http_error(
+                status.HTTP_409_CONFLICT,
+                "invalid_document_state",
+                "Stale or superseded documents cannot be edited; generate a fresh draft instead.",
+            ) from exc
+        except ValueError as exc:
+            raise _http_error(
+                status.HTTP_422_UNPROCESSABLE_CONTENT,
+                "invalid_document_edit",
+                "Edited document payload is invalid.",
+            ) from exc
+
+    @router.delete(
+        "/documents/{document_id}",
+        status_code=status.HTTP_204_NO_CONTENT,
+    )
+    def delete_document(
+        document_id: str,
+        x_jobn_confirm: str = Header(default=""),
+    ) -> Response:
+        if not secrets.compare_digest(x_jobn_confirm, DELETE_DOCUMENT_CONFIRM):
+            raise HTTPException(
+                status.HTTP_400_BAD_REQUEST,
+                f"explicit confirmation required: X-JOBN-Confirm: {DELETE_DOCUMENT_CONFIRM}",
+            )
+        try:
+            document_service.delete_document(document_id)
+        except StorageLockedError as exc:
+            raise _http_error(
+                status.HTTP_423_LOCKED,
+                "storage_locked",
+                "Encrypted storage is locked.",
+            ) from exc
+        except NotFoundError as exc:
+            raise _http_error(
+                status.HTTP_404_NOT_FOUND,
+                "not_found",
+                _safe_not_found_message(exc),
+            ) from exc
+        return Response(
+            status_code=status.HTTP_204_NO_CONTENT,
+            headers={"Cache-Control": "no-store"},
+        )
 
     @router.get(
         "/documents/{document_id}/diff",
@@ -368,10 +481,11 @@ def create_document_router(
         "/documents/{document_id}/export/{export_format}",
         responses={
             200: {
-                "description": "Approved ATS document exported in memory as TXT or ATS-friendly DOCX",
+                "description": "Approved ATS document exported in memory as TXT, ATS-friendly DOCX, or single-column PDF",
                 "content": {
                     TXT_MIME_TYPE: {},
                     DOCX_MIME_TYPE: {},
+                    PDF_MIME_TYPE: {},
                 },
             },
             404: {"description": "Document not found"},
@@ -392,7 +506,7 @@ def create_document_router(
             raise _http_error(
                 status.HTTP_422_UNPROCESSABLE_CONTENT,
                 "unsupported_export_format",
-                "Unsupported export format. Supported export formats are: txt, docx.",
+                "Unsupported export format. Supported export formats are: txt, docx, pdf.",
             ) from exc
         except NotFoundError as exc:
             raise _http_error(

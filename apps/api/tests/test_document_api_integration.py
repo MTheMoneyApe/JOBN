@@ -172,9 +172,11 @@ def test_document_routes_integrated_into_main_app_security_lifecycle_and_openapi
         assert "TechCorp" in docx_text
         assert "Kubernetes" not in docx_text
 
-        # Unsupported PDF -> 422; DELETE not registered -> 405
-        assert client.get(f"/api/v1/documents/{doc_id}/export/pdf", headers=headers).status_code == 422
-        assert client.delete(f"/api/v1/documents/{doc_id}", headers=headers).status_code == 405
+        # Approved PDF export succeeds; DELETE without confirm is rejected
+        pdf_res = client.get(f"/api/v1/documents/{doc_id}/export/pdf", headers=headers)
+        assert pdf_res.status_code == 200
+        assert pdf_res.content.startswith(b"%PDF")
+        assert client.delete(f"/api/v1/documents/{doc_id}", headers=headers).status_code == 400
 
         # 6. Storage lock -> 423 on M05 routes
         assert client.post("/api/v1/storage/lock", headers=headers).status_code == 200

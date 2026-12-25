@@ -11,7 +11,7 @@ from docx import Document
 from fastapi import Depends, FastAPI, Header, HTTPException, status
 from fastapi.testclient import TestClient
 
-from jobn_api.document_export import DOCX_MIME_TYPE, TXT_MIME_TYPE
+from jobn_api.document_export import DOCX_MIME_TYPE, PDF_MIME_TYPE, TXT_MIME_TYPE
 from jobn_api.document_models import DiffOperation
 from jobn_api.document_router import create_document_router
 from jobn_api.document_service import DocumentService
@@ -19,7 +19,7 @@ from jobn_api.local_document_client import DEFAULT_DOCUMENT_MODEL, LocalDocument
 from jobn_api.storage import EncryptedStorage
 
 TEST_SESSION_TOKEN = "test-isolated-m05-session-token"
-SAFE_DISPOSITION_RE = re.compile(r'^attachment; filename="[a-z0-9][a-z0-9-]*\.(txt|docx)"$')
+SAFE_DISPOSITION_RE = re.compile(r'^attachment; filename="[a-z0-9][a-z0-9-]*\.(txt|docx|pdf)"$')
 
 
 def _make_mock_qwen(
@@ -278,6 +278,9 @@ def test_every_route_enforces_session_auth_and_locked_storage(router_env):
         ("POST", f"/api/v1/documents/{doc_id}/approve", None),
         ("GET", f"/api/v1/documents/{doc_id}/diff", None),
         ("GET", f"/api/v1/documents/{doc_id}/export/txt", None),
+        ("GET", f"/api/v1/documents/{doc_id}/export/pdf", None),
+        ("PATCH", f"/api/v1/documents/{doc_id}", {"plain_text": "Edited text"}),
+        ("DELETE", f"/api/v1/documents/{doc_id}", None),
     ]
 
     # Missing session -> 401 on EVERY route
@@ -682,8 +685,15 @@ def test_staleness_approval_and_export_streaming_lifecycle(router_env):
     assert reloaded["exports"][0]["content_hash"] == hashlib.sha256(txt_res.content).hexdigest()
     assert reloaded["exports"][1]["content_hash"] == hashlib.sha256(docx_res.content).hexdigest()
 
+    # Approved PDF export -> valid PDF bytes
+    pdf_res = client.get(f"/api/v1/documents/{draft_id}/export/pdf", headers=headers)
+    assert pdf_res.status_code == 200
+    assert pdf_res.headers["content-type"] == PDF_MIME_TYPE
+    assert pdf_res.content.startswith(b"%PDF")
+    assert SAFE_DISPOSITION_RE.match(pdf_res.headers["content-disposition"])
+
     # Unsupported formats -> 422 truthful client error
-    for bad_fmt in ("pdf", "json", "html", "exe"):
+    for bad_fmt in ("json", "html", "exe"):
         bad_res = client.get(f"/api/v1/documents/{draft_id}/export/{bad_fmt}", headers=headers)
         assert bad_res.status_code == 422
         assert bad_res.json()["detail"]["error"]["code"] == "unsupported_export_format"
@@ -757,7 +767,7 @@ def test_content_disposition_neutralizes_malicious_stored_title(router_env):
             ("../../resume.exe\r\nX-Injected: evil", doc_id),
         )
 
-    for fmt in ("txt", "docx"):
+    for fmt in ("txt", "docx", "pdf"):
         res = client.get(f"/api/v1/documents/{doc_id}/export/{fmt}", headers=headers)
         assert res.status_code == 200
         disp = res.headers["content-disposition"]
@@ -769,18 +779,18 @@ def test_content_disposition_neutralizes_malicious_stored_title(router_env):
 
 
 # ---------------------------------------------------------------------------
-# 6. No Delete Endpoint & Isolated OpenAPI Contract
+# 6. Confirmed Delete & Isolated OpenAPI Contract
 # ---------------------------------------------------------------------------
 
 
-def test_delete_not_exposed_and_isolated_openapi_contract(router_env):
+def test_delete_requires_confirm_and_isolated_openapi_contract(router_env):
     client: TestClient = router_env["client"]
     app: FastAPI = router_env["app"]
     headers = router_env["headers"]
 
-    # Delete is explicitly out of scope for F.1
+    # DELETE is registered and requires explicit confirmation
     del_res = client.delete("/api/v1/documents/any-id", headers=headers)
-    assert del_res.status_code == 405
+    assert del_res.status_code == 400
 
     schema = app.openapi()
     paths = schema["paths"]
@@ -788,7 +798,7 @@ def test_delete_not_exposed_and_isolated_openapi_contract(router_env):
     expected_paths = {
         "/api/v1/profiles/{profile_id}/jobs/{job_id}/documents/generate": {"post"},
         "/api/v1/profiles/{profile_id}/documents": {"get"},
-        "/api/v1/documents/{document_id}": {"get"},
+        "/api/v1/documents/{document_id}": {"get", "patch", "delete"},
         "/api/v1/documents/{document_id}/check-staleness": {"post"},
         "/api/v1/documents/{document_id}/approve": {"post"},
         "/api/v1/documents/{document_id}/diff": {"get"},
@@ -825,9 +835,10 @@ def test_delete_not_exposed_and_isolated_openapi_contract(router_env):
     }
     assert "INVENT" not in components["DiffOperation"]["enum"]
 
-    # Verify export route OpenAPI responses declare TXT and DOCX media types
+    # Verify export route OpenAPI responses declare TXT, DOCX, and PDF media types
     export_200 = paths["/api/v1/documents/{document_id}/export/{export_format}"]["get"][
         "responses"
     ]["200"]
     assert TXT_MIME_TYPE in export_200["content"]
     assert DOCX_MIME_TYPE in export_200["content"]
+    assert PDF_MIME_TYPE in export_200["content"]

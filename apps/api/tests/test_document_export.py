@@ -29,7 +29,7 @@ from jobn_api.document_service import DocumentService
 from jobn_api.resume_parser import DOCX_MEDIA_TYPE, parse_resume
 from jobn_api.storage import EncryptedStorage
 
-SAFE_FILENAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]*\.(txt|docx)$")
+SAFE_FILENAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]*\.(txt|docx|pdf)$")
 
 
 @pytest.fixture
@@ -793,9 +793,6 @@ def test_renderer_failure_leaves_no_export_metadata_and_no_mutations(export_env,
 @pytest.mark.parametrize(
     "unsupported_format",
     [
-        ExportType.pdf,
-        "pdf",
-        "PDF",
         ExportType.json,
         "json",
         "html",

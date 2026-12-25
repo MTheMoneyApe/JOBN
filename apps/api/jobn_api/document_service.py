@@ -8,6 +8,12 @@ from .document_assisted import (
     apply_assisted_resume_proposal,
     extract_baseline_professional_content,
 )
+from .document_edit import (
+    findings_from_claims,
+    merge_edited_content,
+    render_plain_text_from_content,
+    validate_edited_document,
+)
 from .document_evidence import (
     CandidateEvidenceSnapshot,
     JobRequirementsSnapshot,
@@ -35,7 +41,7 @@ from .document_models import (
     GenerationMode,
     StalenessCheckResult,
 )
-from .document_repository import DocumentRepository
+from .document_repository import DocumentNotFoundError, DocumentRepository
 from .document_validation import (
     DocumentValidationError,
     DocumentValidationResult,
@@ -438,7 +444,129 @@ class DocumentService:
                 "Document is stale because source profile or job changed; approval rejected."
             )
 
+        validation = self.revalidate_document(document_id)
+        if not validation.is_valid:
+            raise DocumentValidationError(
+                "Document failed evidence revalidation and cannot be approved.",
+                result=validation,
+            )
+        findings = findings_from_claims(self.repository.get_document(document_id).claims)
+        if findings:
+            raise DocumentValidationError(
+                "Document still has unresolved validation findings and cannot be approved.",
+                result=validation,
+            )
+
         return self.repository.approve_document(document_id)
+
+    def revalidate_document(self, document_id: str) -> DocumentValidationResult:
+        document = self.repository.get_document(document_id)
+        cand_snapshot = collect_candidate_evidence(self.storage, document.profile_id)
+        job_snapshot = collect_job_requirements(
+            self.storage, document.job_id, cand_snapshot
+        )
+        result, _claims, _errors = validate_edited_document(
+            document=document,
+            content=document.content_json if isinstance(document.content_json, dict) else {},
+            plain_text=document.plain_text,
+            snapshot=cand_snapshot,
+            job=job_snapshot,
+            validator=self.validator,
+            timestamp=document.updated_at,
+        )
+        return result
+
+    def edit_document(
+        self,
+        document_id: str,
+        *,
+        title: str | None = None,
+        plain_text: str | None = None,
+        content_json: dict | None = None,
+    ) -> tuple[DocumentDraft, DocumentValidationResult]:
+        """
+        Persist a human edit of tailored document text/sections.
+
+        Re-runs evidence and EXPERIENCE_INFLATION validators, stores findings as
+        claims, resets approval to draft, and never mutates the master profile.
+        """
+        document = self.repository.get_document(document_id)
+        if document.state == DocumentState.superseded:
+            raise DocumentStateTransitionError(
+                "Superseded documents cannot be edited; generate a fresh draft instead."
+            )
+        if document.state == DocumentState.stale:
+            raise DocumentStateTransitionError(
+                "Stale documents cannot be edited; generate a fresh draft instead."
+            )
+
+        if title is None and plain_text is None and content_json is None:
+            raise ValueError("At least one of title, plain_text, or content_json is required.")
+
+        merged_content = merge_edited_content(document, content_json)
+        next_title = title.strip() if isinstance(title, str) and title.strip() else document.title
+        if content_json is not None and plain_text is None:
+            next_plain = render_plain_text_from_content(document.document_type, merged_content)
+        elif plain_text is not None:
+            next_plain = plain_text.strip()
+        else:
+            next_plain = document.plain_text
+
+        if not next_plain:
+            raise ValueError("Edited document text cannot be empty.")
+
+        cand_snapshot = collect_candidate_evidence(self.storage, document.profile_id)
+        job_snapshot = collect_job_requirements(
+            self.storage, document.job_id, cand_snapshot
+        )
+        working = document.model_copy(
+            update={
+                "title": next_title,
+                "content_json": merged_content,
+                "plain_text": next_plain,
+            }
+        )
+        validation, claims, errors = validate_edited_document(
+            document=working,
+            content=merged_content,
+            plain_text=next_plain,
+            snapshot=cand_snapshot,
+            job=job_snapshot,
+            validator=self.validator,
+            timestamp=document.updated_at,
+        )
+        edit_diff = {
+            "section": "manual_edit",
+            "operation": "REPHRASE",
+            "before_text": document.plain_text,
+            "after_text": next_plain,
+            "reason": (
+                "Candidate refined tailored document wording; evidence and "
+                "EXPERIENCE_INFLATION validators were re-run."
+            ),
+            "evidence": [
+                ref.model_dump(mode="json")
+                for claim in claims
+                for ref in claim.evidence
+            ][:8],
+        }
+        if not edit_diff["evidence"]:
+            # Diff REPHRASE requires evidence; skip persisting an unevidenced diff.
+            diffs: list[dict] = []
+        else:
+            diffs = [edit_diff]
+
+        saved = self.repository.replace_document_after_edit(
+            document_id,
+            title=next_title,
+            content_json=merged_content,
+            plain_text=next_plain,
+            claims=[claim.model_dump(mode="json") for claim in claims],
+            diffs=diffs,
+        )
+        if errors:
+            validation = validation.model_copy(update={"is_valid": False, "errors": errors})
+        return saved, validation
 
     def check_staleness(self, document_id: str) -> StalenessCheckResult:
         document = self.repository.get_document(document_id)
@@ -456,8 +584,9 @@ class DocumentService:
         self, document_id: str, export_format: ExportType | str
     ) -> ExportResult:
         """
-        Export an approved, non-stale document in memory to TXT or ATS-friendly DOCX
-        and record export metadata (SHA-256 of exact returned bytes) in SQLCipher.
+        Export an approved, non-stale document in memory to TXT, ATS-friendly DOCX,
+        or single-column ATS PDF and record export metadata (SHA-256 of exact
+        returned bytes) in SQLCipher.
 
         Does not write files to disk, does not mutate document/master records, and
         records no metadata if rendering fails.
@@ -502,5 +631,10 @@ class DocumentService:
     def export_docx(self, document_id: str) -> ExportResult:
         return self.export_document(document_id, ExportType.docx)
 
+    def export_pdf(self, document_id: str) -> ExportResult:
+        return self.export_document(document_id, ExportType.pdf)
+
     def delete_document(self, document_id: str) -> None:
-        self.repository.delete_document(document_id)
+        deleted = self.repository.delete_document(document_id)
+        if not deleted:
+            raise DocumentNotFoundError(f"Document {document_id} not found")

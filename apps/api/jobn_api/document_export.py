@@ -1,5 +1,5 @@
 """
-Safe, local, in-memory export for approved ATS documents (TXT and ATS-friendly DOCX).
+Safe, local, in-memory export for approved ATS documents (TXT, ATS-friendly DOCX, and PDF).
 
 Export is strictly rendering of already-approved persisted content:
 - Never generates, rewrites, summarizes, reorders, or infers text.
@@ -26,13 +26,20 @@ from .document_models import (
     DocumentType,
     ExportType,
 )
+from .document_pdf import PDF_MIME_TYPE, render_ats_pdf
+
+__all__ = [
+    "DOCX_MIME_TYPE",
+    "PDF_MIME_TYPE",
+    "TXT_MIME_TYPE",
+]
 
 TXT_MIME_TYPE = "text/plain; charset=utf-8"
 DOCX_MIME_TYPE = (
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 )
 SUPPORTED_EXPORT_FORMATS: frozenset[ExportType] = frozenset(
-    {ExportType.txt, ExportType.docx}
+    {ExportType.txt, ExportType.docx, ExportType.pdf}
 )
 MAX_FILENAME_STEM_LENGTH = 80
 
@@ -60,8 +67,8 @@ class DocumentNotApprovedError(DocumentExportError):
 
 class UnsupportedExportFormatError(DocumentExportError):
     """
-    Raised when requesting an unsupported export format (such as PDF or JSON).
-    Only TXT and ATS-friendly DOCX exports are supported.
+    Raised when requesting an unsupported export format (such as JSON or HTML).
+    Only TXT, ATS-friendly DOCX, and single-column ATS PDF exports are supported.
     """
 
 
@@ -80,7 +87,7 @@ class ExportResult(BaseModel):
 
 
 def validate_export_format(export_format: ExportType | str) -> ExportType:
-    """Validate and normalize the requested export format to TXT or DOCX only."""
+    """Validate and normalize the requested export format to TXT, DOCX, or PDF."""
     raw = export_format.value if isinstance(export_format, ExportType) else str(export_format)
     normalized = raw.strip().lower()
 
@@ -89,17 +96,15 @@ def validate_export_format(export_format: ExportType | str) -> ExportType:
     if normalized == ExportType.docx.value:
         return ExportType.docx
     if normalized == ExportType.pdf.value:
-        raise UnsupportedExportFormatError(
-            "PDF export is not supported. Supported export formats are: txt, docx."
-        )
+        return ExportType.pdf
     if normalized == ExportType.json.value:
         raise UnsupportedExportFormatError(
             "JSON export is not supported by the document exporter. "
-            "Supported export formats are: txt, docx."
+            "Supported export formats are: txt, docx, pdf."
         )
     raise UnsupportedExportFormatError(
         f"Unsupported export format '{export_format}'. "
-        "Supported export formats are: txt, docx."
+        "Supported export formats are: txt, docx, pdf."
     )
 
 
@@ -114,14 +119,19 @@ def _clean_text(value: Any) -> str:
 def build_safe_filename(document: DocumentDraft, export_format: ExportType) -> str:
     """
     Deterministically build an aggressively sanitized filename ending strictly
-    in `.txt` or `.docx` (matching `^[a-z0-9][a-z0-9-]*\\.(txt|docx)$`).
+    in `.txt`, `.docx`, or `.pdf` (matching `^[a-z0-9][a-z0-9-]*\\.(txt|docx|pdf)$`).
 
     Prevents path traversal (`../`, `..\\`), path separators, control/NUL bytes,
     executable extensions, shell metacharacters, reserved device names, and
     overly long filenames.
     """
     validated_format = validate_export_format(export_format)
-    extension = ".txt" if validated_format == ExportType.txt else ".docx"
+    if validated_format == ExportType.txt:
+        extension = ".txt"
+    elif validated_format == ExportType.docx:
+        extension = ".docx"
+    else:
+        extension = ".pdf"
     prefix = (
         "resume"
         if document.document_type == DocumentType.resume
@@ -160,8 +170,9 @@ class DocumentExporter:
     """
     Pure in-memory renderer for approved ATS documents.
 
-    Produces UTF-8 TXT and single-column ATS-friendly DOCX bytes from persisted
-    approved document content without modifying source data or touching disk.
+    Produces UTF-8 TXT, single-column ATS-friendly DOCX, and single-column ATS
+    PDF bytes from persisted approved document content without modifying source
+    data or touching disk.
     """
 
     def validate_format(self, export_format: ExportType | str) -> ExportType:
@@ -186,6 +197,8 @@ class DocumentExporter:
         validated_format = self.validate_format(export_format)
         if validated_format == ExportType.txt:
             return self.export_txt(document)
+        if validated_format == ExportType.pdf:
+            return self.export_pdf(document)
         return self.export_docx(document)
 
     def export_txt(self, document: DocumentDraft) -> ExportResult:
@@ -221,6 +234,27 @@ class DocumentExporter:
             document_id=document.id,
             format=ExportType.docx,
             mime_type=DOCX_MIME_TYPE,
+            filename=filename,
+            content=raw_bytes,
+            content_hash=content_hash,
+        )
+
+    def export_pdf(self, document: DocumentDraft) -> ExportResult:
+        """
+        Render an approved document to a single-column, ATS-safe PDF entirely
+        in memory using JOBN's local stdlib PDF writer.
+        """
+        self._require_approved(document)
+        raw_bytes = render_ats_pdf(document)
+        if not raw_bytes.startswith(b"%PDF"):
+            raise DocumentExportError("Local PDF renderer produced invalid PDF bytes.")
+        content_hash = hashlib.sha256(raw_bytes).hexdigest()
+        filename = build_safe_filename(document, ExportType.pdf)
+
+        return ExportResult(
+            document_id=document.id,
+            format=ExportType.pdf,
+            mime_type=PDF_MIME_TYPE,
             filename=filename,
             content=raw_bytes,
             content_hash=content_hash,
