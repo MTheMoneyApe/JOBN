@@ -3,6 +3,7 @@
 - **Mission:** `M20` — Installer, Distribution & Updates
 - **Date:** `2026-12-25`
 - **Branch:** `cursor/m20-windows-signing-updater-f53e` (branched from `develop`)
+- **Implementation commit:** `03f427f405b7f60c84cc13f2cd712b2d31cbb7de`
 - **Base Integration Branch:** `develop`
 - **Protected `main`:** Untouched
 - **Verdict:** `IMPLEMENTATION_COMPLETE` · `CLOUD_PASS` · `WINDOWS_LOCAL_PENDING`

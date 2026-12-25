@@ -7,7 +7,7 @@
 - Last updated: 2026-12-25
 - Current mission: MISSION-20 — Windows Code Signing Pipeline, Tauri Auto-Updater & Safe Migration — `IMPLEMENTATION_COMPLETE · CLOUD_PASS · WINDOWS_LOCAL_PENDING` on `cursor/m20-windows-signing-updater-f53e` (PR against `develop`; M19 squash-merged into `develop` at `1e92984`; `main` untouched)
 - Current branch: `cursor/m20-windows-signing-updater-f53e`
-- Current implementation commit: pending
+- Current implementation commit: `03f427f405b7f60c84cc13f2cd712b2d31cbb7de`
 - Context version: 31
 - Previous context version: 30
 - Last updated by: Grok
