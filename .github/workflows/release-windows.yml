@@ -1,0 +1,223 @@
+name: Release Windows
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release-windows:
+    name: Windows release artifacts (signed when secrets exist)
+    runs-on: windows-latest
+    env:
+      CI: "true"
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up uv and Python 3.12
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+          enable-cache: true
+
+      - name: Install Python dependencies from lockfile
+        run: uv sync --all-packages --all-groups --frozen
+
+      - name: Build PyInstaller onedir sidecar and stage into Tauri resources
+        run: pwsh -File scripts/build-sidecar.ps1 -StageDesktop
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "pnpm"
+
+      - name: Install frontend dependencies from lockfile
+        run: pnpm install --frozen-lockfile
+
+      - name: Build static frontend export for Tauri
+        env:
+          JOBN_DESKTOP_EXPORT: "1"
+        run: pnpm --filter web build
+
+      - name: Set up Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install Tauri CLI
+        run: cargo install tauri-cli --locked --version "^2"
+
+      - name: Detect optional signing configuration
+        id: signing
+        shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          AZURE_TRUSTED_SIGNING_ENDPOINT: ${{ secrets.AZURE_TRUSTED_SIGNING_ENDPOINT }}
+          AZURE_TRUSTED_SIGNING_ACCOUNT: ${{ secrets.AZURE_TRUSTED_SIGNING_ACCOUNT }}
+          AZURE_TRUSTED_SIGNING_CERT_PROFILE: ${{ secrets.AZURE_TRUSTED_SIGNING_CERT_PROFILE }}
+          AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          TAURI_UPDATER_PUBKEY: ${{ secrets.TAURI_UPDATER_PUBKEY }}
+        run: |
+          $updater = -not [string]::IsNullOrWhiteSpace($env:TAURI_SIGNING_PRIVATE_KEY) -and -not [string]::IsNullOrWhiteSpace($env:TAURI_UPDATER_PUBKEY)
+          $pfx = -not [string]::IsNullOrWhiteSpace($env:WINDOWS_CERTIFICATE)
+          $azure = -not [string]::IsNullOrWhiteSpace($env:AZURE_CLIENT_ID) -and -not [string]::IsNullOrWhiteSpace($env:AZURE_TENANT_ID) -and -not [string]::IsNullOrWhiteSpace($env:AZURE_CLIENT_SECRET) -and -not [string]::IsNullOrWhiteSpace($env:AZURE_SUBSCRIPTION_ID) -and -not [string]::IsNullOrWhiteSpace($env:AZURE_TRUSTED_SIGNING_ENDPOINT) -and -not [string]::IsNullOrWhiteSpace($env:AZURE_TRUSTED_SIGNING_ACCOUNT) -and -not [string]::IsNullOrWhiteSpace($env:AZURE_TRUSTED_SIGNING_CERT_PROFILE)
+          "updater=$updater" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "pfx=$pfx" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "azure=$azure" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          if ($updater) {
+            Write-Host "Tauri updater signing secrets are present."
+          } else {
+            Write-Host "Tauri updater signing secrets are absent; release artifacts will be unsigned for updates."
+          }
+          if ($pfx -or $azure) {
+            Write-Host "Authenticode signing secrets are present."
+          } else {
+            Write-Host "Authenticode signing secrets are absent; installers will be labeled unsigned."
+          }
+
+      - name: Write optional updater release overlay
+        if: steps.signing.outputs.updater == 'True'
+        shell: pwsh
+        env:
+          TAURI_UPDATER_PUBKEY: ${{ secrets.TAURI_UPDATER_PUBKEY }}
+        run: |
+          $overlay = @{
+            bundle = @{ createUpdaterArtifacts = $true }
+            plugins = @{
+              updater = @{
+                pubkey = $env:TAURI_UPDATER_PUBKEY
+                endpoints = @(
+                  "https://github.com/MTheMoneyApe/JOBN/releases/latest/download/latest.json"
+                )
+                windows = @{ installMode = "basicUi" }
+              }
+            }
+          } | ConvertTo-Json -Depth 6
+          Set-Content -Path "apps/desktop/src-tauri/tauri.release.conf.json" -Value $overlay -Encoding utf8
+
+      - name: Build Windows Tauri installers
+        working-directory: apps/desktop/src-tauri
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        shell: pwsh
+        run: |
+          if ("${{ steps.signing.outputs.updater }}" -eq "True") {
+            cargo tauri build --config tauri.release.conf.json
+          } else {
+            cargo tauri build
+          }
+
+      - name: Azure login for Artifact Signing
+        if: steps.signing.outputs.azure == 'True'
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          client-secret: ${{ secrets.AZURE_CLIENT_SECRET }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Authenticode sign with Azure Artifact Signing
+        if: steps.signing.outputs.azure == 'True'
+        uses: azure/artifact-signing-action@v1
+        with:
+          endpoint: ${{ secrets.AZURE_TRUSTED_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ secrets.AZURE_TRUSTED_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ secrets.AZURE_TRUSTED_SIGNING_CERT_PROFILE }}
+          files-folder: apps/desktop/src-tauri/target/release/bundle
+          files-folder-filter: exe,msi
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+
+      - name: Authenticode sign with PFX and SignTool
+        if: steps.signing.outputs.azure != 'True' && steps.signing.outputs.pfx == 'True'
+        shell: pwsh
+        env:
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+        run: |
+          $pfxPath = Join-Path $env:RUNNER_TEMP "jobn-codesign.pfx"
+          [IO.File]::WriteAllBytes($pfxPath, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE))
+          $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin" -Recurse -Filter signtool.exe |
+            Where-Object { $_.FullName -match "\\x64\\signtool.exe$" } |
+            Select-Object -First 1
+          if (-not $signtool) { throw "signtool.exe was not found" }
+          $files = Get-ChildItem -Path "apps/desktop/src-tauri/target/release/bundle" -Recurse -File -Include *.exe,*.msi
+          foreach ($file in $files) {
+            & $signtool.FullName sign /fd SHA256 /td SHA256 /tr http://timestamp.digicert.com /f $pfxPath /p $env:WINDOWS_CERTIFICATE_PASSWORD $file.FullName
+            if ($LASTEXITCODE -ne 0) { throw "signtool failed for $($file.Name)" }
+            & $signtool.FullName verify /pa $file.FullName
+            if ($LASTEXITCODE -ne 0) { throw "signtool verify failed for $($file.Name)" }
+          }
+          Remove-Item -Force $pfxPath
+
+      - name: Collect release artifacts and honest signing labels
+        id: artifacts
+        shell: pwsh
+        run: |
+          $out = "release-windows"
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          $installers = Get-ChildItem -Path "apps/desktop/src-tauri/target/release/bundle" -Recurse -File -Include *.exe,*.msi,*.sig
+          if (-not $installers) { throw "No Windows installers were produced" }
+          foreach ($item in $installers) {
+            Copy-Item $item.FullName -Destination (Join-Path $out $item.Name) -Force
+          }
+          $signed = ("${{ steps.signing.outputs.azure }}" -eq "True") -or ("${{ steps.signing.outputs.pfx }}" -eq "True")
+          $updater = "${{ steps.signing.outputs.updater }}" -eq "True"
+          $label = if ($signed) { "authenticode-signed" } else { "unsigned" }
+          $updaterLabel = if ($updater) { "updater-signed" } else { "updater-unsigned" }
+          @"
+          JOBN Windows release artifacts
+          authenticode=$label
+          updater=$updaterLabel
+          note=Unsigned artifacts are honest local/CI/release outputs when signing secrets are not configured.
+          "@ | Set-Content -Path (Join-Path $out "SIGNING_STATUS.txt") -Encoding utf8
+          "label=$label" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "updater_label=$updaterLabel" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Generate SHA256SUMS.txt and optional latest.json
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem "release-windows" -Filter "*-setup.exe" | Select-Object -First 1
+          $msi = Get-ChildItem "release-windows" -Filter "*.msi" | Select-Object -First 1
+          $args = @(
+            "scripts/generate_update_manifest.py",
+            "--output-dir", "release-windows",
+            "--allow-unsigned-manifest",
+            "--checksum-file", "release-windows/SIGNING_STATUS.txt"
+          )
+          Get-ChildItem "release-windows" -File | ForEach-Object {
+            $args += @("--checksum-file", $_.FullName)
+          }
+          if ($setup -and (Test-Path "$($setup.FullName).sig")) {
+            $url = "https://github.com/MTheMoneyApe/JOBN/releases/latest/download/$($setup.Name)"
+            $args += @("--platform", "windows-x86_64=$($setup.FullName),$($setup.FullName).sig,$url")
+          } elseif ($msi -and (Test-Path "$($msi.FullName).sig")) {
+            $url = "https://github.com/MTheMoneyApe/JOBN/releases/latest/download/$($msi.Name)"
+            $args += @("--platform", "windows-x86_64=$($msi.FullName),$($msi.FullName).sig,$url")
+          }
+          uv run --project apps/api python @args
+
+      - name: Upload Windows release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: jobn-windows-release-${{ steps.artifacts.outputs.label }}-${{ steps.artifacts.outputs.updater_label }}
+          path: release-windows/
+          if-no-files-found: error
+          retention-days: 14

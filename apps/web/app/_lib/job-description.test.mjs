@@ -135,3 +135,13 @@ test("licensing page never uses dangerouslySetInnerHTML", () => {
   assert.equal(licensingPage.includes("Free Local"), true);
   assert.equal(licensingPage.includes("BYOK"), true);
 });
+
+test("settings page never uses dangerouslySetInnerHTML", () => {
+  const settingsPage = fs.readFileSync(
+    path.resolve(__dirname, "../settings/page.tsx"),
+    "utf8",
+  );
+  assert.equal(settingsPage.includes("dangerouslySetInnerHTML"), false);
+  assert.equal(settingsPage.includes("Actualizaciones y migración segura"), true);
+  assert.equal(settingsPage.includes("Unsigned") || settingsPage.includes("Authenticode"), true);
+});

@@ -8,7 +8,54 @@ import {
   StorageUnlockPanel,
   type StorageSecurityStatus,
 } from "../_components/storage-unlock-panel";
-import { bootstrapLocalSession, localFetch } from "../_lib/local-api";
+import {
+  bootstrapLocalSession,
+  invokeDesktopCommand,
+  isDesktopRuntime,
+  localFetch,
+} from "../_lib/local-api";
+
+type PreupgradeSnapshot = {
+  id: string;
+  created_at: string;
+  reason?: string | null;
+  schema_revision?: string | null;
+  database_sha256_prefix: string;
+  integrity?: string | null;
+};
+
+type UpdateReadiness = {
+  app_version: string;
+  storage_locked: boolean;
+  schema: {
+    current_revision: string | null;
+    head_revision: string;
+    migration_required: boolean | null;
+  };
+  signing: {
+    authenticode_status: string;
+    label: string;
+    verified: boolean;
+  };
+  updater: {
+    configured: boolean;
+    status: string;
+    auto_install: boolean;
+    auto_restart: boolean;
+    user_in_control: boolean;
+  };
+  recent_preupgrade_snapshots: PreupgradeSnapshot[];
+};
+
+type UpdateCheckResult = {
+  configured: boolean;
+  available: boolean;
+  currentVersion: string;
+  latestVersion?: string | null;
+  notes?: string | null;
+  signatureVerified: boolean;
+  message: string;
+};
 
 function messageFrom(value: unknown): string {
   if (typeof value === "object" && value) {
@@ -38,6 +85,9 @@ export default function SettingsPage() {
   const [restoreFile, setRestoreFile] = useState<File | null>(null);
   const [restoreConfirmed, setRestoreConfirmed] = useState(false);
   const [wipeConfirmed, setWipeConfirmed] = useState(false);
+  const [readiness, setReadiness] = useState<UpdateReadiness | null>(null);
+  const [updateCheck, setUpdateCheck] = useState<UpdateCheckResult | null>(null);
+  const [installConfirmed, setInstallConfirmed] = useState(false);
 
   async function request<T>(path: string, init: RequestInit = {}, session = token): Promise<T> {
     const headers = new Headers(init.headers);
@@ -69,12 +119,19 @@ export default function SettingsPage() {
     return next;
   }
 
+  async function refreshReadiness(session = token) {
+    const next = await request<UpdateReadiness>("/api/v1/system/update-readiness", {}, session);
+    setReadiness(next);
+    return next;
+  }
+
   useEffect(() => {
     void (async () => {
       try {
         const sessionToken = await bootstrapLocalSession();
         setToken(sessionToken);
         await refreshStatus(sessionToken);
+        await refreshReadiness(sessionToken);
       } catch (reason) {
         setError(reason instanceof Error ? reason.message : "Backend local no disponible.");
       }
@@ -105,6 +162,7 @@ export default function SettingsPage() {
         body: passphrase ? JSON.stringify({ passphrase }) : undefined,
       });
       await refreshStatus();
+      await refreshReadiness();
       setNotice("Almacenamiento desbloqueado.");
     } catch (reason) {
       setUnlockError(reason instanceof Error ? reason.message : "No se pudo desbloquear.");
@@ -117,6 +175,7 @@ export default function SettingsPage() {
     await run(async () => {
       await request("/api/v1/storage/lock", { method: "POST" });
       await refreshStatus();
+      await refreshReadiness();
       setNotice("Almacenamiento bloqueado.");
     });
   }
@@ -234,6 +293,41 @@ export default function SettingsPage() {
     });
   }
 
+  async function createPreupgradeBackup() {
+    await run(async () => {
+      await request("/api/v1/system/pre-upgrade-backup", { method: "POST" });
+      await refreshReadiness();
+      setNotice("Copia previa a la actualización creada y verificada con SHA-256.");
+    });
+  }
+
+  async function checkForUpdates() {
+    await run(async () => {
+      if (!isDesktopRuntime()) {
+        throw new Error("La comprobación de actualizaciones firmadas solo está disponible en JOBN Desktop.");
+      }
+      const result = await invokeDesktopCommand<UpdateCheckResult>("check_for_updates");
+      setUpdateCheck(result);
+      setInstallConfirmed(false);
+      setNotice(result.message);
+    });
+  }
+
+  async function installConfirmedUpdate() {
+    if (!installConfirmed) return;
+    await run(async () => {
+      if (!isDesktopRuntime()) {
+        throw new Error("La instalación de actualizaciones solo está disponible en JOBN Desktop.");
+      }
+      const result = await invokeDesktopCommand<UpdateCheckResult>("install_update", {
+        confirmed: true,
+      });
+      setUpdateCheck(result);
+      setInstallConfirmed(false);
+      setNotice(result.message);
+    });
+  }
+
   const locked = status ? !status.unlocked : false;
 
   return (
@@ -275,6 +369,100 @@ export default function SettingsPage() {
           </div>
         ) : null}
         {busy ? <progress aria-label="Procesando ajustes locales" /> : null}
+
+        <section className="panel" aria-labelledby="updates-migration-title">
+          <h2 id="updates-migration-title">Actualizaciones y migración segura</h2>
+          <p>
+            JOBN nunca reinicia en silencio ni instala una actualización sin verificar su
+            firma. Antes de migrar el esquema SQLCipher se crea una copia local con
+            checksum SHA-256.
+          </p>
+          {!readiness ? (
+            <progress aria-label="Cargando estado de actualizaciones" />
+          ) : (
+            <dl className="status-list">
+              <div>
+                <dt>Versión de la aplicación</dt>
+                <dd>{readiness.app_version}</dd>
+              </div>
+              <div>
+                <dt>Revisión SQLCipher</dt>
+                <dd>
+                  {readiness.schema.current_revision ?? "bloqueada"}
+                  {" / "}
+                  {readiness.schema.head_revision}
+                </dd>
+              </div>
+              <div>
+                <dt>Firma Authenticode</dt>
+                <dd data-state={readiness.signing.verified ? "ok" : "warn"}>
+                  {readiness.signing.label}
+                </dd>
+              </div>
+              <div>
+                <dt>Actualizador</dt>
+                <dd>
+                  {readiness.updater.configured
+                    ? "Configurado; la instalación requiere tu confirmación"
+                    : "No configurado"}
+                </dd>
+              </div>
+            </dl>
+          )}
+          <p className="privacy-note">
+            Las compilaciones locales y de CI permanecen sin firma Authenticode. JOBN no
+            afirma que un instalador esté firmado salvo verificación real.
+          </p>
+          {status?.unlocked ? (
+            <button type="button" onClick={() => void createPreupgradeBackup()} disabled={busy}>
+              Crear copia previa a la actualización
+            </button>
+          ) : (
+            <p>Desbloquea el almacenamiento para crear una copia previa a la migración.</p>
+          )}
+          {readiness?.recent_preupgrade_snapshots.length ? (
+            <ul>
+              {readiness.recent_preupgrade_snapshots.map((snapshot) => (
+                <li key={snapshot.id}>
+                  {snapshot.created_at} · esquema {snapshot.schema_revision ?? "desconocido"} ·
+                  SHA-256 {snapshot.database_sha256_prefix}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p>Todavía no hay copias previas a una actualización.</p>
+          )}
+          <div className="actions">
+            <button type="button" onClick={() => void checkForUpdates()} disabled={busy}>
+              Buscar actualizaciones firmadas
+            </button>
+          </div>
+          {updateCheck?.available ? (
+            <>
+              <p>
+                Actualización {updateCheck.latestVersion} disponible
+                {updateCheck.signatureVerified ? " con firma verificada" : ""}.
+                {updateCheck.notes ? ` ${updateCheck.notes}` : ""}
+              </p>
+              <label className="checks">
+                <input
+                  type="checkbox"
+                  checked={installConfirmed}
+                  onChange={(event) => setInstallConfirmed(event.target.checked)}
+                />
+                Confirmo que quiero instalar esta actualización firmada
+              </label>
+              <button
+                className="primary"
+                type="button"
+                disabled={busy || !installConfirmed}
+                onClick={() => void installConfirmedUpdate()}
+              >
+                Instalar actualización firmada
+              </button>
+            </>
+          ) : null}
+        </section>
 
         <section className="panel" aria-labelledby="licensing-settings-title">
           <h2 id="licensing-settings-title">Licencia y pagos</h2>

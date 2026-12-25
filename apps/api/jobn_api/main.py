@@ -87,6 +87,7 @@ from .repository import DuplicateResumeError, NotFoundError, Repository
 from .resume_parser import ResumeValidationError, parse_resume
 from .storage import EncryptedStorage, StorageLockedError
 from .storage_router import create_storage_router, map_unlock_error
+from .system_router import create_system_router
 from .voice_briefing_service import VoiceBriefingService
 from .voice_delivery_router import create_voice_delivery_router
 from .voice_delivery_service import VoiceDeliveryService
@@ -547,6 +548,9 @@ def create_app(
     fastapi_app.include_router(create_ollama_runtime_router(local_ollama_runtime, require_session))
     fastapi_app.include_router(
         create_storage_router(get_storage, require_session, require_storage)
+    )
+    fastapi_app.include_router(
+        create_system_router(get_storage, require_session, require_storage)
     )
 
     @fastapi_app.exception_handler(NotFoundError)

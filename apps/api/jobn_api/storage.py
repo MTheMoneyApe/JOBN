@@ -265,11 +265,20 @@ class EncryptedStorage:
                 key = self._auto_key()
                 conn = self._open_with_key(key)
             self.connection = conn
+            snapshot = None
             try:
+                from .preupgrade_backup import (
+                    create_preupgrade_backup_if_needed,
+                    restore_preupgrade_snapshot,
+                )
+
+                snapshot = create_preupgrade_backup_if_needed(self)
                 self._migrate()
             except Exception:
                 conn.close()
                 self.connection = None
+                if snapshot is not None:
+                    restore_preupgrade_snapshot(self, str(snapshot["id"]))
                 raise
             return conn
 

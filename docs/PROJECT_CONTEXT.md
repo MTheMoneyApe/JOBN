@@ -5,11 +5,11 @@
 - Project: JOBN
 - Repository: MTheMoneyApe/JOBN
 - Last updated: 2026-12-25
-- Current mission: MISSION-19 — Payments & Licensing (Perpetual 1.x One-Time License — Fiat Lemon Squeezy / Paddle + Optional Solana USDC/SOL Dual Rail) — `IMPLEMENTATION_COMPLETE · CLOUD_PASS · WINDOWS_LOCAL_PENDING` on `cursor/m19-payments-licensing-79ae` (PR against `develop`; M18 squash-merged into `develop` at `510790e`; `main` untouched)
-- Current branch: `cursor/m19-payments-licensing-79ae`
-- Current implementation commit: `bc4e139b4e0730fc7d3975c24fc1331f0156590c`
-- Context version: 30
-- Previous context version: 29
+- Current mission: MISSION-20 — Windows Code Signing Pipeline, Tauri Auto-Updater & Safe Migration — `IMPLEMENTATION_COMPLETE · CLOUD_PASS · WINDOWS_LOCAL_PENDING` on `cursor/m20-windows-signing-updater-f53e` (PR against `develop`; M19 squash-merged into `develop` at `1e92984`; `main` untouched)
+- Current branch: `cursor/m20-windows-signing-updater-f53e`
+- Current implementation commit: pending
+- Context version: 31
+- Previous context version: 30
 - Last updated by: Grok
 - Model/agent: Grok 4.7
 
@@ -27,7 +27,8 @@ Local-first AI career agent for conventional employment, Web3 and freelance work
 - IMPLEMENTED: deterministic extraction plus optional local Ollama structured extraction, exclusive request sequencing and model unload.
 - IMPLEMENTED: encrypted BLOB vector fallback with NumPy cosine similarity.
 - IMPLEMENTED: existing Rust/Anchor localnet workspace; M19 adds optional off-chain Solana USDC/SOL payment intents and mockable receipt verification. No Mainnet deployment.
-- IMPLEMENTED (MISSION-19 Payments & Licensing on `cursor/m19-payments-licensing-79ae`, branched from `develop`; `CLOUD_PASS`, `WINDOWS_LOCAL_PENDING`): Alembic `0012` encrypted `license_records`, `payment_intents`, and `payment_receipts`; offline Ed25519 license verification; Free Local without wallet; optional Lemon Squeezy/Paddle HMAC webhooks and checkout intents; optional Solana USDC/SOL intents with mockable receipt verifier; `/licensing` workspace. Live sandbox/devnet/mainnet and Windows 11 `/licensing` remain `PENDING_LOCAL_VERIFICATION`. Report: `docs/MISSION-19-PAYMENTS-LICENSING-REPORT.md`.
+- IMPLEMENTED (MISSION-19 Payments & Licensing, squash-merged into `develop` at `1e92984`; `CLOUD_PASS`, `WINDOWS_LOCAL_PENDING`): Alembic `0012` encrypted `license_records`, `payment_intents`, and `payment_receipts`; offline Ed25519 license verification; Free Local without wallet; optional Lemon Squeezy/Paddle HMAC webhooks and checkout intents; optional Solana USDC/SOL intents with mockable receipt verifier; `/licensing` workspace. Live sandbox/devnet/mainnet and Windows 11 `/licensing` remain `PENDING_LOCAL_VERIFICATION`. Report: `docs/MISSION-19-PAYMENTS-LICENSING-REPORT.md`.
+- IMPLEMENTED (MISSION-20 Installer, Distribution & Updates on `cursor/m20-windows-signing-updater-f53e`, branched from `develop`; `CLOUD_PASS`, `WINDOWS_LOCAL_PENDING`): checksummed SQLCipher pre-upgrade snapshots, automatic rollback if Alembic migration fails, `GET /api/v1/system/update-readiness`, `POST /api/v1/system/pre-upgrade-backup`, Tauri v2 opt-in updater with signed `latest.json` verification, optional Windows Authenticode release workflow, and `/settings` Updates & Safe Migration card. PR/CI builds remain unsigned without paid secrets. Physical Windows 11 signed installer and live update/rollback remain `PENDING_LOCAL_VERIFICATION`. Report: `docs/MISSION-20-INSTALLER-DISTRIBUTION-UPDATES-REPORT.md`.
 - IMPLEMENTED: encrypted M03 job repository, Greenhouse/Lever/Ashby/Superteam/Firecrawl adapters, bounded sync orchestration, authenticated discovery API and accessible Jobs workspace.
 - IMPLEMENTED: deterministic explainable M04 matching core, SQLCipher embedding/match persistence, loopback-only local-model clients, authenticated API routes and the `/matches` workspace.
 - IMPLEMENTED: encrypted M05 ATS document persistence (`0005`), deterministic evidence-backed resume & cover-letter generation/validation core, approval-gated in-memory UTF-8 TXT & single-column ATS-friendly DOCX export, optional loopback-only local Qwen (`qwen3:1.7b`) wording assistance sharing M04's `LOCAL_MODEL_LOCK` with automatic deterministic fallback, authenticated M05 FastAPI router registered in `main.py`, `/matches` document-preparation link, and `/documents` workspace. M15 extends this surface with local ATS PDF export, in-UI editing plus evidence revalidation, and confirmed deletion.
@@ -58,7 +59,8 @@ Local-first AI career agent for conventional employment, Web3 and freelance work
 - `programs/license-registry`: protected MISSION-01 Anchor program.
 - `packages/contracts`, `packages/solana-sdk`, `services/commerce`: existing mission boundaries; unchanged by MISSION-02.
 - `scripts`: protected start, stop, full verification (`verify.sh`), Windows 11/WSL2 local handoff verification (`verify-wsl2-local.sh`), sidecar PyInstaller build (`build-sidecar.ps1`, `build-sidecar.sh`), and cross-platform sidecar smoke verifier (`smoke-sidecar.py`).
-- `.github/workflows/ci.yml`: reproducible GitHub Actions CI for backend (`uv` + Ruff + Pytest), frontend (`pnpm` + TypeScript + ESLint + XSS tests + Next.js standalone & static export builds + bundle audit + M12 extension typecheck/build/tests), and Windows desktop (`windows-latest` SQLCipher pytest + PyInstaller `onedir` + `smoke-sidecar.py` + `cargo test` + `cargo tauri build` + SHA-256 + artifact upload).
+- `.github/workflows/ci.yml`: reproducible GitHub Actions CI for backend (`uv` + Ruff + Pytest), frontend (`pnpm` + TypeScript + ESLint + XSS tests + Next.js standalone & static export builds + bundle audit + M12 extension typecheck/build/tests), and Windows desktop (`windows-latest` SQLCipher pytest + PyInstaller `onedir` + `smoke-sidecar.py` + `cargo test` + `cargo tauri build` + SHA-256 + artifact upload). PR builds remain unsigned and do not require Authenticode or updater secrets.
+- `.github/workflows/release-windows.yml`: optional Windows release pipeline with Authenticode signing (Azure Artifact Signing or PFX/SignTool), Tauri updater signatures, `latest.json`, and `SHA256SUMS.txt`. Degrades to honestly labeled unsigned artifacts when signing secrets are absent.
 - `docs`: canonical context, roadmap, verification debt, and mission evidence (including `docs/ROADMAP.md`, `docs/VERIFICATION_DEBT.md`, `docs/MISSION-06-REPORT.md`, `docs/MISSION-07-REPORT.md`, `docs/MISSION-07B-REPORT.md`, `docs/MISSION-09-DESKTOP-FOUNDATION-REPORT.md`, `docs/MISSION-10-LOCAL-AI-RUNTIME-REPORT.md`, `docs/MISSION-11-SECURITY-BACKUP-SETTINGS-REPORT.md`, `docs/MISSION-12-BROWSER-EXTENSION-REPORT.md`, `docs/MISSION-13-GLOBAL-JOB-DISCOVERY-REPORT.md`, `docs/MISSION-14-ADVANCED-SEMANTIC-MATCHING-REPORT.md`, `docs/missions/MISSION-07.md`, `docs/missions/MISSION-07B.md`, and `docs/missions/MISSION-08.md`).
 
 ## Implemented Missions
@@ -81,7 +83,8 @@ Local-first AI career agent for conventional employment, Web3 and freelance work
 - MISSION-16 — Application Tracking: squash-merged into `develop` at `c3a6bcb` (PR [#16](https://github.com/MTheMoneyApe/JOBN/pull/16)); `CLOUD_PASS`, `WINDOWS_LOCAL_PENDING`. Physical Windows 11 `/applications` pipeline/reminder/notes checks remain `PENDING_LOCAL_VERIFICATION`. Report: `docs/MISSION-16-APPLICATION-TRACKING-REPORT.md`.
 - MISSION-17 — Personal AI Career Agent: squash-merged into `develop` at `8ee6774` (PR [#17](https://github.com/MTheMoneyApe/JOBN/pull/17)); `CLOUD_PASS`, `WINDOWS_LOCAL_PENDING`. Physical Windows 11 `/agent` chat/memory checks and live Ollama career-agent inference remain `PENDING_LOCAL_VERIFICATION`. Report: `docs/MISSION-17-PERSONAL-AI-CAREER-AGENT-REPORT.md`.
 - MISSION-18 — Email & Voice/Comms: squash-merged into `develop` at `510790e` (PR [#18](https://github.com/MTheMoneyApe/JOBN/pull/18)); `CLOUD_PASS`, `WINDOWS_LOCAL_PENDING`. Physical Windows 11 `/communications` checks plus live IMAP/SMTP/OAuth and live ElevenLabs/Vonage BYOK remain `PENDING_LOCAL_VERIFICATION`. Report: `docs/MISSION-18-EMAIL-VOICE-COMMS-REPORT.md`.
-- MISSION-19 — Payments & Licensing: `IMPLEMENTATION_COMPLETE · CLOUD_PASS · WINDOWS_LOCAL_PENDING` on `cursor/m19-payments-licensing-79ae` (PR against `develop`; `main` untouched). Physical Windows 11 `/licensing` checks plus live Lemon Squeezy/Paddle sandbox and Solana devnet/mainnet receipt checks remain `PENDING_LOCAL_VERIFICATION`. Report: `docs/MISSION-19-PAYMENTS-LICENSING-REPORT.md`.
+- MISSION-19 — Payments & Licensing: squash-merged into `develop` at `1e92984` (PR [#19](https://github.com/MTheMoneyApe/JOBN/pull/19)); `CLOUD_PASS`, `WINDOWS_LOCAL_PENDING`. Physical Windows 11 `/licensing` checks plus live Lemon Squeezy/Paddle sandbox and Solana devnet/mainnet receipt checks remain `PENDING_LOCAL_VERIFICATION`. Report: `docs/MISSION-19-PAYMENTS-LICENSING-REPORT.md`.
+- MISSION-20 — Installer, Distribution & Updates: `IMPLEMENTATION_COMPLETE · CLOUD_PASS · WINDOWS_LOCAL_PENDING` on `cursor/m20-windows-signing-updater-f53e` (PR against `develop`; `main` untouched). Physical Windows 11 signed installer, SmartScreen, and live update/rollback checks remain `PENDING_LOCAL_VERIFICATION`. Report: `docs/MISSION-20-INSTALLER-DISTRIBUTION-UPDATES-REPORT.md`.
 
 ## Working Components — PROTECTED
 
@@ -255,6 +258,8 @@ curl http://127.0.0.1:11434/api/ps
 | M18 `/communications`, live IMAP/SMTP/OAuth, and live ElevenLabs/Vonage BYOK on Windows 11 | PENDING_LOCAL_VERIFICATION | Cloud used mocked transports and synthetic mail; physical Windows 11 and live credentials remain pending |
 | M19 Payments & Licensing (Cloud VM) | PASS (`CLOUD_PASS`) | Ruff PASS; `611 passed, 7 skipped, 2 warnings`; TypeScript/ESLint/XSS `12/12`/standalone `12/12`/static export `12/12` PASS |
 | M19 `/licensing`, Lemon Squeezy/Paddle sandbox, and Solana devnet/mainnet receipts | PENDING_LOCAL_VERIFICATION | Cloud used mocked fiat HMAC/checkout and mocked Solana receipts; live merchant and Windows 11 checks remain pending |
+| M20 Safe migration, updater schema, and unsigned CI labeling (Cloud VM) | PASS (`CLOUD_PASS`) | Ruff PASS; `618 passed, 7 skipped, 2 warnings`; TypeScript/ESLint/XSS `13/13`/standalone `12/12`/static export `12/12` PASS; `cargo test` `6 passed` |
+| M20 Windows 11 signed installer, SmartScreen, and live update/rollback | PENDING_LOCAL_VERIFICATION | Cloud cannot install a signed Windows 11 build or complete a live updater cycle |
 
 ## Known Issues
 
@@ -293,7 +298,7 @@ curl http://127.0.0.1:11434/api/ps
 
 ## Current Mission Boundary
 
-MISSION-18 is squash-merged into `develop` at `510790e`. **MISSION-19 is `IMPLEMENTATION_COMPLETE · CLOUD_PASS · WINDOWS_LOCAL_PENDING` on `cursor/m19-payments-licensing-79ae` with a PR against `develop`**. Manual `/licensing` checks on Windows 11, live Lemon Squeezy/Paddle sandbox, Solana devnet/mainnet receipts, M18 `/communications` and live IMAP/SMTP/OAuth plus ElevenLabs/Vonage BYOK, M17 `/agent` and live Ollama checks, M16 `/applications` pipeline/reminder/notes checks, M15 `/documents` PDF/edit/delete checks, M14 `/matches` stale/recalculate/filter checks, live `nomic-embed-text` unload, M13 `/jobs` RSS/Atom/Superteam/schedule checks, M12 unpacked-extension/live-portal checks, physical Windows 11 passphrase/`.jobnbackup` checks, M10 live Ollama pull/cancel, M08 WSL2 verification, and M09 native installation remain `VERIFICATION_PENDING`; ElevenLabs, Vonage, and Superteam remain `BLOCKED` / `PENDING_EXTERNAL_VERIFICATION`; commercial code signing belongs to `M20`. `main` remains untouched.
+MISSION-19 is squash-merged into `develop` at `1e92984`. **MISSION-20 is `IMPLEMENTATION_COMPLETE · CLOUD_PASS · WINDOWS_LOCAL_PENDING` on `cursor/m20-windows-signing-updater-f53e` with a PR against `develop`**. Physical Windows 11 signed installer, SmartScreen, and live update/rollback checks, M19 `/licensing` and live payments, M18 `/communications`, M17 `/agent`, M16 `/applications`, M15 `/documents`, M14 `/matches`, M13 `/jobs`, M12 unpacked-extension checks, M11 passphrase/`.jobnbackup` checks, M10 Ollama pull/cancel, M08 WSL2 verification, and M09 native installation remain `VERIFICATION_PENDING`; ElevenLabs, Vonage, and Superteam remain `BLOCKED` / `PENDING_EXTERNAL_VERIFICATION`. `main` remains untouched.
 
 ## Public Product Positioning
 
@@ -303,4 +308,4 @@ Solana is an optional payment/licensing direction only; career data remains off-
 
 ## Next Mission
 
-Proceed to **MISSION-20 — Installer, Distribution & Updates** (per `docs/ROADMAP.md`) after M19 review/integration, while keeping M19 `/licensing` and live Lemon Squeezy/Paddle/Solana checks, M18 `/communications` and live IMAP/SMTP/OAuth plus ElevenLabs/Vonage BYOK checks, M17 `/agent` and live Ollama checks, M16 `/applications` tracking checks, M15 `/documents` PDF/edit/delete checks, M14 `/matches` and live embedding checks, M13 live RSS/Superteam/schedule checks, M12 unpacked-extension/live-portal checks, physical Windows 11 passphrase/`.jobnbackup` checks, M10 Ollama pull/cancel, and combined external/local verification tracked in `docs/VERIFICATION_DEBT.md`.
+Proceed to **MISSION-21A — Final Product Certification** (per `docs/ROADMAP.md`) after M20 review/integration, while keeping M20 Windows 11 signed installer and live update/rollback checks, M19 `/licensing` and live payments, M18 `/communications`, M17 `/agent`, M16 `/applications`, M15 `/documents`, M14 `/matches`, M13 live RSS/Superteam/schedule checks, M12 unpacked-extension/live-portal checks, physical Windows 11 passphrase/`.jobnbackup` checks, M10 Ollama pull/cancel, and combined external/local verification tracked in `docs/VERIFICATION_DEBT.md`.

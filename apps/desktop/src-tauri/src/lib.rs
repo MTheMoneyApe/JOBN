@@ -8,6 +8,8 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, RunEvent, State};
 
+mod updater;
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BackendConnection {
@@ -156,9 +158,7 @@ fn verify_health(port: u16, timeout: Duration) -> Result<(), String> {
         std::thread::sleep(Duration::from_millis(100));
     }
 
-    Err(format!(
-        "Sidecar healthcheck timed out on 127.0.0.1:{port}"
-    ))
+    Err(format!("Sidecar healthcheck timed out on 127.0.0.1:{port}"))
 }
 
 fn spawn_sidecar(app: &AppHandle) -> (Result<BackendConnection, String>, Option<SidecarProcess>) {
@@ -169,7 +169,12 @@ fn spawn_sidecar(app: &AppHandle) -> (Result<BackendConnection, String>, Option<
 
     let data_dir = match app.path().app_local_data_dir() {
         Ok(dir) => dir,
-        Err(err) => return (Err(format!("Failed to resolve app_local_data_dir: {err}")), None),
+        Err(err) => {
+            return (
+                Err(format!("Failed to resolve app_local_data_dir: {err}")),
+                None,
+            )
+        }
     };
 
     if let Err(err) = std::fs::create_dir_all(&data_dir) {
@@ -195,11 +200,37 @@ fn spawn_sidecar(app: &AppHandle) -> (Result<BackendConnection, String>, Option<
         );
     }
 
+    let updater_status = updater::updater_readiness(app);
     let mut command = Command::new(&sidecar_exe);
     command
         .env("JOBN_MODE", "desktop")
         .env("JOBN_DESKTOP_TOKEN", &token)
         .env("JOBN_DATA_DIR", &data_dir)
+        .env("JOBN_APP_VERSION", env!("CARGO_PKG_VERSION"))
+        .env(
+            "JOBN_UPDATER_CONFIGURED",
+            if updater_status.configured {
+                "true"
+            } else {
+                "false"
+            },
+        )
+        .env(
+            "JOBN_UPDATER_PUBKEY",
+            if updater_status.pubkey_configured {
+                "configured"
+            } else {
+                ""
+            },
+        )
+        .env(
+            "JOBN_UPDATER_ENDPOINTS",
+            if updater_status.endpoints_configured {
+                "configured"
+            } else {
+                ""
+            },
+        )
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
@@ -321,6 +352,29 @@ fn get_backend_connection(state: State<'_, SidecarState>) -> Result<BackendConne
     state.connection.clone()
 }
 
+#[tauri::command]
+fn get_updater_readiness(app: AppHandle) -> updater::UpdaterReadiness {
+    updater::updater_readiness(&app)
+}
+
+#[tauri::command]
+fn validate_update_manifest(manifest: String) -> Result<serde_json::Value, String> {
+    updater::validate_latest_json(&manifest)
+}
+
+#[tauri::command]
+async fn check_for_updates(app: AppHandle) -> Result<updater::UpdateCheckResult, String> {
+    updater::check_for_updates(app).await
+}
+
+#[tauri::command]
+async fn install_update(
+    app: AppHandle,
+    confirmed: bool,
+) -> Result<updater::UpdateCheckResult, String> {
+    updater::install_update(app, confirmed).await
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app = tauri::Builder::default()
@@ -334,9 +388,18 @@ pub fn run() {
                 connection,
                 process: Mutex::new(process),
             });
+            if let Err(err) = updater::maybe_init_plugin(handle) {
+                eprintln!("JOBN desktop updater initialization skipped: {err}");
+            }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![get_backend_connection])
+        .invoke_handler(tauri::generate_handler![
+            get_backend_connection,
+            get_updater_readiness,
+            validate_update_manifest,
+            check_for_updates,
+            install_update
+        ])
         .build(tauri::generate_context!())
         .expect("error while building JOBN desktop application");
 
@@ -358,7 +421,9 @@ mod tests {
 
         assert_eq!(token_a.len(), 64);
         assert_eq!(token_b.len(), 64);
-        assert!(token_a.chars().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
+        assert!(token_a
+            .chars()
+            .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
         assert_ne!(token_a, token_b);
     }
 

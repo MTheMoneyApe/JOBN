@@ -18,5 +18,8 @@ apps/extension/dist/
 apps/extension/node_modules/
 apps/desktop/src-tauri/target/
 apps/desktop/src-tauri/gen/
+apps/desktop/src-tauri/tauri.release.conf.json
+*.pfx
+*.p12
 apps/api/build/
 apps/api/dist/
