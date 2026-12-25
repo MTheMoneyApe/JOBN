@@ -165,15 +165,22 @@ def test_main_app_wires_shared_storage_ollama_url_lock_and_real_openapi():
     ):
         assert existing_path in paths, f"Existing route missing from main.app OpenAPI: {existing_path}"
 
-    # 4. Forbidden submission/automation/DELETE application routes MUST NOT exist
+    # 4. Forbidden submission/automation routes MUST NOT exist.
+    # Application packets themselves cannot be deleted. M16 allows confirmed note deletion only.
     for path, methods in paths.items():
-        if "/applications" in path:
+        if path == "/api/v1/applications/{application_id}":
             assert "delete" not in methods, f"DELETE must not exist on {path}"
+        if "/applications" in path and "delete" in methods:
+            assert path == "/api/v1/applications/{application_id}/notes/{note_id}", (
+                f"Unexpected DELETE route on {path}"
+            )
         assert not path.endswith("/submit")
         assert "auto-apply" not in path
         assert "autofill" not in path
         assert "captcha" not in path
         assert "login" not in path
+        assert "send-email" not in path
+        assert "follow-up-email" not in path
 
 
 def test_m05_document_hash_bridge_parity_with_protected_m05(tmp_path):

@@ -822,6 +822,14 @@ class ApplicationRepository:
             opened_external_at=row["opened_external_at"],
             submitted_at=row["submitted_at"],
             withdrawn_at=row["withdrawn_at"],
+            pipeline_stage=(
+                row["pipeline_stage"] if "pipeline_stage" in set(row.keys()) else None
+            ),
+            pipeline_stage_updated_at=(
+                row["pipeline_stage_updated_at"]
+                if "pipeline_stage_updated_at" in set(row.keys())
+                else None
+            ),
             questions=questions,
             events=events,
         )
@@ -1463,6 +1471,27 @@ class ApplicationRepository:
                 opened_external_at = timestamp
             elif request.to_state == ApplicationState.submitted:
                 submitted_at = timestamp
+                conn.execute(
+                    "UPDATE applications SET pipeline_stage=?, pipeline_stage_updated_at=? "
+                    "WHERE id=?",
+                    ("applied", timestamp, application_id),
+                )
+                conn.execute(
+                    "INSERT INTO application_stage_events("
+                    "id, application_id, stage_name, round_type, scheduled_at, completed_at, "
+                    "outcome, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?,?)",
+                    (
+                        str(uuid.uuid4()),
+                        application_id,
+                        "applied",
+                        None,
+                        None,
+                        timestamp,
+                        "pending",
+                        timestamp,
+                        timestamp,
+                    ),
+                )
             elif request.to_state == ApplicationState.withdrawn:
                 withdrawn_at = timestamp
             elif request.to_state in (

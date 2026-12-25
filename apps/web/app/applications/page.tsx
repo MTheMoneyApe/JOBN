@@ -4,6 +4,11 @@ import Link from "next/link";
 import { FormEvent, useEffect, useState } from "react";
 
 import { VoiceBriefingPanel } from "../_components/voice-briefing-panel";
+import {
+  ApplicationTrackingPanel,
+  pipelineLabel,
+  type TrackingOverview,
+} from "../_components/application-tracking-panel";
 import { MainNav } from "../_components/main-nav";
 import {
   StorageUnlockPanel,
@@ -141,6 +146,8 @@ type ApplicationPacket = {
   opened_external_at?: string | null;
   submitted_at?: string | null;
   withdrawn_at?: string | null;
+  pipeline_stage?: string | null;
+  pipeline_stage_updated_at?: string | null;
   is_locally_approved: boolean;
   is_manually_submitted: boolean;
   human_boundary_notice: string;
@@ -509,6 +516,9 @@ export default function ApplicationsPage() {
   const [documents, setDocuments] = useState<DocumentSummary[]>([]);
   const [matches, setMatches] = useState<MatchSummary[]>([]);
   const [applications, setApplications] = useState<ApplicationPacket[]>([]);
+  const [trackingOverview, setTrackingOverview] = useState<TrackingOverview | null>(null);
+  const [pipelineFilter, setPipelineFilter] = useState("");
+  const [followUpFilter, setFollowUpFilter] = useState("");
 
   const [selectedProfileId, setSelectedProfileId] = useState("");
   const [selectedJobId, setSelectedJobId] = useState("");
@@ -598,7 +608,7 @@ export default function ApplicationsPage() {
       preferredMatchId?: string | null;
     },
   ): Promise<{ docs: DocumentSummary[]; apps: ApplicationPacket[]; loadedMatches: MatchSummary[] }> {
-    const [apps, docs, loadedMatches] = await Promise.all([
+    const [apps, docs, loadedMatches, overview] = await Promise.all([
       request<ApplicationPacket[]>(`/api/v1/profiles/${profileId}/applications`, {}, session),
       request<DocumentSummary[]>(`/api/v1/profiles/${profileId}/documents`, {}, session),
       request<MatchSummary[]>(
@@ -606,10 +616,16 @@ export default function ApplicationsPage() {
         {},
         session,
       ).catch(() => [] as MatchSummary[]),
+      request<TrackingOverview>(
+        `/api/v1/profiles/${profileId}/applications/tracking-overview`,
+        {},
+        session,
+      ).catch(() => null),
     ]);
     setApplications(apps);
     setDocuments(docs);
     setMatches(loadedMatches);
+    setTrackingOverview(overview);
 
     const activeJobId = options?.preferredJobId ?? selectedJobId;
     if (activeJobId) {
@@ -1316,6 +1332,25 @@ export default function ApplicationsPage() {
   const answeredCount = selectedApp
     ? selectedApp.questions.filter((q) => Boolean(q.answer?.answer_text?.trim())).length
     : 0;
+  const trackingById = new Map(
+    (trackingOverview?.applications ?? []).map((item) => [item.application_id, item]),
+  );
+  const visibleApplications = applications.filter((item) => {
+    const summary = trackingById.get(item.id);
+    if (pipelineFilter && (item.pipeline_stage ?? summary?.pipeline_stage) !== pipelineFilter) {
+      return false;
+    }
+    if (followUpFilter === "overdue" && !(summary && summary.overdue_follow_up_count > 0)) {
+      return false;
+    }
+    if (followUpFilter === "upcoming" && !(summary && summary.upcoming_follow_up_count > 0)) {
+      return false;
+    }
+    if (followUpFilter === "pending" && !(summary && summary.pending_follow_up_count > 0)) {
+      return false;
+    }
+    return true;
+  });
 
   return (
     <>
@@ -1532,19 +1567,31 @@ export default function ApplicationsPage() {
           </form>
 
           <section className="panel" aria-labelledby="applications-list-heading">
-            <h2 id="applications-list-heading">Candidaturas ({applications.length})</h2>
+            <h2 id="applications-list-heading">Candidaturas ({visibleApplications.length})</h2>
             <p className="privacy-note">
               <strong>JOBN prepara. Tú decides y envías.</strong> Todas las candidaturas permanecen
               cifradas en SQLCipher local y nunca se envían automáticamente.
             </p>
-            {applications.length === 0 ? (
+            {trackingOverview && (
+              <p className="meta">
+                Pipeline · enviadas {trackingOverview.pipeline_counts.applied ?? 0} · cribado{" "}
+                {trackingOverview.pipeline_counts.screening ?? 0} · entrevistas{" "}
+                {trackingOverview.pipeline_counts.interviewing ?? 0} · ofertas{" "}
+                {trackingOverview.pipeline_counts.offer ?? 0} · rechazadas{" "}
+                {trackingOverview.pipeline_counts.rejected ?? 0} · follow-ups vencidos{" "}
+                {trackingOverview.follow_up_overdue_count} · próximos{" "}
+                {trackingOverview.follow_up_upcoming_count}
+              </p>
+            )}
+            {visibleApplications.length === 0 ? (
               <p className="empty">
-                Todavía no hay paquetes de candidatura para este perfil. Selecciona un empleo con CV
-                aprobado para crear el primero.
+                {applications.length === 0
+                  ? "Todavía no hay paquetes de candidatura para este perfil. Selecciona un empleo con CV aprobado para crear el primero."
+                  : "Ninguna candidatura coincide con los filtros de etapa o recordatorio."}
               </p>
             ) : (
               <div className="item-list">
-                {applications.map((item) => {
+                {visibleApplications.map((item) => {
                   const job = jobsById.get(item.job_id);
                   const resumeDoc = item.resume_document_id
                     ? docsById.get(item.resume_document_id)
@@ -1556,6 +1603,7 @@ export default function ApplicationsPage() {
                     (q) => q.answer?.status === "user_confirmed",
                   ).length;
                   const isSelected = selectedApp?.id === item.id;
+                  const tracking = trackingById.get(item.id);
                   return (
                     <article key={item.id} className="item">
                       <div>
@@ -1567,6 +1615,7 @@ export default function ApplicationsPage() {
                             {appStateLabel(item.state)}
                           </span>{" "}
                           · {appStateDescription(item.state)}
+                          {item.pipeline_stage ? ` · etapa ${pipelineLabel(item.pipeline_stage)}` : ""}
                         </p>
                         <p className="meta">
                           Actualizado: {item.updated_at} · CV:{" "}
@@ -1575,6 +1624,12 @@ export default function ApplicationsPage() {
                         </p>
                         <p className="meta">
                           Preguntas: {item.questions.length} · Confirmadas: {confirmedCount}
+                          {tracking && tracking.overdue_follow_up_count > 0
+                            ? ` · ${tracking.overdue_follow_up_count} follow-up vencido(s)`
+                            : ""}
+                          {tracking && tracking.upcoming_follow_up_count > 0
+                            ? ` · ${tracking.upcoming_follow_up_count} follow-up próximo(s)`
+                            : ""}
                         </p>
                       </div>
                       <div className="button-row">
@@ -1594,6 +1649,27 @@ export default function ApplicationsPage() {
             )}
           </section>
         </section>
+
+        {selectedProfileId && (
+          <ApplicationTrackingPanel
+            token={token}
+            profileId={selectedProfileId}
+            applicationId={selectedApp?.id ?? null}
+            applicationState={selectedApp?.state ?? null}
+            overview={trackingOverview}
+            pipelineFilter={pipelineFilter}
+            followUpFilter={followUpFilter}
+            onPipelineFilter={setPipelineFilter}
+            onFollowUpFilter={setFollowUpFilter}
+            onChanged={async () => {
+              if (!selectedProfileId) return;
+              await loadProfileWorkspace(selectedProfileId, token, {
+                focusApplicationId: selectedApp?.id,
+                preferredJobId: selectedJobId,
+              });
+            }}
+          />
+        )}
 
         {selectedApp && (
           <>
