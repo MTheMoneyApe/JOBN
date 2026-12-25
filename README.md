@@ -133,6 +133,8 @@ pnpm --filter jobn-extension build
 
 Load `apps/extension/dist` as an unpacked extension in Chrome, Brave, or Edge. The extension talks only to the loopback JOBN API, captures a job only after you click and review, and never submits applications.
 
+On WSL2 / local web, keep `http://127.0.0.1:8000` and leave the session token empty so the extension can call `/api/session`. On packaged JOBN Desktop, open `/settings`, copy the active loopback URL, and reveal the session token only when you are ready to paste it into the extension popup. Packaged Desktop stores the encrypted workspace under Tauri `app_local_data_dir()` (`%LOCALAPPDATA%\com.jobn.desktop` on Windows 11); `/settings` shows the exact resolved path.
+
 ## Requisitos
 
 - Node.js 22+, pnpm 10+

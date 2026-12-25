@@ -1,5 +1,7 @@
 # MISSION-09 — Desktop Application Foundation Report
 
+> **M20.5 path correction:** Packaged Tauri Desktop does **not** store SQLCipher in `%LOCALAPPDATA%\JOBN`. `apps/desktop/src-tauri/src/lib.rs` resolves `app.path().app_local_data_dir()` and passes that directory to the sidecar as `JOBN_DATA_DIR`. With bundle identifier `com.jobn.desktop`, Windows 11 uses `%LOCALAPPDATA%\com.jobn.desktop`. The frozen Python fallback `%LOCALAPPDATA%\JOBN` applies only when `JOBN_DATA_DIR` is unset. Existing Desktop workspaces stay in the Tauri directory; M20.5 exposes the resolved active path in `/settings` and `/api/status`.
+
 - **Mission:** `M09` — Desktop Application Foundation (Checkpoints A–H)
 - **Date:** `2026-12-23`
 - **Branch:** `feat/m09-desktop-foundation` (branched from `develop` at `71c71b0a95a905885fee9fe454e76c1dc4f5788e`)

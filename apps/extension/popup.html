@@ -18,9 +18,20 @@
     <section aria-labelledby="status-title">
       <h2 id="status-title">Conexión local</h2>
       <p id="status-line" role="status">Comprobando API en loopback…</p>
+      <p>
+        WSL2 / web: deja la URL en <code>http://127.0.0.1:8000</code> y el token vacío;
+        JOBN obtiene la sesión con <code>/api/session</code>. Desktop empaquetado: copia
+        la URL y el token desde Ajustes → Emparejamiento de la extensión.
+      </p>
       <label for="api-base">URL loopback</label>
-      <input id="api-base" type="url" spellcheck="false" autocomplete="off" />
-      <label for="session-token">Token de sesión (solo escritorio, no se guarda en disco)</label>
+      <input
+        id="api-base"
+        type="url"
+        spellcheck="false"
+        autocomplete="off"
+        placeholder="http://127.0.0.1:8000"
+      />
+      <label for="session-token">Token de sesión (solo escritorio; memoria de sesión, no disco)</label>
       <input id="session-token" type="password" autocomplete="off" />
       <div class="row">
         <button id="save-connection" type="button">Guardar conexión</button>

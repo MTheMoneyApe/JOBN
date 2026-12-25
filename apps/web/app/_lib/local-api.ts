@@ -138,6 +138,10 @@ async function resolveApiBaseUrl(): Promise<string> {
   return API;
 }
 
+export async function getLocalApiBaseUrl(): Promise<string> {
+  return resolveApiBaseUrl();
+}
+
 export async function localFetch(
   path: string,
   init: RequestInit = {},

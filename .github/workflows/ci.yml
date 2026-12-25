@@ -63,7 +63,10 @@ jobs:
         run: pnpm lint
 
       - name: Frontend security / XSS tests
-        run: node --test apps/web/app/_lib/job-description.test.mjs
+        run: node --test apps/web/app/_lib/job-description.test.mjs apps/web/app/_lib/settings-pairing.test.mjs
+
+      - name: WSL2 local verification script checks
+        run: bash scripts/test-verify-wsl2-local.sh
 
       - name: Next.js production build
         run: pnpm build

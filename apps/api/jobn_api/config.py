@@ -17,6 +17,13 @@ def is_frozen() -> bool:
 
 
 def default_data_dir() -> Path:
+    """Resolve the SQLCipher workspace directory.
+
+    Packaged Tauri Desktop always sets ``JOBN_DATA_DIR`` to
+    ``app_local_data_dir()`` (Windows: ``%LOCALAPPDATA%\\com.jobn.desktop``).
+    The frozen fallback ``%LOCALAPPDATA%\\JOBN`` / ``$XDG_DATA_HOME/JOBN`` is
+    used only when a frozen sidecar starts without that override.
+    """
     if is_frozen():
         if sys.platform == "win32" or os.name == "nt":
             base = Path(os.environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local"))

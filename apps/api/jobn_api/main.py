@@ -601,6 +601,7 @@ def create_app(
                 "ram_available_gib": round(memory.available / 2**30, 1),
             },
             "mode": active_settings.mode,
+            "data_dir": str(active_settings.data_dir.expanduser().resolve()),
             "ready": not blockers,
             "blockers": blockers,
         }

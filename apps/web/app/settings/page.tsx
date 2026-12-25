@@ -10,6 +10,7 @@ import {
 } from "../_components/storage-unlock-panel";
 import {
   bootstrapLocalSession,
+  getLocalApiBaseUrl,
   invokeDesktopCommand,
   isDesktopRuntime,
   localFetch,
@@ -57,6 +58,16 @@ type UpdateCheckResult = {
   message: string;
 };
 
+type SystemRuntimeStatus = {
+  mode?: string;
+  data_dir?: string;
+};
+
+function maskSessionToken(value: string): string {
+  if (!value) return "";
+  return "•".repeat(Math.min(Math.max(value.length, 12), 32));
+}
+
 function messageFrom(value: unknown): string {
   if (typeof value === "object" && value) {
     const payload = value as { detail?: unknown; error?: { message?: unknown } };
@@ -88,6 +99,10 @@ export default function SettingsPage() {
   const [readiness, setReadiness] = useState<UpdateReadiness | null>(null);
   const [updateCheck, setUpdateCheck] = useState<UpdateCheckResult | null>(null);
   const [installConfirmed, setInstallConfirmed] = useState(false);
+  const [dataDir, setDataDir] = useState("");
+  const [runtimeMode, setRuntimeMode] = useState("");
+  const [apiBaseUrl, setApiBaseUrl] = useState("");
+  const [tokenRevealed, setTokenRevealed] = useState(false);
 
   async function request<T>(path: string, init: RequestInit = {}, session = token): Promise<T> {
     const headers = new Headers(init.headers);
@@ -125,13 +140,22 @@ export default function SettingsPage() {
     return next;
   }
 
+  async function refreshRuntime(session = token) {
+    const next = await request<SystemRuntimeStatus>("/api/status", {}, session);
+    setDataDir(typeof next.data_dir === "string" ? next.data_dir : "");
+    setRuntimeMode(typeof next.mode === "string" ? next.mode : "");
+    return next;
+  }
+
   useEffect(() => {
     void (async () => {
       try {
         const sessionToken = await bootstrapLocalSession();
         setToken(sessionToken);
+        setApiBaseUrl(await getLocalApiBaseUrl());
         await refreshStatus(sessionToken);
         await refreshReadiness(sessionToken);
+        await refreshRuntime(sessionToken);
       } catch (reason) {
         setError(reason instanceof Error ? reason.message : "Backend local no disponible.");
       }
@@ -163,6 +187,7 @@ export default function SettingsPage() {
       });
       await refreshStatus();
       await refreshReadiness();
+      await refreshRuntime();
       setNotice("Almacenamiento desbloqueado.");
     } catch (reason) {
       setUnlockError(reason instanceof Error ? reason.message : "No se pudo desbloquear.");
@@ -176,6 +201,7 @@ export default function SettingsPage() {
       await request("/api/v1/storage/lock", { method: "POST" });
       await refreshStatus();
       await refreshReadiness();
+      await refreshRuntime();
       setNotice("Almacenamiento bloqueado.");
     });
   }
@@ -328,7 +354,16 @@ export default function SettingsPage() {
     });
   }
 
+  async function copyText(value: string, successNotice: string) {
+    if (!value) return;
+    await run(async () => {
+      await navigator.clipboard.writeText(value);
+      setNotice(successNotice);
+    });
+  }
+
   const locked = status ? !status.unlocked : false;
+  const maskedToken = maskSessionToken(token);
 
   return (
     <>
@@ -369,6 +404,98 @@ export default function SettingsPage() {
           </div>
         ) : null}
         {busy ? <progress aria-label="Procesando ajustes locales" /> : null}
+
+        <section className="panel" aria-labelledby="runtime-paths-title">
+          <h2 id="runtime-paths-title">Directorio de datos activo</h2>
+          <p>
+            Esta es la ruta resuelta que usa el motor local ahora mismo. En JOBN Desktop
+            empaquetado, Tauri pasa `app_local_data_dir()` al sidecar; en Windows 11 eso
+            corresponde a `%LOCALAPPDATA%\com.jobn.desktop`.
+          </p>
+          {!dataDir ? (
+            <progress aria-label="Cargando directorio de datos activo" />
+          ) : (
+            <dl className="status-list">
+              <div>
+                <dt>Ruta activa</dt>
+                <dd>
+                  <code>{dataDir}</code>
+                </dd>
+              </div>
+              <div>
+                <dt>Modo</dt>
+                <dd>{runtimeMode || (isDesktopRuntime() ? "desktop" : "lite")}</dd>
+              </div>
+            </dl>
+          )}
+          <p className="privacy-note">
+            El valor de reserva del sidecar congelado (`%LOCALAPPDATA%\JOBN`) solo aplica
+            si `JOBN_DATA_DIR` no está definido. JOBN Desktop no mueve espacios cifrados
+            existentes.
+          </p>
+        </section>
+
+        <section className="panel" aria-labelledby="extension-pairing-title">
+          <h2 id="extension-pairing-title">Emparejamiento de la extensión del navegador</h2>
+          <p>
+            Copia la URL loopback y, solo si lo pides, el token de sesión para cargar la
+            extensión MV3 unpacked contra este motor local. En WSL2 la extensión puede
+            seguir usando `http://127.0.0.1:8000` y `/api/session`.
+          </p>
+          <dl className="status-list">
+            <div>
+              <dt>URL loopback activa</dt>
+              <dd>
+                <code>{apiBaseUrl || "http://127.0.0.1:8000"}</code>
+              </dd>
+            </div>
+            <div>
+              <dt>Token de sesión</dt>
+              <dd>
+                <code>{token ? (tokenRevealed ? token : maskedToken) : "sesión no iniciada"}</code>
+              </dd>
+            </div>
+          </dl>
+          <div className="button-row">
+            <button
+              type="button"
+              disabled={busy || !apiBaseUrl}
+              onClick={() =>
+                void copyText(apiBaseUrl, "URL loopback copiada. Pégala en la extensión.")
+              }
+            >
+              Copiar URL loopback
+            </button>
+            <button
+              type="button"
+              disabled={busy || !token}
+              onClick={() => setTokenRevealed((current) => !current)}
+            >
+              {tokenRevealed
+                ? "Ocultar token de sesión"
+                : "Revelar / Copiar token de sesión para la extensión"}
+            </button>
+            <button
+              type="button"
+              disabled={busy || !token || !tokenRevealed}
+              onClick={() =>
+                void copyText(
+                  token,
+                  "Token copiado. Pégalo en la extensión; no lo guardes en disco.",
+                )
+              }
+            >
+              Copiar token de sesión
+            </button>
+          </div>
+          <p className="privacy-note">
+            El token solo vale en loopback (`127.0.0.1` / `localhost`). JOBN lo muestra
+            únicamente después de un clic explícito, no lo escribe en registros y no lo
+            persiste en el almacenamiento del navegador. En Desktop empaquetado,
+            `/api/session` no está disponible: pega la URL y el token en el popup de la
+            extensión.
+          </p>
+        </section>
 
         <section className="panel" aria-labelledby="updates-migration-title">
           <h2 id="updates-migration-title">Actualizaciones y migración segura</h2>
