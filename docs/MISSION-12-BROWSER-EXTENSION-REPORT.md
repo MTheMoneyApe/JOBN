@@ -3,6 +3,7 @@
 - **Mission:** `M12` — Browser Extension (Manifest V3 HITL)
 - **Date:** `2026-12-25`
 - **Branch:** `cursor/m12-browser-extension-9de1` (branched from `develop`)
+- **Implementation commit:** `7b10985a145911ea17686339f0f807e7c1757f1e`
 - **Base Integration Branch:** `develop`
 - **Protected `main`:** Untouched
 - **Verdict:** `IMPLEMENTATION_COMPLETE` · `CLOUD_PASS` · `WINDOWS_LOCAL_PENDING`

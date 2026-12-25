@@ -7,7 +7,7 @@
 - Last updated: 2026-12-25
 - Current mission: MISSION-12 — Browser Extension (Manifest V3 HITL) — `IMPLEMENTATION_COMPLETE · CLOUD_PASS · WINDOWS_LOCAL_PENDING` on `cursor/m12-browser-extension-9de1` (PR against `develop`; M11 squash-merged into `develop` at `3a89064`; `main` untouched at `dbbf825`)
 - Current branch: `cursor/m12-browser-extension-9de1`
-- Current implementation commit: pending mission commit
+- Current implementation commit: `7b10985a145911ea17686339f0f807e7c1757f1e`
 - Context version: 23
 - Previous context version: 22
 - Last updated by: Grok
