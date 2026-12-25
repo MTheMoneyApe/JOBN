@@ -57,9 +57,16 @@ type DocumentRecord = {
   updated_at: string;
   approved_at?: string | null;
   is_document_approved: boolean;
-  claims: Array<{ id: string; validation_state: string }>;
+  claims: Array<{ id: string; validation_state: string; generated_text?: string }>;
   diffs: DocumentDiff[];
   exports: DocumentExportMetadata[];
+  validation_findings?: string[];
+};
+
+type EditDocumentResponse = {
+  document: DocumentRecord;
+  validation_findings: string[];
+  is_valid: boolean;
 };
 
 type GenerateResponse = {
@@ -186,7 +193,7 @@ function extractFilenameFromHeader(disposition: string | null, fallback: string)
   const match = /filename="([^"]+)"/.exec(disposition);
   if (!match?.[1]) return fallback;
   const candidate = match[1].trim();
-  return /^[a-z0-9][a-z0-9-]*\.(txt|docx)$/.test(candidate) ? candidate : fallback;
+  return /^[a-z0-9][a-z0-9-]*\.(txt|docx|pdf)$/.test(candidate) ? candidate : fallback;
 }
 
 export default function DocumentsPage() {
@@ -213,6 +220,11 @@ export default function DocumentsPage() {
   const [error, setError] = useState("");
   const [storageStatus, setStorageStatus] = useState<StorageSecurityStatus | null>(null);
   const [unlockError, setUnlockError] = useState("");
+  const [editing, setEditing] = useState(false);
+  const [editTitle, setEditTitle] = useState("");
+  const [editPlainText, setEditPlainText] = useState("");
+  const [editSummary, setEditSummary] = useState("");
+  const [editFindings, setEditFindings] = useState<string[]>([]);
 
   async function request<T>(path: string, init: RequestInit = {}, session = token): Promise<T> {
     const headers = new Headers(init.headers);
@@ -241,6 +253,11 @@ export default function DocumentsPage() {
     setSelectedDoc(detail);
     setSelectedDiffs(diffPayload.diffs);
     setStaleness(null);
+    setEditing(false);
+    setEditTitle(detail.title);
+    setEditPlainText(detail.plain_text);
+    setEditSummary(typeof detail.content_json.summary === "string" ? detail.content_json.summary : "");
+    setEditFindings(detail.validation_findings ?? []);
     return detail;
   }
 
@@ -452,7 +469,7 @@ export default function DocumentsPage() {
       );
       await loadProfileDocuments(selectedProfileId, token, approved.id);
       setNotice(
-        "Redacción del documento aprobada explícitamente. Ya puedes descargar TXT o DOCX. Esto no envía ninguna candidatura.",
+        "Redacción del documento aprobada explícitamente. Ya puedes descargar TXT, DOCX o PDF. Esto no envía ninguna candidatura.",
       );
     } catch (reason) {
       await loadProfileDocuments(selectedProfileId, token, selectedDoc.id).catch(() => undefined);
@@ -472,7 +489,83 @@ export default function DocumentsPage() {
     }
   }
 
-  async function handleExport(format: "txt" | "docx") {
+  async function handleSaveEdit() {
+    if (!selectedDoc) return;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const payload: { title: string; plain_text?: string; content_json?: Record<string, unknown> } = {
+        title: editTitle,
+      };
+      const originalSummary =
+        typeof selectedDoc.content_json.summary === "string" ? selectedDoc.content_json.summary : "";
+      if (selectedDoc.document_type === "resume" && editSummary.trim() !== originalSummary) {
+        payload.content_json = { summary: editSummary.trim() };
+      }
+      if (editPlainText !== selectedDoc.plain_text) {
+        payload.plain_text = editPlainText;
+      }
+      if (!payload.plain_text && !payload.content_json) {
+        payload.plain_text = editPlainText;
+      }
+      const saved = await request<EditDocumentResponse>(`/api/v1/documents/${selectedDoc.id}`, {
+        method: "PATCH",
+        body: JSON.stringify(payload),
+      });
+      await loadProfileDocuments(selectedProfileId, token, saved.document.id);
+      setEditFindings(saved.validation_findings);
+      setNotice(
+        saved.is_valid
+          ? "Cambios guardados. La aprobación anterior se anuló; revisa y vuelve a aprobar antes de exportar."
+          : "Cambios guardados con hallazgos de evidencia. Corrige el texto y vuelve a validar antes de aprobar.",
+      );
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "No se pudo guardar la edición.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleDeleteDocument() {
+    if (!selectedDoc) return;
+    if (
+      !window.confirm(
+        "¿Eliminar definitivamente este documento ATS? El perfil maestro no se modificará. Las candidaturas vinculadas perderán esta referencia.",
+      )
+    ) {
+      return;
+    }
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const response = await localFetch(`/api/v1/documents/${selectedDoc.id}`, {
+        method: "DELETE",
+        headers: {
+          "X-JOBN-Session": token,
+          "X-JOBN-Confirm": "delete-document",
+        },
+      });
+      if (!response.ok) {
+        let payload: unknown = null;
+        try {
+          payload = await response.json();
+        } catch {
+          /* HTTP status remains explicit. */
+        }
+        throw new Error(`${messageFrom(payload)} (HTTP ${response.status})`);
+      }
+      await loadProfileDocuments(selectedProfileId, token);
+      setNotice("Documento eliminado. El perfil maestro permanece intacto.");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "No se pudo eliminar el documento.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleExport(format: "txt" | "docx" | "pdf") {
     if (!selectedDoc || selectedDoc.state !== "approved" || !selectedDoc.is_document_approved) {
       return;
     }
@@ -517,10 +610,12 @@ export default function DocumentsPage() {
     }
   }
 
+  const selectedFindings = selectedDoc?.validation_findings ?? editFindings;
   const canApprove = Boolean(
     selectedDoc &&
       (selectedDoc.state === "draft" || selectedDoc.state === "reviewed") &&
-      !staleness?.is_stale,
+      !staleness?.is_stale &&
+      selectedFindings.length === 0,
   );
   const canExport = Boolean(
     selectedDoc &&
@@ -611,8 +706,9 @@ export default function DocumentsPage() {
           </h1>
           <p className="lede">
             Genera borradores locales trazables desde tu perfil confirmado y revísalos antes de
-            aprobar su redacción. La aprobación habilita únicamente la descarga local en TXT o DOCX
-            compatible con ATS y nunca envía candidaturas.
+            aprobar su redacción. Puedes editar el texto en esta pantalla; cada cambio vuelve a
+            validar la evidencia. La aprobación habilita únicamente la descarga local en TXT, DOCX
+            o PDF compatible con ATS y nunca envía candidaturas.
           </p>
         </header>
 
@@ -832,8 +928,9 @@ export default function DocumentsPage() {
               Previsualización: {selectedDoc.title} ({docTypeLabel(selectedDoc.document_type)})
             </h2>
             <p>
-              Revisa el documento línea por línea. Aprobar confirma únicamente la redacción del
-              documento para habilitar la descarga en TXT o DOCX; nunca autoriza envíos externos.
+              Revisa el documento línea por línea. Puedes editar la redacción; guardar anula la
+              aprobación previa. Aprobar confirma únicamente el documento para habilitar la descarga
+              en TXT, DOCX o PDF; nunca autoriza envíos externos.
             </p>
 
             {selectedSkillGaps.length > 0 && (
@@ -876,6 +973,27 @@ export default function DocumentsPage() {
               >
                 Descargar DOCX (ATS)
               </button>
+              <button
+                type="button"
+                onClick={() => void handleExport("pdf")}
+                disabled={busy || !canExport}
+              >
+                Descargar PDF (ATS)
+              </button>
+              <button
+                type="button"
+                onClick={() => setEditing((value) => !value)}
+                disabled={busy || selectedDoc.state === "stale" || selectedDoc.state === "superseded"}
+              >
+                {editing ? "Cerrar editor" : "Editar documento"}
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleDeleteDocument()}
+                disabled={busy}
+              >
+                Eliminar documento
+              </button>
               {prepareApplicationHref && (
                 <Link className="button-link" href={prepareApplicationHref}>
                   Preparar candidatura
@@ -884,9 +1002,71 @@ export default function DocumentsPage() {
             </div>
             {!canExport && (
               <p className="hint">
-                La descarga en TXT y DOCX está bloqueada hasta que el documento esté vigente y
+                La descarga en TXT, DOCX y PDF está bloqueada hasta que el documento esté vigente y
                 aprobado explícitamente.
               </p>
+            )}
+
+            {selectedFindings.length > 0 && (
+              <div className="external-warning" role="status">
+                <strong>Hallazgos de validación (evidencia / EXPERIENCE_INFLATION):</strong>
+                <ul>
+                  {selectedFindings.map((finding) => (
+                    <li key={finding}>{finding}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {editing && (
+              <section className="panel" aria-labelledby="doc-editor-heading">
+                <h3 id="doc-editor-heading">Editor local del documento</h3>
+                <p className="hint">
+                  Los cambios se revalidan contra tu evidencia confirmada. El perfil maestro no se
+                  modifica. Tras guardar deberás aprobar de nuevo antes de exportar.
+                </p>
+                <div className="field">
+                  <label htmlFor="doc-edit-title">Título</label>
+                  <input
+                    id="doc-edit-title"
+                    value={editTitle}
+                    onChange={(event) => setEditTitle(event.target.value)}
+                    disabled={busy}
+                  />
+                </div>
+                {selectedDoc.document_type === "resume" && (
+                  <div className="field">
+                    <label htmlFor="doc-edit-summary">Resumen profesional</label>
+                    <textarea
+                      id="doc-edit-summary"
+                      value={editSummary}
+                      onChange={(event) => setEditSummary(event.target.value)}
+                      disabled={busy}
+                      rows={4}
+                    />
+                  </div>
+                )}
+                <div className="field">
+                  <label htmlFor="doc-edit-plain-text">Texto completo</label>
+                  <textarea
+                    id="doc-edit-plain-text"
+                    value={editPlainText}
+                    onChange={(event) => setEditPlainText(event.target.value)}
+                    disabled={busy}
+                    rows={16}
+                  />
+                </div>
+                <div className="button-row">
+                  <button
+                    className="primary"
+                    type="button"
+                    onClick={() => void handleSaveEdit()}
+                    disabled={busy || !editPlainText.trim() || !editTitle.trim()}
+                  >
+                    Guardar y revalidar
+                  </button>
+                </div>
+              </section>
             )}
 
             <div className="item-list">

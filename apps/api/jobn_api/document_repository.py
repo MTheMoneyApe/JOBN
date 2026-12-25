@@ -556,6 +556,59 @@ class DocumentRepository:
                 (old_document_id, timestamp, new_document_id),
             )
 
+    def replace_document_after_edit(
+        self,
+        document_id: str,
+        *,
+        title: str,
+        content_json: dict[str, Any],
+        plain_text: str,
+        claims: list[DocumentClaim | dict[str, Any]],
+        diffs: list[DocumentDiff | dict[str, Any]],
+    ) -> DocumentDraft:
+        """
+        Persist a human edit of tailored document wording.
+
+        Resets approval, marks the draft as manually edited, replaces claims with
+        the revalidated set, and appends edit diffs. Master profile, facts, jobs,
+        and original resumes are never modified.
+        """
+        timestamp = now()
+        with self.storage.transaction() as conn:
+            doc_row = conn.execute(
+                "SELECT id, profile_id, state FROM document_drafts WHERE id=?",
+                (document_id,),
+            ).fetchone()
+            if not doc_row:
+                raise DocumentNotFoundError(f"Document {document_id} not found")
+
+            conn.execute(
+                "UPDATE document_drafts SET title=?, content_json=?, plain_text=?, "
+                "state=?, generation_mode=?, approved_at=NULL, updated_at=? WHERE id=?",
+                (
+                    title,
+                    _canonical_json(content_json),
+                    plain_text,
+                    DocumentState.draft.value,
+                    GenerationMode.manual.value,
+                    timestamp,
+                    document_id,
+                ),
+            )
+            conn.execute("DELETE FROM document_claims WHERE document_id=?", (document_id,))
+            if claims:
+                self._store_claims_with_conn(
+                    conn,
+                    document_id,
+                    claims,
+                    timestamp,
+                    profile_id=doc_row["profile_id"],
+                )
+            if diffs:
+                self._store_diffs_with_conn(conn, document_id, diffs, timestamp)
+
+        return self.get_document(document_id)
+
     def delete_document(self, document_id: str) -> bool:
         """
         Delete a document draft.
