@@ -61,6 +61,8 @@ from .job_models import (
 )
 from .job_repository import JobRepository
 from .job_scheduler import JobSyncScheduler
+from .licensing_router import create_licensing_router
+from .licensing_service import LicensingService
 from .local_application_client import LocalApplicationClient
 from .local_career_agent_client import LocalCareerAgentClient
 from .local_document_client import LocalDocumentClient
@@ -324,6 +326,7 @@ career_agent_service = CareerAgentService(
     local_client=LocalCareerAgentClient(settings.ollama_url),
 )
 communications_service = CommunicationsService(storage)
+licensing_service = LicensingService(storage, settings)
 voice_briefing_service = VoiceBriefingService(
     storage,
     elevenlabs_client=build_optional_elevenlabs_client(settings),
@@ -362,6 +365,7 @@ def create_app(
         local_application_tracking_service = application_tracking_service
         local_career_agent_service = career_agent_service
         local_communications_service = communications_service
+        local_licensing_service = licensing_service
         local_voice_briefing_service = voice_briefing_service
         local_voice_delivery_service = voice_delivery_service
         local_ollama_runtime = ollama_runtime
@@ -399,6 +403,7 @@ def create_app(
             local_client=LocalCareerAgentClient(effective_settings.ollama_url),
         )
         local_communications_service = CommunicationsService(local_storage)
+        local_licensing_service = LicensingService(local_storage, effective_settings)
         local_voice_briefing_service = VoiceBriefingService(
             local_storage,
             elevenlabs_client=build_optional_elevenlabs_client(effective_settings),
@@ -526,6 +531,9 @@ def create_app(
     )
     fastapi_app.include_router(
         create_communications_router(local_communications_service, require_storage)
+    )
+    fastapi_app.include_router(
+        create_licensing_router(local_licensing_service, require_storage, require_session)
     )
     fastapi_app.include_router(
         create_extension_router(
