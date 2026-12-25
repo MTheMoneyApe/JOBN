@@ -39,6 +39,8 @@ def test_matching_routes_use_existing_security_and_openapi(tmp_path, monkeypatch
     paths = main.app.openapi()["paths"]
     assert "/api/v1/matching/status" in paths
     assert "/api/v1/profiles/{profile_id}/matches/refresh" in paths
+    assert "/api/v1/profiles/{profile_id}/matches/recalculate" in paths
+    assert "/api/v1/profiles/{profile_id}/matches/overview" in paths
     assert "/api/v1/profiles/{profile_id}/matches" in paths
     assert "/api/v1/profiles/{profile_id}/matches/{job_id}" in paths
     assert "/health" in paths

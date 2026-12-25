@@ -4,7 +4,7 @@ import re
 from datetime import date
 from typing import Any
 
-from .matching_models import CandidateSnapshot, JobSnapshot
+from .matching_models import CandidateSnapshot, JobSnapshot, PreferenceSnapshot
 
 _CURRENT_DATE_TOKENS = {"present", "current", "now", "ongoing", "actual", "actualidad"}
 _MONTH_MAP = {
@@ -75,6 +75,28 @@ def job_text(job: JobSnapshot) -> str:
         "country": job.country,
     }
     return _canonical(payload)[:40_000]
+
+
+def preferences_text(preferences: PreferenceSnapshot) -> str:
+    return _canonical(preferences.model_dump(mode="json"))[:40_000]
+
+
+def input_fingerprint(
+    profile_hash: str,
+    job_hash: str,
+    preferences_hash: str,
+    algorithm_version: str,
+) -> str:
+    return content_hash(
+        _canonical(
+            {
+                "profile_content_hash": profile_hash,
+                "job_content_hash": job_hash,
+                "preferences_content_hash": preferences_hash,
+                "algorithm_version": algorithm_version,
+            }
+        )
+    )
 
 
 def normalized_skills(candidate: CandidateSnapshot) -> set[str]:

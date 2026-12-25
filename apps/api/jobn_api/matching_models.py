@@ -111,6 +111,8 @@ class MatchResult(BaseModel):
     explanation: dict[str, Any]
     profile_content_hash: str
     job_content_hash: str
+    preferences_content_hash: str = ""
+    input_fingerprint: str = ""
     embedding_model_identity: str | None = None
     algorithm_version: str = "m08-c1"
     score_is_probability: bool = False
