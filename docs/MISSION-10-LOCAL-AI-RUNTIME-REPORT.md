@@ -3,6 +3,7 @@
 - **Mission:** `M10` — Local AI Runtime & Ollama Management
 - **Date:** `2026-12-25`
 - **Branch:** `cursor/m10-local-ai-runtime-5e8b` (branched from `develop` at `82bd9ef`)
+- **Implementation commit:** `b4bef056a86fd94514c6524e388d40b9778a60a7`
 - **Base Integration Branch:** `develop`
 - **Protected `main`:** Untouched
 - **Verdict:** `IMPLEMENTATION_COMPLETE` · `CLOUD_PASS` · `WINDOWS_LOCAL_PENDING`
