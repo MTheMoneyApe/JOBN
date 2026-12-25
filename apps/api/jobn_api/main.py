@@ -31,6 +31,8 @@ from .application_service import ApplicationService
 from .application_tracking_router import create_application_tracking_router
 from .application_tracking_service import ApplicationTrackingService
 from .backup import MAX_BACKUP_BYTES
+from .career_agent_router import create_career_agent_router
+from .career_agent_service import CareerAgentService
 from .config import Settings, settings
 from .document_router import create_document_router
 from .document_service import DocumentService
@@ -58,6 +60,7 @@ from .job_models import (
 from .job_repository import JobRepository
 from .job_scheduler import JobSyncScheduler
 from .local_application_client import LocalApplicationClient
+from .local_career_agent_client import LocalCareerAgentClient
 from .local_document_client import LocalDocumentClient
 from .local_requirement_client import LocalRequirementClient
 from .matching_repository import MatchingRepository
@@ -314,6 +317,10 @@ application_service = ApplicationService(
     local_client=LocalApplicationClient(settings.ollama_url),
 )
 application_tracking_service = ApplicationTrackingService(storage)
+career_agent_service = CareerAgentService(
+    storage,
+    local_client=LocalCareerAgentClient(settings.ollama_url),
+)
 voice_briefing_service = VoiceBriefingService(
     storage,
     elevenlabs_client=build_optional_elevenlabs_client(settings),
@@ -350,6 +357,7 @@ def create_app(
         local_document_service = document_service
         local_application_service = application_service
         local_application_tracking_service = application_tracking_service
+        local_career_agent_service = career_agent_service
         local_voice_briefing_service = voice_briefing_service
         local_voice_delivery_service = voice_delivery_service
         local_ollama_runtime = ollama_runtime
@@ -382,6 +390,10 @@ def create_app(
             local_client=LocalApplicationClient(effective_settings.ollama_url),
         )
         local_application_tracking_service = ApplicationTrackingService(local_storage)
+        local_career_agent_service = CareerAgentService(
+            local_storage,
+            local_client=LocalCareerAgentClient(effective_settings.ollama_url),
+        )
         local_voice_briefing_service = VoiceBriefingService(
             local_storage,
             elevenlabs_client=build_optional_elevenlabs_client(effective_settings),
@@ -503,6 +515,9 @@ def create_app(
     fastapi_app.include_router(create_application_router(local_application_service, require_storage))
     fastapi_app.include_router(
         create_application_tracking_router(local_application_tracking_service, require_storage)
+    )
+    fastapi_app.include_router(
+        create_career_agent_router(local_career_agent_service, require_storage)
     )
     fastapi_app.include_router(
         create_extension_router(

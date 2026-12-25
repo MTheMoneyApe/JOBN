@@ -137,6 +137,21 @@ blockquote { margin-inline: 0; border-inline-start: 2px solid #648087; color: va
 .job-detail > button { float: inline-end; }
 .job-detail h2 { padding-inline-end: 8rem; }
 .button-link { display: inline-flex; min-block-size: 48px; align-items: center; border: 1px solid #4b6068; border-radius: 0.65rem; color: var(--ink); padding: 0.7rem 1rem; text-decoration: none; }
+.agent-layout { display: grid; grid-template-columns: minmax(14rem, 0.7fr) minmax(0, 1.4fr) minmax(16rem, 0.9fr); gap: 1rem; align-items: start; }
+.agent-panel { border: 1px solid var(--line); border-radius: 1rem; background: var(--surface); padding: 1rem; min-inline-size: 0; }
+.agent-thread-list, .agent-memory-list, .agent-messages { display: grid; gap: 0.65rem; margin: 0.75rem 0; padding: 0; list-style: none; }
+.agent-thread-list button { inline-size: 100%; text-align: start; }
+.agent-chip { inline-size: auto; text-align: start; }
+.agent-thread-list button[aria-current="true"] { border-color: var(--accent); }
+.agent-messages { max-block-size: 32rem; overflow: auto; }
+.agent-message { border: 1px solid var(--line); border-radius: 0.8rem; background: var(--panel); padding: 0.85rem 1rem; }
+.agent-message[data-role="user"] { border-color: #3d5a46; }
+.agent-message p { margin: 0.35rem 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.agent-sources, .agent-chips { display: flex; flex-wrap: wrap; gap: 0.45rem; margin-block-start: 0.65rem; }
+.agent-sources a, .agent-sources span { border: 1px solid #61747a; border-radius: 999px; padding: 0.2rem 0.65rem; font-size: 0.75rem; color: var(--muted); text-decoration: none; }
+.agent-runtime { display: inline-flex; align-items: center; gap: 0.4rem; }
+.agent-memory-item { display: grid; gap: 0.5rem; border: 1px solid var(--line); border-radius: 0.8rem; background: var(--panel); padding: 0.85rem; }
+@media (max-width: 70rem) { .agent-layout { grid-template-columns: 1fr; } }
 @media (max-width: 60rem) { .shell { grid-template-columns: 1fr; } .system-card { border-inline-end: 0; border-block-end: 1px solid #243238; padding-block: 2.5rem; } h1 { max-inline-size: 18ch; } .privacy-note { margin-block-start: 0; } }
 @media (max-width: 42rem) { .site-header { padding-inline: 1rem; } .site-header nav { gap: 0.25rem 0.5rem; } .site-header nav a { padding: 0.5rem 0.6rem; } .privacy-pill { font-size: 0.76rem; } .workspace, .jobs-shell { padding-inline: 1rem; } .steps { grid-template-columns: repeat(2, 1fr); } .steps button { font-size: 0.85rem; } .field-grid, .jobs-tools { grid-template-columns: minmax(0, 1fr); gap: 0; } .status-list dd { text-align: start; } .item { align-items: flex-start; flex-direction: column; } .button-row > button { flex: 1 1 auto; } }
 @media (pointer: coarse) { button, input, textarea { min-block-size: 52px; } }
