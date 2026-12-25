@@ -3,6 +3,7 @@
 - **Mission:** `M15` — Complete ATS Documents
 - **Date:** `2026-12-25`
 - **Branch:** `cursor/m15-complete-ats-documents-e1f3` (branched from `develop`)
+- **Implementation commit:** `509bf4e46ffef68122225d91e03e3ea9a670404f`
 - **Base Integration Branch:** `develop`
 - **Protected `main`:** Untouched
 - **Verdict:** `IMPLEMENTATION_COMPLETE` · `CLOUD_PASS` · `WINDOWS_LOCAL_PENDING`
