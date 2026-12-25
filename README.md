@@ -113,7 +113,7 @@ JOBN does not implement employer calling, SMS/WhatsApp, IVR, call recording, STT
 
 Solana is an **optional payment/licensing direction**, not a storage layer for career data and not required for JOBN's core workflow.
 
-The repository contains an Anchor `license-registry` scaffold, but production SOL/USDC checkout/licensing is **not claimed as complete**. Career profiles, resumes, evidence, applications, and voice data remain off-chain.
+JOBN includes a local `/licensing` workspace for a perpetual 1.x one-time license with offline Ed25519 verification, optional Lemon Squeezy/Paddle fiat checkout, and optional Solana USDC/SOL payment intents. Basic use remains free without a wallet. Live merchant sandbox and Solana devnet/mainnet receipt checks are **not claimed as complete**. The Anchor `license-registry` program remains the MISSION-01 scaffold. Career profiles, resumes, evidence, applications, and voice data remain off-chain. Optional cloud services stay BYOK / prepaid and are not unlimited.
 
 ## Run locally
 

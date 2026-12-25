@@ -92,6 +92,49 @@ class Settings(BaseSettings):
             "vonage_virtual_number",
         ),
     )
+    license_public_key: str | None = None
+    license_signing_key: SecretStr | None = None
+    license_price_usd: str | None = None
+    license_price_usdc: str | None = None
+    license_price_sol_lamports: str | None = None
+    lemon_squeezy_api_key: SecretStr | None = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "LEMON_SQUEEZY_API_KEY",
+            "JOBN_LEMON_SQUEEZY_API_KEY",
+            "lemon_squeezy_api_key",
+        ),
+    )
+    lemon_squeezy_webhook_secret: SecretStr | None = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "LEMON_SQUEEZY_WEBHOOK_SECRET",
+            "JOBN_LEMON_SQUEEZY_WEBHOOK_SECRET",
+            "lemon_squeezy_webhook_secret",
+        ),
+    )
+    lemon_squeezy_store_id: str | None = None
+    lemon_squeezy_variant_id: str | None = None
+    paddle_api_key: SecretStr | None = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "PADDLE_API_KEY",
+            "JOBN_PADDLE_API_KEY",
+            "paddle_api_key",
+        ),
+    )
+    paddle_webhook_secret: SecretStr | None = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "PADDLE_WEBHOOK_SECRET",
+            "JOBN_PADDLE_WEBHOOK_SECRET",
+            "paddle_webhook_secret",
+        ),
+    )
+    paddle_price_id: str | None = None
+    solana_rpc_url: str | None = None
+    solana_treasury_address: str | None = None
+    solana_usdc_mint: str | None = None
     data_dir: Path = Field(default_factory=default_data_dir)
 
     @field_validator("ollama_url")
@@ -126,6 +169,21 @@ class Settings(BaseSettings):
         "vonage_application_id",
         "vonage_private_key",
         "vonage_virtual_number",
+        "license_public_key",
+        "license_signing_key",
+        "license_price_usd",
+        "license_price_usdc",
+        "license_price_sol_lamports",
+        "lemon_squeezy_api_key",
+        "lemon_squeezy_webhook_secret",
+        "lemon_squeezy_store_id",
+        "lemon_squeezy_variant_id",
+        "paddle_api_key",
+        "paddle_webhook_secret",
+        "paddle_price_id",
+        "solana_rpc_url",
+        "solana_treasury_address",
+        "solana_usdc_mint",
         mode="before",
     )
     @classmethod

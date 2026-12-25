@@ -125,3 +125,13 @@ test("communications page renders email as text and never uses dangerouslySetInn
   assert.equal(helper.includes("dangerouslySetInnerHTML"), false);
   assert.equal(communicationsPage.includes("formatEmailText"), true);
 });
+
+test("licensing page never uses dangerouslySetInnerHTML", () => {
+  const licensingPage = fs.readFileSync(
+    path.resolve(__dirname, "../licensing/page.tsx"),
+    "utf8",
+  );
+  assert.equal(licensingPage.includes("dangerouslySetInnerHTML"), false);
+  assert.equal(licensingPage.includes("Free Local"), true);
+  assert.equal(licensingPage.includes("BYOK"), true);
+});

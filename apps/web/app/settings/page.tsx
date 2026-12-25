@@ -261,7 +261,8 @@ export default function SettingsPage() {
           </h1>
           <p className="lede">
             Controla el cifrado, el bloqueo, las copias de seguridad y el borrado de datos
-            sin enviar nada a la nube.
+            sin enviar nada a la nube. La licencia de pago único se gestiona en{" "}
+            <Link href="/licensing">Licencia</Link>.
           </p>
         </header>
 
@@ -274,6 +275,18 @@ export default function SettingsPage() {
           </div>
         ) : null}
         {busy ? <progress aria-label="Procesando ajustes locales" /> : null}
+
+        <section className="panel" aria-labelledby="licensing-settings-title">
+          <h2 id="licensing-settings-title">Licencia y pagos</h2>
+          <p>
+            El uso básico de JOBN es gratuito y no requiere wallet. La licencia Personal
+            1.x es un pago único con verificación offline. Los servicios cloud opcionales
+            son BYOK o créditos prepago, separados de esa licencia.
+          </p>
+          <p>
+            <Link href="/licensing">Abrir el espacio de licencia</Link>
+          </p>
+        </section>
 
         <section className="panel" aria-labelledby="encryption-status-title">
           <h2 id="encryption-status-title">Estado del cifrado</h2>
