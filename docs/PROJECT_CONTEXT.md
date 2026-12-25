@@ -7,7 +7,7 @@
 - Last updated: 2026-12-25
 - Current mission: MISSION-13 — Global Job Discovery — `IMPLEMENTATION_COMPLETE · CLOUD_PASS · WINDOWS_LOCAL_PENDING` on `cursor/m13-global-job-discovery-7fd5` (PR against `develop`; M12 squash-merged into `develop` at `745f1ff`; `main` untouched)
 - Current branch: `cursor/m13-global-job-discovery-7fd5`
-- Current implementation commit: pending mission commit
+- Current implementation commit: `84d8734a3eab99955e7f88c7b3eeec850ca0e6dd`
 - Context version: 24
 - Previous context version: 23
 - Last updated by: Grok
