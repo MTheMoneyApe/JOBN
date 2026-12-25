@@ -83,6 +83,8 @@ function provenanceStateLabel(state: string): string {
       return "Superteam verificado";
     case "firecrawl_web_discovered":
       return "Descubierta en la web";
+    case "browser_user_captured":
+      return "Capturada en el navegador";
     default:
       return state.replaceAll("_", " ");
   }

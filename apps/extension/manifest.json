@@ -1,0 +1,19 @@
+{
+  "manifest_version": 3,
+  "name": "JOBN — captura y asistencia HITL",
+  "version": "0.12.0",
+  "description": "Captura ofertas y asiste formularios solo cuando tú lo pides. JOBN nunca envía candidaturas.",
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "JOBN"
+  },
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "permissions": ["activeTab", "scripting", "storage"],
+  "host_permissions": ["http://127.0.0.1/*", "http://localhost/*"],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'self'"
+  }
+}

@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'"
+    />
+    <title>JOBN</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <header>
+      <h1>JOBN</h1>
+      <p class="tagline">Tú revisas. Tú decides. JOBN no envía candidaturas.</p>
+    </header>
+
+    <section aria-labelledby="status-title">
+      <h2 id="status-title">Conexión local</h2>
+      <p id="status-line" role="status">Comprobando API en loopback…</p>
+      <label for="api-base">URL loopback</label>
+      <input id="api-base" type="url" spellcheck="false" autocomplete="off" />
+      <label for="session-token">Token de sesión (solo escritorio, no se guarda en disco)</label>
+      <input id="session-token" type="password" autocomplete="off" />
+      <div class="row">
+        <button id="save-connection" type="button">Guardar conexión</button>
+        <button id="refresh-status" type="button">Reintentar</button>
+      </div>
+    </section>
+
+    <nav class="tabs" aria-label="Acciones">
+      <button id="tab-capture" type="button" aria-pressed="true">Capturar oferta</button>
+      <button id="tab-assist" type="button" aria-pressed="false">Asistir formulario</button>
+    </nav>
+
+    <section id="panel-capture" aria-labelledby="capture-title">
+      <h2 id="capture-title">Captura HITL</h2>
+      <p>Solo se lee la pestaña activa cuando pulsas el botón. Revisa y edita antes de guardar.</p>
+      <button id="extract-job" type="button">Leer oferta de esta página</button>
+      <form id="capture-form" hidden>
+        <label for="job-title">Título</label>
+        <input id="job-title" maxlength="300" required />
+        <label for="job-company">Empresa</label>
+        <input id="job-company" maxlength="200" required />
+        <label for="job-location">Ubicación</label>
+        <input id="job-location" maxlength="200" />
+        <label for="job-url">URL</label>
+        <input id="job-url" maxlength="2000" required />
+        <label for="job-description">Descripción</label>
+        <textarea id="job-description" rows="8" maxlength="50000"></textarea>
+        <button id="save-job" type="submit">Guardar en JOBN</button>
+      </form>
+    </section>
+
+    <section id="panel-assist" hidden aria-labelledby="assist-title">
+      <h2 id="assist-title">Asistencia de formulario</h2>
+      <p>
+        JOBN nunca pulsa Enviar ni Apply. Las preguntas sensibles (visado, salario, legales) quedan
+        solo manuales.
+      </p>
+      <label for="application-select">Paquete aprobado</label>
+      <select id="application-select"></select>
+      <button id="inspect-form" type="button">Inspeccionar campos visibles</button>
+      <div id="assist-fields"></div>
+    </section>
+
+    <p id="feedback" role="status"></p>
+    <script type="module" src="popup.js"></script>
+  </body>
+</html>

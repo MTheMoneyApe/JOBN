@@ -125,6 +125,14 @@ UV_CACHE_DIR=/tmp/jobn-uv-cache ./scripts/start.sh
 
 Open `http://127.0.0.1:3000`. The local FastAPI health endpoint runs on `127.0.0.1:8000`. [Ollama](#ollama-opcional) is optional.
 
+### Browser extension (HITL)
+
+```bash
+pnpm --filter jobn-extension build
+```
+
+Load `apps/extension/dist` as an unpacked extension in Chrome, Brave, or Edge. The extension talks only to the loopback JOBN API, captures a job only after you click and review, and never submits applications.
+
 ## Requisitos
 
 - Node.js 22+, pnpm 10+

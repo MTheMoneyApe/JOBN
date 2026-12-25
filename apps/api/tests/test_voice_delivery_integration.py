@@ -287,7 +287,7 @@ def _iter_all_api_routes(routes: list[Any]) -> list[APIRoute]:
 def test_main_app_registers_voice_delivery_routes_once_and_preserves_openapi_and_security():
     schema = main.app.openapi()
     paths = schema["paths"]
-    assert len(paths) == 70  # 38 M01-M05 + 16 M06 + 3 M07A + 2 M07B + 5 M10 + 5 M11
+    assert len(paths) == 73  # previous 70 + 3 M12 browser-extension routes
     for path, expected_methods in EXPECTED_DELIVERY_PATHS.items():
         assert path in paths
         assert set(paths[path].keys()) == expected_methods

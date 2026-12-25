@@ -73,6 +73,12 @@ jobs:
           JOBN_DESKTOP_EXPORT: "1"
         run: pnpm --filter web build
 
+      - name: Build and test browser extension
+        run: |
+          pnpm --filter jobn-extension typecheck
+          pnpm --filter jobn-extension build
+          pnpm --filter jobn-extension test
+
       - name: Verify static export routes and audit bundle for secrets/storage
         run: |
           for f in index.html jobs/index.html matches/index.html documents/index.html applications/index.html settings/index.html; do
