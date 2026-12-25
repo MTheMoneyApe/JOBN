@@ -3,6 +3,7 @@
 - **Mission:** `M14` — Advanced Semantic Matching
 - **Date:** `2026-12-25`
 - **Branch:** `cursor/m14-advanced-semantic-matching-d38d` (branched from `develop`)
+- **Implementation commit:** `e1a8ac04a6cb1c8fa1b52f79706c1323702e8895`
 - **Base Integration Branch:** `develop`
 - **Protected `main`:** Untouched
 - **Verdict:** `IMPLEMENTATION_COMPLETE` · `CLOUD_PASS` · `WINDOWS_LOCAL_PENDING`
