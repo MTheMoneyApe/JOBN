@@ -3,6 +3,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 from .job_adapters import canonical_url
+from .job_capture import JobCaptureRequest, build_captured_job
 from .job_models import (
     JobResponse,
     JobSourceCreate,
@@ -241,6 +242,52 @@ class JobRepository:
                 (timestamp, timestamp, timestamp, source_id),
             )
         return counts
+
+    def capture_browser_job(
+        self, request: JobCaptureRequest
+    ) -> tuple[JobResponse, bool, bool]:
+        """Insert or refresh a user-reviewed browser capture. Never fetches remote pages."""
+        item = build_captured_job(request)
+        timestamp = now()
+        url = canonical_url(item.application_url) or canonical_url(item.public_job_url)
+        with self.storage.transaction() as connection:
+            candidate = None
+            if url:
+                row = connection.execute(
+                    "SELECT id FROM jobs WHERE application_url=? OR public_job_url=? LIMIT 1",
+                    (url, url),
+                ).fetchone()
+                if row:
+                    candidate = row["id"]
+            if candidate:
+                connection.execute(
+                    "UPDATE jobs SET title=?,company=?,description=?,location=?,country=?,workplace_type=?,employment_type=?,department=?,compensation_min=?,compensation_max=?,currency=?,compensation_text=?,public_job_url=?,application_url=?,published_at=?,source_updated_at=?,deadline=?,last_seen=?,last_verified=?,status='open',content_hash=?,provenance_state=?,deduplication_reason=?,updated_at=? WHERE id=?",
+                    self._update_job_values(item, timestamp, "exact_canonical_url")
+                    + (candidate,),
+                )
+                job_id = candidate
+                created = False
+                deduplicated = True
+            else:
+                job_id = str(uuid.uuid4())
+                connection.execute(
+                    "INSERT INTO jobs(id,title,company,description,location,country,workplace_type,employment_type,department,compensation_min,compensation_max,currency,compensation_text,public_job_url,application_url,published_at,source_updated_at,deadline,first_seen,last_seen,last_verified,status,content_hash,provenance_state,deduplication_reason,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'open',?,?,?,?,?)",
+                    (job_id,)
+                    + self._insert_job_values(item, timestamp)
+                    + (
+                        timestamp,
+                        timestamp,
+                        timestamp,
+                        item.payload_hash,
+                        item.provenance_state,
+                        None,
+                        timestamp,
+                        timestamp,
+                    ),
+                )
+                created = True
+                deduplicated = False
+        return self.get_job(job_id), created, deduplicated
 
     def list_jobs(
         self,

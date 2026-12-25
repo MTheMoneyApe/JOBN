@@ -95,6 +95,17 @@ def test_desktop_mode_rejects_untrusted_origin_and_dns_rebinding_host(tmp_path):
             client.get("/health", headers={"Origin": "http://127.0.0.1:3000"}).status_code == 403
         )
 
+        extension_origin = "chrome-extension://abcdefghijklmnopabcdefghijklmnop"
+        extension_ok = client.get(
+            "/api/v1/storage/status",
+            headers={
+                "Origin": extension_origin,
+                "X-JOBN-Session": VALID_DESKTOP_TOKEN,
+            },
+        )
+        assert extension_ok.status_code == 200
+        assert extension_ok.headers.get("access-control-allow-origin") == extension_origin
+
         # Allowed Tauri WebView origin succeeds and receives CORS header
         for tauri_origin in (
             "http://tauri.localhost",

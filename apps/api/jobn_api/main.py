@@ -1,3 +1,4 @@
+import re
 import secrets
 from collections.abc import Callable
 from contextlib import asynccontextmanager
@@ -32,6 +33,8 @@ from .document_router import create_document_router
 from .document_service import DocumentService
 from .elevenlabs_client import ElevenLabsClient, ElevenLabsConfigurationError
 from .embedding_client import LocalEmbeddingClient
+from .extension_router import create_extension_router
+from .extension_service import ExtensionAssistService
 from .extraction import (
     ExtractionError,
     build_profile_draft,
@@ -76,6 +79,8 @@ DESKTOP_TAURI_ORIGINS = (
     "https://tauri.localhost",
     "tauri://localhost",
 )
+# Chrome/Brave/Edge unpacked or packed extension IDs are 32 chars in [a-p].
+BROWSER_EXTENSION_ORIGIN_REGEX = r"^chrome-extension://[a-p]{32}$"
 MIN_DESKTOP_TOKEN_LENGTH = 32
 
 
@@ -142,6 +147,10 @@ class ResumeUploadLimitMiddleware:
         await response(scope, receive, send)
 
 
+def is_browser_extension_origin(origin: str) -> bool:
+    return bool(re.fullmatch(r"chrome-extension://[a-p]{32}", origin.rstrip("/")))
+
+
 class DesktopOriginMiddleware:
     def __init__(self, app: ASGIApp, allowed_origins: list[str]):
         self.app = app
@@ -152,7 +161,9 @@ class DesktopOriginMiddleware:
             for header_name, header_value in scope.get("headers", []):
                 if header_name.lower() == b"origin":
                     origin = header_value.decode("latin-1").strip().rstrip("/")
-                    if origin not in self.allowed_origins:
+                    if origin not in self.allowed_origins and not is_browser_extension_origin(
+                        origin
+                    ):
                         response = JSONResponse(
                             status_code=status.HTTP_403_FORBIDDEN,
                             content={
@@ -380,6 +391,16 @@ def create_app(
     def get_job_repository() -> JobRepository:
         return job_repository if use_module_globals else local_job_repository
 
+    def get_application_service() -> ApplicationService:
+        return application_service if use_module_globals else local_application_service
+
+    def get_extension_assist() -> ExtensionAssistService:
+        return ExtensionAssistService(
+            get_application_service(),
+            get_job_repository(),
+            get_repository(),
+        )
+
     def get_discovery() -> DiscoveryService:
         return discovery if use_module_globals else local_discovery
 
@@ -423,6 +444,7 @@ def create_app(
     fastapi_app.add_middleware(
         CORSMiddleware,
         allow_origins=cors_origins,
+        allow_origin_regex=BROWSER_EXTENSION_ORIGIN_REGEX,
         allow_credentials=False,
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
         allow_headers=["Content-Type", "X-JOBN-Session", "X-JOBN-Confirm"],
@@ -455,6 +477,11 @@ def create_app(
     fastapi_app.include_router(create_matching_router(local_matching_service, require_storage))
     fastapi_app.include_router(create_document_router(local_document_service, require_storage))
     fastapi_app.include_router(create_application_router(local_application_service, require_storage))
+    fastapi_app.include_router(
+        create_extension_router(
+            get_job_repository, get_extension_assist, require_storage
+        )
+    )
     fastapi_app.include_router(create_voice_router(local_voice_briefing_service, require_storage))
     fastapi_app.include_router(
         create_voice_delivery_router(local_voice_delivery_service, require_storage)

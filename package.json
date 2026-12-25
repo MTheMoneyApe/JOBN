@@ -1,1 +1,1 @@
-{"name":"jobn","private":true,"packageManager":"pnpm@11.25.0","scripts":{"build":"pnpm --filter web build","lint":"pnpm --filter web lint","typecheck":"pnpm --filter web typecheck"}}
+{"name":"jobn","private":true,"packageManager":"pnpm@11.25.0","scripts":{"build":"pnpm --filter web build","lint":"pnpm --filter web lint","typecheck":"pnpm --filter web typecheck","extension:build":"pnpm --filter jobn-extension build","extension:test":"pnpm --filter jobn-extension test"}}
