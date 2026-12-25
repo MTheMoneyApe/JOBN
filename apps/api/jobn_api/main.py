@@ -12,6 +12,7 @@ from fastapi import (
     Header,
     HTTPException,
     Query,
+    Request,
     Response,
     UploadFile,
     status,
@@ -19,11 +20,13 @@ from fastapi import (
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict, SecretStr
 from starlette.formparsers import MultiPartParser
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from .application_router import create_application_router
 from .application_service import ApplicationService
+from .backup import MAX_BACKUP_BYTES
 from .config import Settings, settings
 from .document_router import create_document_router
 from .document_service import DocumentService
@@ -61,6 +64,7 @@ from .ollama_runtime_router import create_ollama_runtime_router
 from .repository import DuplicateResumeError, NotFoundError, Repository
 from .resume_parser import ResumeValidationError, parse_resume
 from .storage import EncryptedStorage, StorageLockedError
+from .storage_router import create_storage_router, map_unlock_error
 from .voice_briefing_service import VoiceBriefingService
 from .voice_delivery_router import create_voice_delivery_router
 from .voice_delivery_service import VoiceDeliveryService
@@ -387,7 +391,8 @@ def create_app(
     @asynccontextmanager
     async def app_lifespan(_app: FastAPI):
         active_storage = get_storage()
-        active_storage.unlock()
+        if active_storage.can_autounlock:
+            active_storage.unlock()
         if on_ready is not None:
             on_ready()
         try:
@@ -396,7 +401,7 @@ def create_app(
             active_storage.lock()
 
     upload_body_limit = effective_settings.max_resume_bytes + 64 * 1024
-    MultiPartParser.spool_max_size = upload_body_limit
+    MultiPartParser.spool_max_size = max(upload_body_limit, MAX_BACKUP_BYTES + 64 * 1024)
 
     fastapi_app = FastAPI(
         title="JOBN API",
@@ -455,6 +460,9 @@ def create_app(
         create_voice_delivery_router(local_voice_delivery_service, require_storage)
     )
     fastapi_app.include_router(create_ollama_runtime_router(local_ollama_runtime, require_session))
+    fastapi_app.include_router(
+        create_storage_router(get_storage, require_session, require_storage)
+    )
 
     @fastapi_app.exception_handler(NotFoundError)
     async def not_found_handler(_request, exception: NotFoundError):
@@ -495,8 +503,7 @@ def create_app(
         return {
             "backend": "ok",
             "storage": {
-                "encrypted": True,
-                "unlocked": active_storage.unlocked,
+                **active_storage.security_status(),
                 "vector_backend": "encrypted_blob_numpy",
             },
             "ollama": {"available": available, "models": models, "sequential": True},
@@ -509,19 +516,44 @@ def create_app(
             "blockers": blockers,
         }
 
+    class StorageUnlockRequest(BaseModel):
+        model_config = ConfigDict(extra="forbid")
+        passphrase: SecretStr | None = None
+
     @fastapi_app.get("/api/v1/storage/status")
     def storage_status(_: Annotated[None, Depends(require_session)]):
-        return {"encrypted": True, "unlocked": get_storage().unlocked}
+        return get_storage().security_status()
 
     @fastapi_app.post("/api/v1/storage/lock")
     def lock_storage(_: Annotated[None, Depends(require_session)]):
         get_storage().lock()
-        return {"encrypted": True, "unlocked": False}
+        return get_storage().security_status()
 
     @fastapi_app.post("/api/v1/storage/unlock")
-    def unlock_storage(_: Annotated[None, Depends(require_session)]):
-        get_storage().unlock()
-        return {"encrypted": True, "unlocked": True}
+    async def unlock_storage(
+        request: Request,
+        _: Annotated[None, Depends(require_session)],
+    ):
+        passphrase = None
+        content_type = request.headers.get("content-type", "")
+        if "application/json" in content_type:
+            raw = await request.body()
+            if raw:
+                payload = StorageUnlockRequest.model_validate_json(raw)
+                if payload.passphrase is not None:
+                    passphrase = payload.passphrase.get_secret_value()
+        try:
+            get_storage().unlock(passphrase)
+        except Exception as exc:
+            mapped = map_unlock_error(exc)
+            if mapped is None:
+                raise
+            status_code, code, message = mapped
+            return JSONResponse(
+                status_code=status_code,
+                content={"error": {"code": code, "message": message}},
+            )
+        return get_storage().security_status()
 
     @fastapi_app.get("/api/v1/profiles")
     def list_profiles(_: Secured):

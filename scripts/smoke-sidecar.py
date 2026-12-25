@@ -209,7 +209,12 @@ def run_smoke(cmd: list[str]) -> None:
                 f"{base1}/api/v1/storage/status",
                 headers={"X-JOBN-Session": token_1},
             )
-            if status_code != 200 or body != {"encrypted": True, "unlocked": True}:
+            if (
+                status_code != 200
+                or not isinstance(body, dict)
+                or body.get("encrypted") is not True
+                or body.get("unlocked") is not True
+            ):
                 raise RuntimeError(f"Unexpected authed storage/status: {status_code} {body}")
 
             status_code, created = http_request(

@@ -3,7 +3,14 @@
 import Link from "next/link";
 
 type MainNavProps = {
-  current?: "dashboard" | "jobs" | "matches" | "documents" | "applications" | "profile";
+  current?:
+    | "dashboard"
+    | "jobs"
+    | "matches"
+    | "documents"
+    | "applications"
+    | "profile"
+    | "settings";
 };
 
 const items = [
@@ -13,6 +20,7 @@ const items = [
   { key: "documents", href: "/documents", label: "Documentos" },
   { key: "applications", href: "/applications", label: "Candidaturas" },
   { key: "profile", href: "/#profile", label: "Perfil" },
+  { key: "settings", href: "/settings", label: "Ajustes" },
 ] as const;
 
 export function MainNav({ current }: MainNavProps) {
