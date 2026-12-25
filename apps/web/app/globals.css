@@ -113,6 +113,7 @@ blockquote { margin-inline: 0; border-inline-start: 2px solid #648087; color: va
 .wizard-actions { justify-content: space-between; border-block-start: 1px solid #29383e; padding-block-start: 1.25rem; }
 .empty { border: 1px dashed #46595f; border-radius: 0.75rem; color: var(--muted); padding: 1rem; }
 .visually-hidden { position: absolute; clip-path: inset(50%); overflow: hidden; inline-size: 1px; block-size: 1px; margin: -1px; padding: 0; border: 0; white-space: nowrap; }
+.settings-shell .panel form { margin-block: 1.5rem; border: 1px solid var(--line); border-radius: 1rem; background: rgb(17 28 32 / 0.86); padding: clamp(1rem, 3vw, 2rem); }
 .jobs-shell { max-inline-size: 90rem; margin-inline: auto; padding: clamp(1.5rem, 4vw, 4rem); }
 .jobs-intro { display: grid; justify-items: start; gap: 1rem; margin-block-end: 2rem; }
 .jobs-intro h1 { max-inline-size: 16ch; }

@@ -63,7 +63,11 @@ def test_desktop_mode_disables_session_endpoint_and_enforces_token(tmp_path):
             headers={"X-JOBN-Session": VALID_DESKTOP_TOKEN},
         )
         assert ok.status_code == 200
-        assert ok.json() == {"encrypted": True, "unlocked": True}
+        payload = ok.json()
+        assert payload["encrypted"] is True
+        assert payload["unlocked"] is True
+        assert payload["mode"] == "auto_key"
+        assert payload["passphrase_configured"] is False
 
 
 def test_desktop_mode_rejects_untrusted_origin_and_dns_rebinding_host(tmp_path):
@@ -245,7 +249,11 @@ def test_sidecar_dynamic_port_ready_event_and_stdin_eof_shutdown(tmp_path):
                 headers={"X-JOBN-Session": VALID_DESKTOP_TOKEN},
             )
             assert authed.status_code == 200
-            assert authed.json() == {"encrypted": True, "unlocked": True}
+            payload = authed.json()
+            assert payload["encrypted"] is True
+            assert payload["unlocked"] is True
+            assert payload["mode"] == "auto_key"
+            assert payload["passphrase_configured"] is False
 
         # Closing stdin triggers clean shutdown
         proc.stdin.close()

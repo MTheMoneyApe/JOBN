@@ -5,6 +5,7 @@ import { FormEvent, useEffect, useRef, useState } from "react";
 
 import { LocalAiPanel } from "./_components/local-ai-panel";
 import { MainNav } from "./_components/main-nav";
+import { StorageUnlockPanel } from "./_components/storage-unlock-panel";
 import { bootstrapLocalSession, localFetch } from "./_lib/local-api";
 
 const onboardingSteps = ["Currículum", "Revisar perfil", "Qué buscas"];
@@ -78,7 +79,12 @@ type Preferences = {
 };
 
 type SystemStatus = {
-  storage: { encrypted: boolean; unlocked: boolean };
+  storage: {
+    encrypted: boolean;
+    unlocked: boolean;
+    mode?: string;
+    passphrase_configured?: boolean;
+  };
   ollama: { available: boolean; models: string[] };
   hardware: { ram_available_gib: number; ram_total_gib: number };
   ready: boolean;
@@ -272,7 +278,12 @@ export default function Home() {
       } catch {
         /* HTTP status remains explicit. */
       }
-      throw new Error(`${messageFrom(payload)} (HTTP ${response.status})`);
+      const raw = messageFrom(payload);
+      const localized =
+        response.status === 401 && /passphrase/i.test(raw)
+          ? "Frase de acceso incorrecta o ausente."
+          : raw;
+      throw new Error(`${localized} (HTTP ${response.status})`);
     }
     if (response.status === 204) return undefined as T;
     return response.json() as Promise<T>;
@@ -612,12 +623,18 @@ export default function Home() {
     });
   }
 
-  async function toggleStorage() {
+  async function toggleStorage(passphrase?: string) {
     const isUnlocked = system?.storage.unlocked ?? false;
     await run(async () => {
       const state = await request<{ unlocked: boolean }>(
         `/api/v1/storage/${isUnlocked ? "lock" : "unlock"}`,
-        { method: "POST" },
+        {
+          method: "POST",
+          body:
+            !isUnlocked && passphrase
+              ? JSON.stringify({ passphrase })
+              : undefined,
+        },
       );
       if (!state.unlocked) {
         setSystem((current) =>
@@ -764,9 +781,11 @@ export default function Home() {
                     </dd>
                   </div>
                 </dl>
-                <button type="button" onClick={() => void toggleStorage()} disabled={busy}>
-                  {system.storage.unlocked ? "Bloquear datos locales" : "Desbloquear datos locales"}
-                </button>
+                {system.storage.unlocked ? (
+                  <button type="button" onClick={() => void toggleStorage()} disabled={busy}>
+                    Bloquear datos locales
+                  </button>
+                ) : null}
                 {token ? <LocalAiPanel sessionToken={token} /> : null}
               </>
             )}
@@ -796,14 +815,19 @@ export default function Home() {
           )}
 
           {storageLocked && (
-            <section className="panel">
-              <p className="step-kicker">Espacio local protegido</p>
-              <h2>Desbloquea tus datos para continuar</h2>
-              <p>JOBN no puede leer tu perfil ni tus documentos mientras el almacenamiento está bloqueado.</p>
-              <button className="primary" type="button" onClick={() => void toggleStorage()} disabled={busy}>
-                Desbloquear datos locales
-              </button>
-            </section>
+            <StorageUnlockPanel
+              status={{
+                encrypted: true,
+                unlocked: false,
+                mode: system?.storage.mode ?? "auto_key",
+                passphrase_configured: Boolean(system?.storage.passphrase_configured),
+              }}
+              busy={busy}
+              error={error}
+              onUnlock={async (passphrase) => {
+                await toggleStorage(passphrase);
+              }}
+            />
           )}
 
           {system && !storageLocked && setupActive && (

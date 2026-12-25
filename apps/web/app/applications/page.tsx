@@ -5,7 +5,12 @@ import { FormEvent, useEffect, useState } from "react";
 
 import { VoiceBriefingPanel } from "../_components/voice-briefing-panel";
 import { MainNav } from "../_components/main-nav";
+import {
+  StorageUnlockPanel,
+  type StorageSecurityStatus,
+} from "../_components/storage-unlock-panel";
 import { bootstrapLocalSession, localFetch } from "../_lib/local-api";
+import { fetchStorageStatus, unlockStorage } from "../_lib/storage-security";
 
 type Profile = { id: string; name: string };
 type Job = {
@@ -537,6 +542,8 @@ export default function ApplicationsPage() {
   const [busy, setBusy] = useState(true);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
+  const [storageStatus, setStorageStatus] = useState<StorageSecurityStatus | null>(null);
+  const [unlockError, setUnlockError] = useState("");
 
   async function request<T>(path: string, init: RequestInit = {}, session = token): Promise<T> {
     const headers = new Headers(init.headers);
@@ -662,6 +669,9 @@ export default function ApplicationsPage() {
 
         const sessionToken = await bootstrapLocalSession();
         setToken(sessionToken);
+        const nextStatus = await fetchStorageStatus(sessionToken);
+        setStorageStatus(nextStatus);
+        if (!nextStatus.unlocked) return;
 
         const [loadedProfiles, loadedJobs] = await Promise.all([
           request<Profile[]>("/api/v1/profiles", {}, sessionToken),
@@ -1346,7 +1356,27 @@ export default function ApplicationsPage() {
           </div>
         )}
         {busy && <progress className="busy-progress" aria-label="Procesando candidatura local" />}
-
+        {storageStatus && !storageStatus.unlocked ? (
+          <StorageUnlockPanel
+            status={storageStatus}
+            busy={busy}
+            error={unlockError}
+            onUnlock={async (passphrase) => {
+              setBusy(true);
+              setUnlockError("");
+              try {
+                await unlockStorage(token, passphrase);
+                window.location.reload();
+              } catch (reason) {
+                setUnlockError(
+                  reason instanceof Error ? reason.message : "No se pudo desbloquear.",
+                );
+                setBusy(false);
+              }
+            }}
+          />
+        ) : (
+        <>
         <section className="jobs-tools" aria-labelledby="new-application-heading">
           <form onSubmit={handleCreateApplication}>
             <h2 id="new-application-heading">Nueva candidatura</h2>
@@ -2380,6 +2410,8 @@ export default function ApplicationsPage() {
               )}
             </section>
           </>
+        )}
+        </>
         )}
       </main>
     </>

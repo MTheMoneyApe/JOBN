@@ -15,5 +15,6 @@ target/
 *.tsbuildinfo
 apps/web/out/
 apps/desktop/src-tauri/target/
+apps/desktop/src-tauri/gen/
 apps/api/build/
 apps/api/dist/

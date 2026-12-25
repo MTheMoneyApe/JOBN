@@ -4,8 +4,13 @@ import { FormEvent, useEffect, useState } from "react";
 import Link from "next/link";
 
 import { MainNav } from "../_components/main-nav";
+import {
+  StorageUnlockPanel,
+  type StorageSecurityStatus,
+} from "../_components/storage-unlock-panel";
 import { formatJobDescription } from "../_lib/job-description";
 import { bootstrapLocalSession, localFetch } from "../_lib/local-api";
+import { fetchStorageStatus, unlockStorage } from "../_lib/storage-security";
 
 type Job = {
   id: string; title: string; company: string; description?: string | null;
@@ -92,6 +97,8 @@ export default function JobsPage() {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
+  const [storageStatus, setStorageStatus] = useState<StorageSecurityStatus | null>(null);
+  const [unlockError, setUnlockError] = useState("");
 
   async function request<T>(path: string, init: RequestInit = {}, session = token): Promise<T> {
     const headers = new Headers(init.headers);
@@ -119,7 +126,11 @@ export default function JobsPage() {
     void (async () => {
       try {
         const sessionToken = await bootstrapLocalSession();
-        setToken(sessionToken); await load(sessionToken);
+        setToken(sessionToken);
+        const nextStatus = await fetchStorageStatus(sessionToken);
+        setStorageStatus(nextStatus);
+        if (!nextStatus.unlocked) return;
+        await load(sessionToken);
       } catch (reason) { setError(reason instanceof Error ? reason.message : "Backend local no disponible."); }
     })();
     // Initial local session bootstrap only.
@@ -284,11 +295,29 @@ export default function JobsPage() {
     <a className="skip-link" href="#jobs-heading">Saltar a empleos</a>
     <header className="site-header"><Link className="brand" href="/"><span className="brand-mark" aria-hidden="true">J</span> JOBN</Link><MainNav current="jobs" /><div className="privacy-pill"><span aria-hidden="true">●</span> SQLCipher local</div></header>
     <main className="jobs-shell">
-      <header className="jobs-intro"><p className="eyebrow">Descubrimiento verificable</p><h1 id="jobs-heading" tabIndex={-1}>Encuentra empleos sin salir de JOBN.</h1><p className="lede">Añade fuentes públicas directas, sincronízalas y conserva cada resultado en tu almacenamiento cifrado local.</p><button className="primary" type="button" onClick={refreshSources} disabled={busy || directSources.filter((source) => source.enabled).length === 0}>Actualizar fuentes habilitadas</button></header>
+      <header className="jobs-intro"><p className="eyebrow">Descubrimiento verificable</p><h1 id="jobs-heading" tabIndex={-1}>Encuentra empleos sin salir de JOBN.</h1><p className="lede">Añade fuentes públicas directas, sincronízalas y conserva cada resultado en tu almacenamiento cifrado local.</p><button className="primary" type="button" onClick={refreshSources} disabled={busy || Boolean(storageStatus && !storageStatus.unlocked) || directSources.filter((source) => source.enabled).length === 0}>Actualizar fuentes habilitadas</button></header>
       <div className="announcer" role="status" aria-live="polite">{notice}</div>
       {error && <div className="error-banner" role="alert"><strong>Error de fuente.</strong> {error}</div>}
       {busy && <progress aria-label="Consultando fuentes" />}
-
+      {storageStatus && !storageStatus.unlocked ? (
+        <StorageUnlockPanel
+          status={storageStatus}
+          busy={busy}
+          error={unlockError}
+          onUnlock={async (passphrase) => {
+            setBusy(true);
+            setUnlockError("");
+            try {
+              await unlockStorage(token, passphrase);
+              window.location.reload();
+            } catch (reason) {
+              setUnlockError(reason instanceof Error ? reason.message : "No se pudo desbloquear.");
+              setBusy(false);
+            }
+          }}
+        />
+      ) : (
+      <>
       <section className="source-grid" aria-labelledby="sources-title">
         <h2 id="sources-title">Fuentes directas</h2>
         <p>
@@ -414,6 +443,8 @@ export default function JobsPage() {
           </aside>
         );
       })()}
+      </>
+      )}
     </main>
   </>;
 }

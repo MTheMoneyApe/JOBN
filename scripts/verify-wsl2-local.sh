@@ -502,7 +502,7 @@ else
   record_result "HTTP 200: /health" "FAIL" "HTTP ${health_code:-000}"
 fi
 
-for route in "/" "/jobs" "/matches" "/documents" "/applications"; do
+for route in "/" "/jobs" "/matches" "/documents" "/applications" "/settings"; do
   route_code="$(curl -sS -o /dev/null -w '%{http_code}' "http://$WEB_HOST:$WEB_PORT$route" 2>/dev/null || true)"
   if [[ "$route_code" == "200" ]]; then
     record_result "HTTP 200: $route" "PASS" "HTTP $route_code"
