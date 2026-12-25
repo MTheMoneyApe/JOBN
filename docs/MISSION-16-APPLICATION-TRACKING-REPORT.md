@@ -3,6 +3,7 @@
 - **Mission:** `M16` — Application Tracking
 - **Date:** `2026-12-25`
 - **Branch:** `cursor/m16-application-tracking-32c2` (branched from `develop`)
+- **Implementation commit:** `68c74865d2307167d814c2dc9ad09b97c6b02f05`
 - **Base Integration Branch:** `develop`
 - **Protected `main`:** Untouched
 - **Verdict:** `IMPLEMENTATION_COMPLETE` · `CLOUD_PASS` · `WINDOWS_LOCAL_PENDING`
