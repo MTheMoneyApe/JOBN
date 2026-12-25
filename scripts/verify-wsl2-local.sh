@@ -9,7 +9,7 @@ set -euo pipefail
 #   - Runs live Ollama tests sequentially (one by one) and verifies /api/ps unload after each.
 #   - Cleans up only the backend/frontend processes started by this script via trap.
 
-EXPECTED_BRANCH="feat/m08-self-serve-core-flow"
+EXPECTED_BRANCH="${EXPECTED_BRANCH:-develop}"
 OLLAMA_URL="${OLLAMA_URL:-http://127.0.0.1:11434}"
 API_HOST="127.0.0.1"
 API_PORT="8000"
@@ -31,6 +31,11 @@ Options:
   --dev                  Start frontend with 'pnpm --filter web dev' instead of build+start
   --repo-dir <path>      Override repository path (default: script parent, e.g. /mnt/c/Users/M/Projects/JOBN)
   -h, --help             Show this help message
+
+Environment:
+  EXPECTED_BRANCH        Git branch to verify (default: develop)
+  OLLAMA_URL             Loopback Ollama URL (default: http://127.0.0.1:11434)
+  JOBN_REPO_DIR          Repository path override
 EOF
 }
 
@@ -198,6 +203,18 @@ sys.exit(0 if isinstance(models, list) and len(models) == 0 else 1)
   fi
 }
 
+overall_exit_code() {
+  local has_fail="$1"
+  local has_blocked="$2"
+  if [[ "$has_fail" -eq 1 ]]; then
+    printf '%s' "1"
+  elif [[ "$has_blocked" -eq 1 ]]; then
+    printf '%s' "2"
+  else
+    printf '%s' "0"
+  fi
+}
+
 print_summary_and_checklist() {
   log ""
   log "================================================================================"
@@ -223,9 +240,8 @@ print_summary_and_checklist() {
   done
 
   log "--------------------------------------------------------------------------------"
-  OVERALL_EXIT=0
+  OVERALL_EXIT="$(overall_exit_code "$has_fail" "$has_blocked")"
   if [[ "$has_fail" -eq 1 ]]; then
-    OVERALL_EXIT=1
     log "OVERALL VERDICT: FAIL"
   elif [[ "$has_blocked" -eq 1 ]]; then
     log "OVERALL VERDICT: BLOCKED (see BLOCKED items above)"

@@ -5,11 +5,11 @@
 - Project: JOBN
 - Repository: MTheMoneyApe/JOBN
 - Last updated: 2026-12-25
-- Current mission: MISSION-20 — Windows Code Signing Pipeline, Tauri Auto-Updater & Safe Migration — `IMPLEMENTATION_COMPLETE · CLOUD_PASS · WINDOWS_LOCAL_PENDING` on `cursor/m20-windows-signing-updater-f53e` (PR against `develop`; M19 squash-merged into `develop` at `1e92984`; `main` untouched)
-- Current branch: `cursor/m20-windows-signing-updater-f53e`
-- Current implementation commit: `03f427f405b7f60c84cc13f2cd712b2d31cbb7de`
-- Context version: 31
-- Previous context version: 30
+- Current mission: MISSION-20.5 — Pre-Certification Polish — `IMPLEMENTATION_COMPLETE · CLOUD_PASS · WINDOWS_LOCAL_PENDING` on `cursor/m20-5-pre-cert-polish-129b` (PR against `develop`; M20 squash-merged into `develop` at `2c9cf86`; `main` untouched)
+- Current branch: `cursor/m20-5-pre-cert-polish-129b`
+- Current implementation commit: `42e85b95e51c87c7d1370bd15fc0bbee7878088c`
+- Context version: 32
+- Previous context version: 31
 - Last updated by: Grok
 - Model/agent: Grok 4.7
 
@@ -28,7 +28,8 @@ Local-first AI career agent for conventional employment, Web3 and freelance work
 - IMPLEMENTED: encrypted BLOB vector fallback with NumPy cosine similarity.
 - IMPLEMENTED: existing Rust/Anchor localnet workspace; M19 adds optional off-chain Solana USDC/SOL payment intents and mockable receipt verification. No Mainnet deployment.
 - IMPLEMENTED (MISSION-19 Payments & Licensing, squash-merged into `develop` at `1e92984`; `CLOUD_PASS`, `WINDOWS_LOCAL_PENDING`): Alembic `0012` encrypted `license_records`, `payment_intents`, and `payment_receipts`; offline Ed25519 license verification; Free Local without wallet; optional Lemon Squeezy/Paddle HMAC webhooks and checkout intents; optional Solana USDC/SOL intents with mockable receipt verifier; `/licensing` workspace. Live sandbox/devnet/mainnet and Windows 11 `/licensing` remain `PENDING_LOCAL_VERIFICATION`. Report: `docs/MISSION-19-PAYMENTS-LICENSING-REPORT.md`.
-- IMPLEMENTED (MISSION-20 Installer, Distribution & Updates on `cursor/m20-windows-signing-updater-f53e`, branched from `develop`; `CLOUD_PASS`, `WINDOWS_LOCAL_PENDING`): checksummed SQLCipher pre-upgrade snapshots, automatic rollback if Alembic migration fails, `GET /api/v1/system/update-readiness`, `POST /api/v1/system/pre-upgrade-backup`, Tauri v2 opt-in updater with signed `latest.json` verification, optional Windows Authenticode release workflow, and `/settings` Updates & Safe Migration card. PR/CI builds remain unsigned without paid secrets. Physical Windows 11 signed installer and live update/rollback remain `PENDING_LOCAL_VERIFICATION`. Report: `docs/MISSION-20-INSTALLER-DISTRIBUTION-UPDATES-REPORT.md`.
+- IMPLEMENTED (MISSION-20 Installer, Distribution & Updates, squash-merged into `develop` at `2c9cf86`; `CLOUD_PASS`, `WINDOWS_LOCAL_PENDING`): checksummed SQLCipher pre-upgrade snapshots, automatic rollback if Alembic migration fails, `GET /api/v1/system/update-readiness`, `POST /api/v1/system/pre-upgrade-backup`, Tauri v2 opt-in updater with signed `latest.json` verification, optional Windows Authenticode release workflow, and `/settings` Updates & Safe Migration card. PR/CI builds remain unsigned without paid secrets. Physical Windows 11 signed installer and live update/rollback remain `PENDING_LOCAL_VERIFICATION`. Report: `docs/MISSION-20-INSTALLER-DISTRIBUTION-UPDATES-REPORT.md`.
+- IMPLEMENTED (MISSION-20.5 Pre-Certification Polish on `cursor/m20-5-pre-cert-polish-129b`, branched from `develop` `2c9cf86`; `CLOUD_PASS`, `WINDOWS_LOCAL_PENDING`): `scripts/verify-wsl2-local.sh` defaults `EXPECTED_BRANCH` to `develop` and exits non-zero on `OVERALL VERDICT: BLOCKED`; packaged Desktop keeps Tauri `app_local_data_dir()` (`%LOCALAPPDATA%\com.jobn.desktop` on Windows) and exposes the resolved active `data_dir` in `/api/status`, Dashboard, and `/settings`; `/settings` adds an opt-in Browser Extension Pairing card with the live loopback URL and a masked session token revealed only on explicit click. Tokens stay in memory / `chrome.storage.session` and are never written to `localStorage` or `chrome.storage.local`. Report: `docs/MISSION-20.5-PRE-CERTIFICATION-POLISH-REPORT.md`.
 - IMPLEMENTED: encrypted M03 job repository, Greenhouse/Lever/Ashby/Superteam/Firecrawl adapters, bounded sync orchestration, authenticated discovery API and accessible Jobs workspace.
 - IMPLEMENTED: deterministic explainable M04 matching core, SQLCipher embedding/match persistence, loopback-only local-model clients, authenticated API routes and the `/matches` workspace.
 - IMPLEMENTED: encrypted M05 ATS document persistence (`0005`), deterministic evidence-backed resume & cover-letter generation/validation core, approval-gated in-memory UTF-8 TXT & single-column ATS-friendly DOCX export, optional loopback-only local Qwen (`qwen3:1.7b`) wording assistance sharing M04's `LOCAL_MODEL_LOCK` with automatic deterministic fallback, authenticated M05 FastAPI router registered in `main.py`, `/matches` document-preparation link, and `/documents` workspace. M15 extends this surface with local ATS PDF export, in-UI editing plus evidence revalidation, and confirmed deletion.
@@ -84,7 +85,8 @@ Local-first AI career agent for conventional employment, Web3 and freelance work
 - MISSION-17 — Personal AI Career Agent: squash-merged into `develop` at `8ee6774` (PR [#17](https://github.com/MTheMoneyApe/JOBN/pull/17)); `CLOUD_PASS`, `WINDOWS_LOCAL_PENDING`. Physical Windows 11 `/agent` chat/memory checks and live Ollama career-agent inference remain `PENDING_LOCAL_VERIFICATION`. Report: `docs/MISSION-17-PERSONAL-AI-CAREER-AGENT-REPORT.md`.
 - MISSION-18 — Email & Voice/Comms: squash-merged into `develop` at `510790e` (PR [#18](https://github.com/MTheMoneyApe/JOBN/pull/18)); `CLOUD_PASS`, `WINDOWS_LOCAL_PENDING`. Physical Windows 11 `/communications` checks plus live IMAP/SMTP/OAuth and live ElevenLabs/Vonage BYOK remain `PENDING_LOCAL_VERIFICATION`. Report: `docs/MISSION-18-EMAIL-VOICE-COMMS-REPORT.md`.
 - MISSION-19 — Payments & Licensing: squash-merged into `develop` at `1e92984` (PR [#19](https://github.com/MTheMoneyApe/JOBN/pull/19)); `CLOUD_PASS`, `WINDOWS_LOCAL_PENDING`. Physical Windows 11 `/licensing` checks plus live Lemon Squeezy/Paddle sandbox and Solana devnet/mainnet receipt checks remain `PENDING_LOCAL_VERIFICATION`. Report: `docs/MISSION-19-PAYMENTS-LICENSING-REPORT.md`.
-- MISSION-20 — Installer, Distribution & Updates: `IMPLEMENTATION_COMPLETE · CLOUD_PASS · WINDOWS_LOCAL_PENDING` on `cursor/m20-windows-signing-updater-f53e` (PR against `develop`; `main` untouched). Physical Windows 11 signed installer, SmartScreen, and live update/rollback checks remain `PENDING_LOCAL_VERIFICATION`. Report: `docs/MISSION-20-INSTALLER-DISTRIBUTION-UPDATES-REPORT.md`.
+- MISSION-20 — Installer, Distribution & Updates: squash-merged into `develop` at `2c9cf86` (PR [#20](https://github.com/MTheMoneyApe/JOBN/pull/20)); `CLOUD_PASS`, `WINDOWS_LOCAL_PENDING`. Physical Windows 11 signed installer, SmartScreen, and live update/rollback checks remain `PENDING_LOCAL_VERIFICATION`. Report: `docs/MISSION-20-INSTALLER-DISTRIBUTION-UPDATES-REPORT.md`.
+- MISSION-20.5 — Pre-Certification Polish: `IMPLEMENTATION_COMPLETE · CLOUD_PASS · WINDOWS_LOCAL_PENDING` on `cursor/m20-5-pre-cert-polish-129b` (PR against `develop`; `main` untouched). Physical Windows 11 confirmation of the Desktop `data_dir` path and unpacked-extension pairing remain `PENDING_LOCAL_VERIFICATION`. Report: `docs/MISSION-20.5-PRE-CERTIFICATION-POLISH-REPORT.md`.
 
 ## Working Components — PROTECTED
 
@@ -130,7 +132,7 @@ Local-first AI career agent for conventional employment, Web3 and freelance work
 
 - `GET /health` returns `{"status":"ok"}`.
 - `GET /api/session` returns an ephemeral local session token.
-- `GET /api/status` requires `X-JOBN-Session` and preserves the MISSION-01 system-status schema.
+- `GET /api/status` requires `X-JOBN-Session` and preserves the MISSION-01 system-status schema, plus the resolved active `data_dir` used by the running API.
 - Storage controls: `GET /api/v1/storage/status`, `POST /api/v1/storage/lock`, `POST /api/v1/storage/unlock` (optional JSON `passphrase` in passphrase mode). Status includes `mode`, `locked`, `passphrase_configured`, `kdf`, and `recovery: none`.
 - M11 security routes (session required; status/unlock/restore/wipe usable while locked): `POST /api/v1/storage/passphrase/setup` (`X-JOBN-Confirm: setup-passphrase`), `POST /api/v1/storage/passphrase/rotate` (`X-JOBN-Confirm: rotate-passphrase`), `POST /api/v1/storage/backup/export`, `POST /api/v1/storage/backup/restore` (`X-JOBN-Confirm: restore-backup`), `POST /api/v1/storage/wipe` (`X-JOBN-Confirm: wipe-local-data`).
 - Profiles: `/api/v1/profiles`, `/api/v1/profiles/{profile_id}`, and `/export` with POST/GET/PATCH/DELETE as documented by OpenAPI.
@@ -260,6 +262,8 @@ curl http://127.0.0.1:11434/api/ps
 | M19 `/licensing`, Lemon Squeezy/Paddle sandbox, and Solana devnet/mainnet receipts | PENDING_LOCAL_VERIFICATION | Cloud used mocked fiat HMAC/checkout and mocked Solana receipts; live merchant and Windows 11 checks remain pending |
 | M20 Safe migration, updater schema, and unsigned CI labeling (Cloud VM) | PASS (`CLOUD_PASS`) | Ruff PASS; `618 passed, 7 skipped, 2 warnings`; TypeScript/ESLint/XSS `13/13`/standalone `12/12`/static export `12/12` PASS; `cargo test` `6 passed` |
 | M20 Windows 11 signed installer, SmartScreen, and live update/rollback | PENDING_LOCAL_VERIFICATION | Cloud cannot install a signed Windows 11 build or complete a live updater cycle |
+| M20.5 Pre-Certification Polish (Cloud VM) | PASS (`CLOUD_PASS`) | Ruff PASS; `620 passed, 7 skipped, 2 warnings`; TypeScript/ESLint PASS; XSS/settings `18/18`; standalone `12/12`; static export `12/12`; extension `8/8`; `cargo test` `7 passed`; live `/settings` pairing and `data_dir` glance PASS on Cloud VM |
+| M20.5 Windows 11 Desktop `data_dir` glance and extension pairing | PENDING_LOCAL_VERIFICATION | Cloud cannot open packaged Tauri Desktop on Windows 11 or load the unpacked MV3 extension against an ephemeral sidecar port |
 
 ## Known Issues
 
@@ -277,7 +281,7 @@ curl http://127.0.0.1:11434/api/ps
 ## Pending Local Verification
 
 - Local WSL2 verification procedure on `/mnt/c/Users/M/Projects/JOBN`:
-  1. Run `./scripts/verify-wsl2-local.sh <FINAL_HEAD_SHA>` (verifies `feat/m08-self-serve-core-flow` clean tree, fast-forwards, checks exact HEAD, isolates `JOBN_DATA_DIR`, checks Ollama `qwen3:1.7b` & `nomic-embed-text`, runs the 4 `RUN_OLLAMA_INTEGRATION=1` tests sequentially, verifies `/api/ps` `models == []`, starts backend/frontend, checks 6/6 HTTP 200, and logs timings/RSS memory).
+  1. Run `./scripts/verify-wsl2-local.sh <FINAL_HEAD_SHA>` (defaults to `develop`, overridable with `EXPECTED_BRANCH`; verifies a clean tree, fast-forwards, checks exact HEAD, isolates `JOBN_DATA_DIR`, checks Ollama `qwen3:1.7b` & `nomic-embed-text`, runs the 4 `RUN_OLLAMA_INTEGRATION=1` tests sequentially, verifies `/api/ps` `models == []`, starts backend/frontend, checks HTTP 200, and logs timings/RSS memory). `OVERALL VERDICT: BLOCKED` exits non-zero.
   2. Manual browser E2E checklist against the isolated `JOBN_DATA_DIR` servers (`http://127.0.0.1:3000`):
      - Onboarding (`/`): upload synthetic CV, review/edit extracted facts, confirm only CV-backed data, save profile & preferences (no raw JSON).
      - Jobs (`/jobs`): add public Greenhouse/Lever/Ashby source, sync, verify real listings & official links.
@@ -293,12 +297,13 @@ curl http://127.0.0.1:11434/api/ps
 - On physical Windows 11, open `/licensing`, confirm Free Local without a wallet, activate/deactivate a signed test license, and confirm Lemon Squeezy/Paddle/Solana `not_configured` states.
 - With authorized credentials, run Lemon Squeezy/Paddle sandbox checkout/webhooks and Solana devnet receipt verification. Mainnet only with explicit authorization.
 - On physical Windows 11, load `apps/extension/dist` unpacked in Chrome, Edge, and Brave; capture a live job after preview/edit; assist an application form with per-field copy/confirm fill; confirm JOBN never clicks Submit/Apply; confirm stopped-API and locked-storage messages.
+- On physical Windows 11 packaged Desktop, open `/settings`, confirm the active data directory is `%LOCALAPPDATA%\com.jobn.desktop` (or the exact resolved `data_dir` shown), copy the loopback URL, reveal/copy the session token only after an explicit click, and pair the unpacked extension against the ephemeral sidecar port. Confirm WSL2 pairing still works with `http://127.0.0.1:8000` and `/api/session`.
 - Perform physical browser audio playback, phone reception, keyboard-only, mobile-device and screen-reader usability checks.
 - Combined External Verification (`PENDING_EXTERNAL_VERIFICATION`, deferred to final phase): execute opt-in live ElevenLabs TTS synthesis (`test_live_elevenlabs_tts_synthesis_opt_in`) and opt-in live Vonage outbound call (`test_live_vonage_voice_call_opt_in`) only with explicit user permission, real credentials, and a user-provided test phone number.
 
 ## Current Mission Boundary
 
-MISSION-19 is squash-merged into `develop` at `1e92984`. **MISSION-20 is `IMPLEMENTATION_COMPLETE · CLOUD_PASS · WINDOWS_LOCAL_PENDING` on `cursor/m20-windows-signing-updater-f53e` with a PR against `develop`**. Physical Windows 11 signed installer, SmartScreen, and live update/rollback checks, M19 `/licensing` and live payments, M18 `/communications`, M17 `/agent`, M16 `/applications`, M15 `/documents`, M14 `/matches`, M13 `/jobs`, M12 unpacked-extension checks, M11 passphrase/`.jobnbackup` checks, M10 Ollama pull/cancel, M08 WSL2 verification, and M09 native installation remain `VERIFICATION_PENDING`; ElevenLabs, Vonage, and Superteam remain `BLOCKED` / `PENDING_EXTERNAL_VERIFICATION`. `main` remains untouched.
+MISSION-20 is squash-merged into `develop` at `2c9cf86`. **MISSION-20.5 is `IMPLEMENTATION_COMPLETE · CLOUD_PASS · WINDOWS_LOCAL_PENDING` on `cursor/m20-5-pre-cert-polish-129b` with a PR against `develop`**. Physical Windows 11 Desktop `data_dir` confirmation, unpacked-extension pairing against the packaged sidecar, M20 signed installer and live update/rollback checks, M19 `/licensing` and live payments, M18 `/communications`, M17 `/agent`, M16 `/applications`, M15 `/documents`, M14 `/matches`, M13 `/jobs`, M12 unpacked-extension checks, M11 passphrase/`.jobnbackup` checks, M10 Ollama pull/cancel, M08 WSL2 verification, and M09 native installation remain `VERIFICATION_PENDING`; ElevenLabs, Vonage, and Superteam remain `BLOCKED` / `PENDING_EXTERNAL_VERIFICATION`. `main` remains untouched.
 
 ## Public Product Positioning
 
@@ -308,4 +313,4 @@ Solana is an optional payment/licensing direction only; career data remains off-
 
 ## Next Mission
 
-Proceed to **MISSION-21A — Final Product Certification** (per `docs/ROADMAP.md`) after M20 review/integration, while keeping M20 Windows 11 signed installer and live update/rollback checks, M19 `/licensing` and live payments, M18 `/communications`, M17 `/agent`, M16 `/applications`, M15 `/documents`, M14 `/matches`, M13 live RSS/Superteam/schedule checks, M12 unpacked-extension/live-portal checks, physical Windows 11 passphrase/`.jobnbackup` checks, M10 Ollama pull/cancel, and combined external/local verification tracked in `docs/VERIFICATION_DEBT.md`.
+Proceed to **MISSION-21A — Final Product Certification** (per `docs/ROADMAP.md`) after M20.5 review/integration, while keeping M20.5 Windows 11 Desktop `data_dir` and extension-pairing checks, M20 Windows 11 signed installer and live update/rollback checks, M19 `/licensing` and live payments, M18 `/communications`, M17 `/agent`, M16 `/applications`, M15 `/documents`, M14 `/matches`, M13 live RSS/Superteam/schedule checks, M12 unpacked-extension/live-portal checks, physical Windows 11 passphrase/`.jobnbackup` checks, M10 Ollama pull/cancel, and combined external/local verification tracked in `docs/VERIFICATION_DEBT.md`.

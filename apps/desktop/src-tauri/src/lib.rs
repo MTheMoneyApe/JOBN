@@ -167,6 +167,13 @@ fn spawn_sidecar(app: &AppHandle) -> (Result<BackendConnection, String>, Option<
         Err(err) => return (Err(err), None),
     };
 
+    // Packaged Desktop stores SQLCipher under Tauri's app_local_data_dir().
+    // With bundle identifier `com.jobn.desktop` this is:
+    //   Windows: %LOCALAPPDATA%\com.jobn.desktop
+    //   Linux:   $XDG_DATA_HOME/com.jobn.desktop (or ~/.local/share/com.jobn.desktop)
+    // The sidecar receives this exact path via JOBN_DATA_DIR. Do not relocate it:
+    // existing encrypted workspaces already live here. The frozen Python fallback
+    // `%LOCALAPPDATA%\JOBN` applies only when JOBN_DATA_DIR is unset.
     let data_dir = match app.path().app_local_data_dir() {
         Ok(dir) => dir,
         Err(err) => {
@@ -462,5 +469,17 @@ mod tests {
         };
         assert_eq!(resolved, resource_dir.join("jobn-api").join(expected_name));
         assert!(resolve_sidecar_executable(None).is_err());
+    }
+
+    #[test]
+    fn test_packaged_desktop_data_dir_uses_bundle_identifier() {
+        let conf = include_str!("../tauri.conf.json");
+        assert!(
+            conf.contains("\"identifier\": \"com.jobn.desktop\""),
+            "Tauri identifier must stay com.jobn.desktop so app_local_data_dir remains stable"
+        );
+        let source = include_str!("lib.rs");
+        assert!(source.contains("app.path().app_local_data_dir()"));
+        assert!(source.contains(".env(\"JOBN_DATA_DIR\", &data_dir)"));
     }
 }

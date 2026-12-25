@@ -87,6 +87,7 @@ type SystemStatus = {
   };
   ollama: { available: boolean; models: string[] };
   hardware: { ram_available_gib: number; ram_total_gib: number };
+  data_dir?: string;
   ready: boolean;
   blockers: string[];
 };
@@ -780,6 +781,14 @@ export default function Home() {
                       {system.ollama.available ? "Disponible" : "Opcional · no disponible"}
                     </dd>
                   </div>
+                  {system.data_dir ? (
+                    <div>
+                      <dt>Directorio de datos</dt>
+                      <dd>
+                        <code>{system.data_dir}</code>
+                      </dd>
+                    </div>
+                  ) : null}
                 </dl>
                 {system.storage.unlocked ? (
                   <button type="button" onClick={() => void toggleStorage()} disabled={busy}>

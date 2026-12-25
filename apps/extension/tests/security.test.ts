@@ -30,10 +30,34 @@ function readProductSources(): string {
 test("loopback URL validation rejects remote and credentialed hosts", () => {
   assert.equal(isLoopbackApiBase("http://127.0.0.1:8000"), true);
   assert.equal(isLoopbackApiBase("http://localhost:8765"), true);
+  assert.equal(isLoopbackApiBase("http://127.0.0.1:54321"), true);
   assert.equal(isLoopbackApiBase("https://127.0.0.1:8000"), false);
   assert.equal(isLoopbackApiBase("http://example.com:8000"), false);
   assert.equal(isLoopbackApiBase("http://user:pass@127.0.0.1:8000"), false);
   assert.throws(() => normalizeLoopbackApiBase("http://8.8.8.8:8000"));
+  assert.equal(normalizeLoopbackApiBase("http://127.0.0.1:54321/"), "http://127.0.0.1:54321");
+});
+
+test("popup accepts custom Desktop loopback URL and manual session token", () => {
+  const popupHtml = fs.readFileSync(path.join(root, "popup.html"), "utf8");
+  const popupTs = fs.readFileSync(path.join(root, "src/popup.ts"), "utf8");
+  const backgroundTs = fs.readFileSync(path.join(root, "src/background.ts"), "utf8");
+
+  assert.equal(popupHtml.includes('id="api-base"'), true);
+  assert.equal(popupHtml.includes('id="session-token"'), true);
+  assert.equal(popupHtml.includes("http://127.0.0.1:8000"), true);
+  assert.equal(popupHtml.includes("/api/session"), true);
+  assert.equal(popupHtml.includes("Ajustes"), true);
+
+  assert.equal(popupTs.includes("normalizeLoopbackApiBase"), true);
+  assert.equal(popupTs.includes("chrome.storage.session.set({ jobnSessionToken: token })"), true);
+  assert.equal(popupTs.includes("chrome.storage.local.set({ jobnLoopbackBase: base })"), true);
+  assert.equal(popupTs.includes("chrome.storage.local.set({ jobnSessionToken"), false);
+
+  assert.equal(backgroundTs.includes('fetch(`${base}/api/session`'), true);
+  assert.equal(backgroundTs.includes("chrome.storage.session.set({ [SESSION_KEY]: token })"), true);
+  assert.equal(backgroundTs.includes("chrome.storage.local.set({ [SESSION_KEY]"), false);
+  assert.equal(backgroundTs.includes("desktopTokenRequired"), true);
 });
 
 test("untrusted HTML is escaped and never left as markup", () => {
