@@ -3,6 +3,7 @@
 - **Mission:** `M18` — Email & Voice Integration
 - **Date:** `2026-12-25`
 - **Branch:** `cursor/m18-email-voice-comms-2312` (branched from `develop`)
+- **Implementation commit:** `7ff40d77d5c75aa810678dd78d0eafa902cc5b21`
 - **Base Integration Branch:** `develop`
 - **Protected `main`:** Untouched
 - **Verdict:** `IMPLEMENTATION_COMPLETE` · `CLOUD_PASS` · `WINDOWS_LOCAL_PENDING`
