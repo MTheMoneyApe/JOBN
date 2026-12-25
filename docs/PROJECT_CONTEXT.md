@@ -7,7 +7,7 @@
 - Last updated: 2026-12-25
 - Current mission: MISSION-20.5 — Pre-Certification Polish — `IMPLEMENTATION_COMPLETE · CLOUD_PASS · WINDOWS_LOCAL_PENDING` on `cursor/m20-5-pre-cert-polish-129b` (PR against `develop`; M20 squash-merged into `develop` at `2c9cf86`; `main` untouched)
 - Current branch: `cursor/m20-5-pre-cert-polish-129b`
-- Current implementation commit: pending
+- Current implementation commit: `42e85b95e51c87c7d1370bd15fc0bbee7878088c`
 - Context version: 32
 - Previous context version: 31
 - Last updated by: Grok

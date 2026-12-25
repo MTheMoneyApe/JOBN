@@ -3,6 +3,7 @@
 - **Mission:** `M20.5` — Pre-Certification Polish
 - **Date:** `2026-12-25`
 - **Branch:** `cursor/m20-5-pre-cert-polish-129b` (branched from `develop` `2c9cf86`)
+- **Implementation commit:** `42e85b95e51c87c7d1370bd15fc0bbee7878088c`
 - **Base Integration Branch:** `develop`
 - **Protected `main`:** Untouched
 - **Verdict:** `IMPLEMENTATION_COMPLETE` · `CLOUD_PASS` · `WINDOWS_LOCAL_PENDING`
