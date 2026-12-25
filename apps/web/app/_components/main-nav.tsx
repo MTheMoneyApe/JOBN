@@ -9,6 +9,7 @@ type MainNavProps = {
     | "matches"
     | "documents"
     | "applications"
+    | "agent"
     | "profile"
     | "settings";
 };
@@ -19,6 +20,7 @@ const items = [
   { key: "matches", href: "/matches", label: "Coincidencias" },
   { key: "documents", href: "/documents", label: "Documentos" },
   { key: "applications", href: "/applications", label: "Candidaturas" },
+  { key: "agent", href: "/agent", label: "Agente" },
   { key: "profile", href: "/#profile", label: "Perfil" },
   { key: "settings", href: "/settings", label: "Ajustes" },
 ] as const;

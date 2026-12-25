@@ -81,7 +81,7 @@ jobs:
 
       - name: Verify static export routes and audit bundle for secrets/storage
         run: |
-          for f in index.html jobs/index.html matches/index.html documents/index.html applications/index.html settings/index.html; do
+          for f in index.html jobs/index.html matches/index.html documents/index.html applications/index.html agent/index.html settings/index.html; do
             test -f "apps/web/out/$f" || { echo "Missing apps/web/out/$f"; exit 1; }
           done
           if grep -rnE 'JOBN_DESKTOP_TOKEN|ELEVENLABS_API_KEY|VONAGE_PRIVATE_KEY|localStorage|sessionStorage' apps/web/out/; then
