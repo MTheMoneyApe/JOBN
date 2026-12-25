@@ -3,10 +3,13 @@ import time
 
 import httpx
 
+from .local_ai_runtime import validate_loopback_ollama_url
+
 
 class OllamaClient:
     def __init__(self, base_url: str):
-        self.base_url, self.lock = base_url.rstrip("/"), asyncio.Lock()
+        self.base_url = validate_loopback_ollama_url(base_url)
+        self.lock = asyncio.Lock()
 
     async def models(self):
         async with httpx.AsyncClient(timeout=5) as client:

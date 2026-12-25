@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { FormEvent, useEffect, useRef, useState } from "react";
 
+import { LocalAiPanel } from "./_components/local-ai-panel";
 import { MainNav } from "./_components/main-nav";
 import { bootstrapLocalSession, localFetch } from "./_lib/local-api";
 
@@ -766,6 +767,7 @@ export default function Home() {
                 <button type="button" onClick={() => void toggleStorage()} disabled={busy}>
                   {system.storage.unlocked ? "Bloquear datos locales" : "Desbloquear datos locales"}
                 </button>
+                {token ? <LocalAiPanel sessionToken={token} /> : null}
               </>
             )}
           </section>
