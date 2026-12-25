@@ -114,3 +114,14 @@ test("jobs/page.tsx and job-description.ts never use dangerouslySetInnerHTML", (
   assert.equal(helper.includes("dangerouslySetInnerHTML"), false);
   assert.equal(jobsPage.includes("formatJobDescription"), true);
 });
+
+test("communications page renders email as text and never uses dangerouslySetInnerHTML", () => {
+  const communicationsPage = fs.readFileSync(
+    path.resolve(__dirname, "../communications/page.tsx"),
+    "utf8",
+  );
+  const helper = fs.readFileSync(path.resolve(__dirname, "./email-text.ts"), "utf8");
+  assert.equal(communicationsPage.includes("dangerouslySetInnerHTML"), false);
+  assert.equal(helper.includes("dangerouslySetInnerHTML"), false);
+  assert.equal(communicationsPage.includes("formatEmailText"), true);
+});

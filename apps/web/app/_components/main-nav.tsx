@@ -10,6 +10,7 @@ type MainNavProps = {
     | "documents"
     | "applications"
     | "agent"
+    | "communications"
     | "profile"
     | "settings";
 };
@@ -21,6 +22,7 @@ const items = [
   { key: "documents", href: "/documents", label: "Documentos" },
   { key: "applications", href: "/applications", label: "Candidaturas" },
   { key: "agent", href: "/agent", label: "Agente" },
+  { key: "communications", href: "/communications", label: "Comunicaciones" },
   { key: "profile", href: "/#profile", label: "Perfil" },
   { key: "settings", href: "/settings", label: "Ajustes" },
 ] as const;

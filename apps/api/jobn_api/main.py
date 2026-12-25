@@ -33,6 +33,8 @@ from .application_tracking_service import ApplicationTrackingService
 from .backup import MAX_BACKUP_BYTES
 from .career_agent_router import create_career_agent_router
 from .career_agent_service import CareerAgentService
+from .communications_router import create_communications_router
+from .communications_service import CommunicationsService
 from .config import Settings, settings
 from .document_router import create_document_router
 from .document_service import DocumentService
@@ -321,6 +323,7 @@ career_agent_service = CareerAgentService(
     storage,
     local_client=LocalCareerAgentClient(settings.ollama_url),
 )
+communications_service = CommunicationsService(storage)
 voice_briefing_service = VoiceBriefingService(
     storage,
     elevenlabs_client=build_optional_elevenlabs_client(settings),
@@ -358,6 +361,7 @@ def create_app(
         local_application_service = application_service
         local_application_tracking_service = application_tracking_service
         local_career_agent_service = career_agent_service
+        local_communications_service = communications_service
         local_voice_briefing_service = voice_briefing_service
         local_voice_delivery_service = voice_delivery_service
         local_ollama_runtime = ollama_runtime
@@ -394,6 +398,7 @@ def create_app(
             local_storage,
             local_client=LocalCareerAgentClient(effective_settings.ollama_url),
         )
+        local_communications_service = CommunicationsService(local_storage)
         local_voice_briefing_service = VoiceBriefingService(
             local_storage,
             elevenlabs_client=build_optional_elevenlabs_client(effective_settings),
@@ -518,6 +523,9 @@ def create_app(
     )
     fastapi_app.include_router(
         create_career_agent_router(local_career_agent_service, require_storage)
+    )
+    fastapi_app.include_router(
+        create_communications_router(local_communications_service, require_storage)
     )
     fastapi_app.include_router(
         create_extension_router(
