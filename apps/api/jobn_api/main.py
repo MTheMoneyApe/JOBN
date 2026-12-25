@@ -1,3 +1,4 @@
+import asyncio
 import re
 import secrets
 from collections.abc import Callable
@@ -41,10 +42,19 @@ from .extraction import (
     extract_with_ollama,
     store_deterministic_facts,
 )
+from .feed_safety import FeedSafetyError, validate_public_feed_url
 from .job_adapters import AdapterError
 from .job_discovery import DiscoveryService
-from .job_models import FirecrawlDiscoverRequest, JobSourceCreate, JobSourceUpdate
+from .job_models import (
+    FirecrawlDiscoverRequest,
+    JobListPage,
+    JobProviderStatus,
+    JobSourceCreate,
+    JobSourceUpdate,
+    SourceType,
+)
 from .job_repository import JobRepository
+from .job_scheduler import JobSyncScheduler
 from .local_application_client import LocalApplicationClient
 from .local_document_client import LocalDocumentClient
 from .local_requirement_client import LocalRequirementClient
@@ -414,11 +424,20 @@ def create_app(
         active_storage = get_storage()
         if active_storage.can_autounlock:
             active_storage.unlock()
+        scheduler = JobSyncScheduler(get_storage(), get_job_repository(), get_discovery())
+        _app.state.job_scheduler = scheduler
+        scheduler_task = asyncio.create_task(scheduler.run_forever())
         if on_ready is not None:
             on_ready()
         try:
             yield
         finally:
+            scheduler.stop()
+            scheduler_task.cancel()
+            try:
+                await scheduler_task
+            except asyncio.CancelledError:
+                pass
             active_storage.lock()
 
     upload_body_limit = effective_settings.max_resume_bytes + 64 * 1024
@@ -755,13 +774,42 @@ def create_app(
     def list_job_sources(_: Secured):
         return get_job_repository().list_sources()
 
+    @fastapi_app.get("/api/v1/job-providers")
+    def job_providers(_: Secured):
+        configured = bool(get_settings().superteam_api_key)
+        return JobProviderStatus(superteam_configured=configured)
+
     @fastapi_app.post("/api/v1/job-sources", status_code=status.HTTP_201_CREATED)
-    def create_job_source(source: JobSourceCreate, _: Secured):
-        return get_job_repository().create_source(source)
+    def create_job_source(
+        source: JobSourceCreate,
+        _: Secured,
+        x_jobn_confirm: str = Header(default=""),
+    ):
+        if source.source_type in {SourceType.rss, SourceType.atom}:
+            try:
+                validate_public_feed_url(source.source_identifier)
+            except FeedSafetyError as exc:
+                raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from exc
+        if source.sync_interval_minutes > 0:
+            require_confirmation(x_jobn_confirm, "enable-scheduled-sync")
+        try:
+            return get_job_repository().create_source(source)
+        except ValueError as exc:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from exc
 
     @fastapi_app.patch("/api/v1/job-sources/{source_id}")
-    def update_job_source(source_id: str, update: JobSourceUpdate, _: Secured):
-        return get_job_repository().update_source(source_id, update)
+    def update_job_source(
+        source_id: str,
+        update: JobSourceUpdate,
+        _: Secured,
+        x_jobn_confirm: str = Header(default=""),
+    ):
+        if update.sync_interval_minutes is not None and update.sync_interval_minutes > 0:
+            require_confirmation(x_jobn_confirm, "enable-scheduled-sync")
+        try:
+            return get_job_repository().update_source(source_id, update)
+        except ValueError as exc:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from exc
 
     @fastapi_app.delete("/api/v1/job-sources/{source_id}", status_code=status.HTTP_204_NO_CONTENT)
     def delete_job_source(source_id: str, _: Secured):
@@ -804,18 +852,34 @@ def create_app(
         job_status: Annotated[
             str | None, Query(alias="status", pattern="^(open|closed|unknown)$")
         ] = None,
+        limit: Annotated[int | None, Query(ge=1, le=100)] = None,
+        offset: Annotated[int | None, Query(ge=0)] = None,
     ):
-        return get_job_repository().list_jobs(
-            text=text,
-            company=company,
-            location=location,
-            country=country,
-            workplace_type=workplace_type,
-            employment_type=employment_type,
-            source=source,
-            min_compensation=min_compensation,
-            freshness_days=freshness_days,
-            status=job_status,
+        filters = {
+            "text": text,
+            "company": company,
+            "location": location,
+            "country": country,
+            "workplace_type": workplace_type,
+            "employment_type": employment_type,
+            "source": source,
+            "min_compensation": min_compensation,
+            "freshness_days": freshness_days,
+            "status": job_status,
+        }
+        repository = get_job_repository()
+        if limit is None and offset is None:
+            return repository.list_jobs(**filters)
+        page_limit = 50 if limit is None else limit
+        page_offset = 0 if offset is None else offset
+        items = repository.list_jobs(**filters, limit=page_limit, offset=page_offset)
+        total = repository.count_jobs(**filters)
+        return JobListPage(
+            items=items,
+            total=total,
+            limit=page_limit,
+            offset=page_offset,
+            has_more=page_offset + len(items) < total,
         )
 
     @fastapi_app.get("/api/v1/jobs/{job_id}")

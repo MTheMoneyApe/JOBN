@@ -175,11 +175,11 @@ The onboarding flow can create/edit a professional profile, import PDF/DOCX up t
 
 ## Descubrimiento de empleos
 
-The workspace at `http://127.0.0.1:3000/jobs` is the primary self-serve discovery surface. A normal user can add a public Greenhouse, Lever, or Ashby company portal by pasting its public URL, sync it immediately, enable/disable it, retry a sync, or delete it without terminal commands. Configured Superteam sources use the same source controls. Jobs remain stored in SQLCipher with source provenance and links back to the original posting.
+The workspace at `http://127.0.0.1:3000/jobs` is the primary self-serve discovery surface. A normal user can add a public Greenhouse, Lever, or Ashby company portal by pasting its public URL, add a public RSS or Atom feed URL, opt in to Superteam, sync immediately, enable/disable a source, retry a sync, or delete it without terminal commands. Optional per-source scheduled sync stays off until the user enables it. Jobs remain stored in SQLCipher with source provenance and links back to the original posting. Listing supports local filters and pagination.
 
 The authenticated `/api/v1/job-sources` routes remain available for integration and development, but they are not required for normal product use.
 
-Firecrawl v2 is optional and visibly separated from direct ATS sources. It runs only after the user confirms an external search. Only the typed search terms, location, and remote preference leave the device; JOBN does not send the profile, CV, confirmed evidence, skills, or SQLCipher data. `JOBN_FIRECRAWL_API_KEY` remains supported where required. Superteam requires `JOBN_SUPERTEAM_API_KEY`; without it, the source is reported unavailable rather than faking success.
+Firecrawl v2 is optional and visibly separated from direct ATS sources. It runs only after the user confirms an external search. Only the typed search terms, location, and remote preference leave the device; JOBN does not send the profile, CV, confirmed evidence, skills, or SQLCipher data. `JOBN_FIRECRAWL_API_KEY` remains supported where required. Superteam requires `JOBN_SUPERTEAM_API_KEY`; without it, the source is reported unavailable rather than faking success. RSS/Atom URLs must be public HTTP(S) feeds; JOBN rejects private/loopback/metadata destinations and sanitizes feed text before storage.
 
 ## Ollama opcional
 

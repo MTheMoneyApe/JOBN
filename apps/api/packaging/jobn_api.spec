@@ -31,6 +31,7 @@ hiddenimports = sorted(
             "pypdf",
             "numpy",
             "httpx",
+            "lxml",
             "psutil",
             "pydantic",
             "pydantic_settings",

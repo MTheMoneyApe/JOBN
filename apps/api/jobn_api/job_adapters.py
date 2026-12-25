@@ -10,7 +10,9 @@ from typing import Any
 from urllib.parse import quote, urlsplit, urlunsplit
 
 import httpx
+from lxml import etree
 
+from .feed_safety import FeedSafetyError, Resolver, fetch_public_feed, validate_public_feed_url
 from .job_models import NormalizedJob
 
 
@@ -319,7 +321,172 @@ class FirecrawlAdapter(JobAdapter):
             provenance_state="firecrawl_web_discovered",
             payload_hash=payload_hash(item),
         )
-def build_adapter(source_type: str, identifier: str, label: str, client: httpx.AsyncClient):
+
+
+_FORBIDDEN_XML = re.compile(rb"<!DOCTYPE|<!ENTITY", re.IGNORECASE)
+_MAX_FEED_ITEMS = 500
+
+
+def _local_name(tag: str) -> str:
+    if tag.startswith("{"):
+        return tag.rsplit("}", 1)[-1]
+    return tag
+
+
+def _child_text(element: etree._Element, *names: str) -> str | None:
+    wanted = {name.casefold() for name in names}
+    for child in element:
+        if _local_name(child.tag).casefold() in wanted:
+            text = "".join(child.itertext()).strip()
+            if text:
+                return text
+    return None
+
+
+def _atom_link(element: etree._Element) -> str | None:
+    fallback = None
+    for child in element:
+        if _local_name(child.tag).casefold() != "link":
+            continue
+        href = (child.get("href") or (child.text or "")).strip()
+        if not href:
+            continue
+        rel = (child.get("rel") or "alternate").casefold()
+        if rel == "alternate":
+            return href
+        if fallback is None:
+            fallback = href
+    return fallback
+
+
+def parse_feed_xml(payload: bytes, *, source_type: str, label: str) -> list[NormalizedJob]:
+    if not payload or not payload.strip():
+        raise AdapterError("feed XML is empty")
+    if _FORBIDDEN_XML.search(payload):
+        raise AdapterError("feed XML contains a forbidden DTD or entity declaration")
+    parser = etree.XMLParser(
+        resolve_entities=False,
+        no_network=True,
+        dtd_validation=False,
+        load_dtd=False,
+        huge_tree=False,
+        recover=False,
+    )
+    try:
+        root = etree.fromstring(payload, parser=parser)
+    except etree.XMLSyntaxError as exc:
+        raise AdapterError("feed XML is malformed") from exc
+    root_name = _local_name(root.tag).casefold()
+    if source_type == "atom" and root_name not in {"feed", "rss", "rdf"}:
+        raise AdapterError("atom feed root element is missing")
+    if source_type == "rss" and root_name not in {"rss", "rdf", "feed"}:
+        raise AdapterError("rss feed root element is missing")
+    channel_title = sanitize_html(_child_text(root, "title")) or label
+    entries: list[etree._Element] = []
+    if root_name == "feed":
+        entries = [child for child in root if _local_name(child.tag).casefold() == "entry"]
+        channel_title = sanitize_html(_child_text(root, "title")) or label
+    else:
+        channel = next(
+            (child for child in root if _local_name(child.tag).casefold() == "channel"),
+            root,
+        )
+        channel_title = sanitize_html(_child_text(channel, "title")) or label
+        entries = [child for child in channel if _local_name(child.tag).casefold() == "item"]
+        if not entries:
+            entries = [child for child in root if _local_name(child.tag).casefold() == "item"]
+    jobs: list[NormalizedJob] = []
+    seen: set[str] = set()
+    provenance = "atom_feed_sanitized" if source_type == "atom" else "rss_feed_sanitized"
+    for entry in entries:
+        title = sanitize_html(_child_text(entry, "title"))
+        if not title:
+            continue
+        link = canonical_url(_atom_link(entry) or _child_text(entry, "link", "guid"))
+        guid = (_child_text(entry, "guid", "id") or link or title).strip()
+        description = sanitize_html(
+            _child_text(entry, "description", "summary", "content", "encoded")
+        )
+        location = sanitize_html(_child_text(entry, "location", "region"))
+        category = sanitize_html(_child_text(entry, "category"))
+        published = _child_text(entry, "pubDate", "published", "updated", "date")
+        dedupe_key = (link or guid).casefold()
+        content_key = payload_hash({"title": title, "link": link, "description": description})
+        if dedupe_key in seen or content_key in seen:
+            continue
+        seen.add(dedupe_key)
+        seen.add(content_key)
+        item = {
+            "title": title,
+            "link": link,
+            "guid": guid,
+            "description": description,
+            "location": location,
+            "category": category,
+            "published": published,
+        }
+        jobs.append(
+            NormalizedJob(
+                external_id=guid[:300],
+                title=title[:300],
+                company=channel_title[:200] or label,
+                description=description,
+                location=location,
+                workplace_type=workplace(location, f"{title} {description or ''} {category or ''}"),
+                department=category,
+                public_job_url=link,
+                application_url=link,
+                published_at=published,
+                provenance_state=provenance,
+                payload_hash=payload_hash(item),
+            )
+        )
+        if len(jobs) >= _MAX_FEED_ITEMS:
+            break
+    return jobs
+
+
+class RssAtomAdapter(JobAdapter):
+    source_type = "rss"
+
+    def __init__(
+        self,
+        identifier: str,
+        label: str,
+        client: httpx.AsyncClient,
+        *,
+        source_type: str = "rss",
+        resolver: Resolver | None = None,
+    ):
+        super().__init__(identifier, label, client)
+        if source_type not in {"rss", "atom"}:
+            raise AdapterError("feed source type must be rss or atom")
+        self.source_type = source_type
+        self.resolver = resolver
+
+    async def discover(self) -> list[NormalizedJob]:
+        try:
+            validate_public_feed_url(self.identifier, resolver=self.resolver)
+            payload = await fetch_public_feed(
+                self.client, self.identifier, resolver=self.resolver
+            )
+        except FeedSafetyError as exc:
+            raise AdapterError(str(exc)) from exc
+        return parse_feed_xml(payload, source_type=self.source_type, label=self.label)
+
+
+def build_adapter(
+    source_type: str,
+    identifier: str,
+    label: str,
+    client: httpx.AsyncClient,
+    *,
+    resolver: Resolver | None = None,
+):
+    if source_type in {"rss", "atom"}:
+        return RssAtomAdapter(
+            identifier, label, client, source_type=source_type, resolver=resolver
+        )
     adapters = {"greenhouse": GreenhouseAdapter, "lever": LeverAdapter, "ashby": AshbyAdapter}
     if source_type not in adapters:
         raise AdapterError(f"{source_type} requires a dedicated discovery operation or credential")
