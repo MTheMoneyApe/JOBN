@@ -1,3 +1,5 @@
+import os
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -9,12 +11,42 @@ from .elevenlabs_client import DEFAULT_ELEVENLABS_MODEL_ID
 ROOT = Path(__file__).resolve().parents[3]
 
 
+def is_frozen() -> bool:
+    return bool(getattr(sys, "frozen", False))
+
+
+def default_data_dir() -> Path:
+    if is_frozen():
+        if sys.platform == "win32" or os.name == "nt":
+            base = Path(os.environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local"))
+        else:
+            base = Path(os.environ.get("XDG_DATA_HOME") or (Path.home() / ".local" / "share"))
+        return base / "JOBN"
+    return ROOT / ".local"
+
+
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_prefix="JOBN_", env_file=ROOT / ".env", extra="ignore")
+    model_config = SettingsConfigDict(
+        env_prefix="JOBN_",
+        env_file=None if is_frozen() else (ROOT / ".env"),
+        extra="ignore",
+    )
+
+    def __init__(self, **values: Any) -> None:
+        if "_env_file" not in values and (
+            is_frozen()
+            or values.get("mode") == "desktop"
+            or os.environ.get("JOBN_MODE") == "desktop"
+        ):
+            explicit_env_file = os.environ.get("JOBN_ENV_FILE")
+            values["_env_file"] = Path(explicit_env_file) if explicit_env_file else None
+        super().__init__(**values)
+
     api_host: str = "127.0.0.1"
     api_port: int = 8000
     web_origin: str = "http://127.0.0.1:3000"
     mode: str = "lite"
+    desktop_token: SecretStr | None = None
     ollama_url: str = "http://127.0.0.1:11434"
     extraction_model: str = "qwen3:1.7b"
     matching_requirement_ai_enabled: bool = False
@@ -59,7 +91,7 @@ class Settings(BaseSettings):
             "vonage_virtual_number",
         ),
     )
-    data_dir: Path = ROOT / ".local"
+    data_dir: Path = Field(default_factory=default_data_dir)
 
     @field_validator(
         "matching_requirement_ai_enabled",
@@ -83,6 +115,7 @@ class Settings(BaseSettings):
         return False
 
     @field_validator(
+        "desktop_token",
         "elevenlabs_api_key",
         "vonage_application_id",
         "vonage_private_key",
