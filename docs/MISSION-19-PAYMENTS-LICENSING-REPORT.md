@@ -3,6 +3,7 @@
 - **Mission:** `M19` — Payments & Licensing (Perpetual 1.x One-Time License)
 - **Date:** `2026-12-25`
 - **Branch:** `cursor/m19-payments-licensing-79ae` (branched from `develop`)
+- **Implementation commit:** `bc4e139b4e0730fc7d3975c24fc1331f0156590c`
 - **Base Integration Branch:** `develop`
 - **Protected `main`:** Untouched
 - **Verdict:** `IMPLEMENTATION_COMPLETE` · `CLOUD_PASS` · `WINDOWS_LOCAL_PENDING`
