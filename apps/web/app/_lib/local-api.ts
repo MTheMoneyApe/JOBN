@@ -35,8 +35,23 @@ function delay(ms: number): Promise<void> {
   return new Promise((resolve) => window.setTimeout(resolve, ms));
 }
 
-function isTauriRuntime(): boolean {
+export function isDesktopRuntime(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+}
+
+function isTauriRuntime(): boolean {
+  return isDesktopRuntime();
+}
+
+export async function invokeDesktopCommand<T>(
+  command: string,
+  args?: Record<string, unknown>,
+): Promise<T> {
+  const tauri = typeof window !== "undefined" ? window.__TAURI_INTERNALS__ : undefined;
+  if (!tauri || typeof tauri.invoke !== "function") {
+    throw new LocalBackendUnavailableError();
+  }
+  return (await tauri.invoke(command, args)) as T;
 }
 
 function isLoopbackHttpUrl(value: string): boolean {

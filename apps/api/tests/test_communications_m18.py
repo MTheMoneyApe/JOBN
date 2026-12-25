@@ -683,4 +683,4 @@ def test_main_app_registers_communications_routes_and_openapi_head():
     assert "/api/v1/profiles/{profile_id}/communications/status" in paths
     assert "/api/v1/email-drafts/{draft_id}/approve-and-send" in paths
     assert "/api/v1/profiles/{profile_id}/voice-sessions" in paths
-    assert len(paths) == 117
+    assert len(paths) == 119

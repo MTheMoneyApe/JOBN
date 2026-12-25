@@ -674,4 +674,4 @@ def test_main_app_registers_licensing_routes_and_openapi_head():
         "/api/v1/licensing/webhooks/paddle",
     ):
         assert path in paths
-    assert len(paths) == 117
+    assert len(paths) == 119
