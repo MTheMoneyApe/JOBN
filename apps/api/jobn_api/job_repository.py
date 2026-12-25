@@ -34,7 +34,7 @@ class JobRepository:
             raise ValueError("Secrets are not allowed in source configuration")
         with self.storage.transaction() as connection:
             connection.execute(
-                "INSERT INTO job_sources(id,source_type,label,source_identifier,base_url,enabled,configuration_json,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO job_sources(id,source_type,label,source_identifier,base_url,enabled,configuration_json,sync_interval_minutes,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
                 (
                     source_id,
                     data.source_type,
@@ -43,6 +43,7 @@ class JobRepository:
                     str(data.base_url) if data.base_url else None,
                     int(data.enabled),
                     json.dumps(config),
+                    int(data.sync_interval_minutes),
                     timestamp,
                     timestamp,
                 ),
@@ -71,6 +72,9 @@ class JobRepository:
                 "last_sync_at",
                 "last_success_at",
                 "last_error",
+                "last_scheduled_sync_at",
+                "last_scheduled_status",
+                "last_scheduled_error",
                 "created_at",
                 "updated_at",
             },
@@ -85,11 +89,12 @@ class JobRepository:
             raise ValueError("Secrets are not allowed in source configuration")
         with self.storage.transaction() as connection:
             connection.execute(
-                "UPDATE job_sources SET label=?,enabled=?,configuration_json=?,updated_at=? WHERE id=?",
+                "UPDATE job_sources SET label=?,enabled=?,configuration_json=?,sync_interval_minutes=?,updated_at=? WHERE id=?",
                 (
                     validated.label,
                     int(validated.enabled),
                     json.dumps(validated.configuration),
+                    int(validated.sync_interval_minutes),
                     now(),
                     source_id,
                 ),
@@ -289,7 +294,7 @@ class JobRepository:
                 deduplicated = False
         return self.get_job(job_id), created, deduplicated
 
-    def list_jobs(
+    def _job_filters(
         self,
         text=None,
         company=None,
@@ -301,9 +306,9 @@ class JobRepository:
         status=None,
         source=None,
         freshness_days=None,
-    ) -> list[JobResponse]:
+    ) -> tuple[str, list]:
         clauses = ["1=1"]
-        params = []
+        params: list = []
         for value, fields in (
             (text, "(j.title LIKE ? OR j.description LIKE ? OR j.company LIKE ?)"),
             (company, "j.company LIKE ?"),
@@ -335,14 +340,94 @@ class JobRepository:
         if freshness_days is not None:
             clauses.append("j.last_verified>=?")
             params.append((datetime.now(UTC) - timedelta(days=freshness_days)).isoformat())
+        return " AND ".join(clauses), params
+
+    def list_jobs(
+        self,
+        text=None,
+        company=None,
+        location=None,
+        workplace_type=None,
+        country=None,
+        employment_type=None,
+        min_compensation=None,
+        status=None,
+        source=None,
+        freshness_days=None,
+        limit=None,
+        offset=None,
+    ) -> list[JobResponse]:
+        where, params = self._job_filters(
+            text=text,
+            company=company,
+            location=location,
+            workplace_type=workplace_type,
+            country=country,
+            employment_type=employment_type,
+            min_compensation=min_compensation,
+            status=status,
+            source=source,
+            freshness_days=freshness_days,
+        )
+        sql = "SELECT j.* FROM jobs j WHERE " + where + " ORDER BY j.last_verified DESC"
+        query_params = list(params)
+        if limit is None and offset is None:
+            sql += " LIMIT 500"
+        else:
+            sql += " LIMIT ? OFFSET ?"
+            query_params.extend([int(limit if limit is not None else 50), int(offset or 0)])
         with self.storage.transaction() as connection:
-            rows = connection.execute(
-                "SELECT j.* FROM jobs j WHERE "
-                + " AND ".join(clauses)
-                + " ORDER BY j.last_verified DESC LIMIT 500",
-                params,
-            ).fetchall()
+            rows = connection.execute(sql, query_params).fetchall()
         return [self._job(row) for row in rows]
+
+    def count_jobs(
+        self,
+        text=None,
+        company=None,
+        location=None,
+        workplace_type=None,
+        country=None,
+        employment_type=None,
+        min_compensation=None,
+        status=None,
+        source=None,
+        freshness_days=None,
+    ) -> int:
+        where, params = self._job_filters(
+            text=text,
+            company=company,
+            location=location,
+            workplace_type=workplace_type,
+            country=country,
+            employment_type=employment_type,
+            min_compensation=min_compensation,
+            status=status,
+            source=source,
+            freshness_days=freshness_days,
+        )
+        with self.storage.transaction() as connection:
+            row = connection.execute(
+                "SELECT COUNT(*) FROM jobs j WHERE " + where, params
+            ).fetchone()
+        return int(row[0])
+
+    def record_scheduled_sync(
+        self, source_id: str, *, status: str, error_message: str | None = None
+    ) -> None:
+        timestamp = now()
+        with self.storage.transaction() as connection:
+            result = connection.execute(
+                "UPDATE job_sources SET last_scheduled_sync_at=?,last_scheduled_status=?,last_scheduled_error=?,updated_at=? WHERE id=?",
+                (
+                    timestamp,
+                    status,
+                    None if error_message is None else error_message[:500],
+                    timestamp,
+                    source_id,
+                ),
+            )
+            if result.rowcount != 1:
+                raise NotFoundError("Job source not found")
 
     def get_job(self, job_id: str) -> JobResponse:
         with self.storage.transaction() as connection:
@@ -430,6 +515,10 @@ class JobRepository:
             last_sync_at=row["last_sync_at"],
             last_success_at=row["last_success_at"],
             last_error=row["last_error"],
+            sync_interval_minutes=int(row["sync_interval_minutes"] or 0),
+            last_scheduled_sync_at=row["last_scheduled_sync_at"],
+            last_scheduled_status=row["last_scheduled_status"],
+            last_scheduled_error=row["last_scheduled_error"],
             created_at=row["created_at"],
             updated_at=row["updated_at"],
         )

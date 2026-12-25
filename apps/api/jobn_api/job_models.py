@@ -11,21 +11,25 @@ class SourceType(StrEnum):
     ashby = "ashby"
     superteam = "superteam"
     firecrawl = "firecrawl"
+    rss = "rss"
+    atom = "atom"
 
 
 class JobSourceCreate(BaseModel):
     source_type: SourceType
     label: str = Field(min_length=1, max_length=200)
-    source_identifier: str = Field(min_length=1, max_length=300)
+    source_identifier: str = Field(min_length=1, max_length=2000)
     base_url: HttpUrl | None = None
     enabled: bool = True
     configuration: dict[str, Any] = Field(default_factory=dict)
+    sync_interval_minutes: int = Field(default=0, ge=0, le=10080)
 
 
 class JobSourceUpdate(BaseModel):
     label: str | None = Field(default=None, min_length=1, max_length=200)
     enabled: bool | None = None
     configuration: dict[str, Any] | None = None
+    sync_interval_minutes: int | None = Field(default=None, ge=0, le=10080)
 
 
 class JobSourceResponse(JobSourceCreate):
@@ -33,6 +37,9 @@ class JobSourceResponse(JobSourceCreate):
     last_sync_at: datetime | None
     last_success_at: datetime | None
     last_error: str | None
+    last_scheduled_sync_at: datetime | None = None
+    last_scheduled_status: str | None = None
+    last_scheduled_error: str | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -105,3 +112,20 @@ class SyncRunResponse(BaseModel):
     errors: int
     status: str
     error_message: str | None
+
+
+class JobListPage(BaseModel):
+    items: list[JobResponse]
+    total: int
+    limit: int
+    offset: int
+    has_more: bool
+
+
+class JobProviderStatus(BaseModel):
+    superteam_configured: bool
+    superteam_opt_in: bool = True
+    rss_available: bool = True
+    atom_available: bool = True
+    scheduled_sync_opt_in: bool = True
+    scheduled_sync_default_minutes: int = 0

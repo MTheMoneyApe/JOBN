@@ -3,6 +3,7 @@ import asyncio
 import httpx
 
 from .config import Settings
+from .feed_safety import FeedSafetyError, validate_public_feed_url
 from .job_adapters import AdapterError, FirecrawlAdapter, SuperteamAdapter, build_adapter
 from .job_models import JobSourceCreate, SourceType
 from .job_repository import JobRepository
@@ -26,6 +27,14 @@ class DiscoveryService:
                         client,
                         self.settings.superteam_api_key,
                         self.settings.superteam_url,
+                    )
+                elif source.source_type in {SourceType.rss, SourceType.atom}:
+                    try:
+                        validate_public_feed_url(source.source_identifier)
+                    except FeedSafetyError as exc:
+                        raise AdapterError(str(exc)) from exc
+                    adapter = build_adapter(
+                        source.source_type, source.source_identifier, source.label, client
                     )
                 else:
                     adapter = build_adapter(

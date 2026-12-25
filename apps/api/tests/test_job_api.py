@@ -66,5 +66,6 @@ def test_job_routes_are_authenticated_encrypted_and_in_openapi(tmp_path, monkeyp
         "/api/v1/jobs",
         "/api/v1/jobs/{job_id}",
         "/api/v1/job-sync-runs",
+        "/api/v1/job-providers",
     ):
         assert path in paths
