@@ -175,6 +175,8 @@ class ApplicationPacket(BaseModel):
     opened_external_at: str | None = None
     submitted_at: str | None = None
     withdrawn_at: str | None = None
+    pipeline_stage: str | None = None
+    pipeline_stage_updated_at: str | None = None
     questions: list[ApplicationQuestion] = Field(default_factory=list)
     events: list[ApplicationEvent] = Field(default_factory=list)
 

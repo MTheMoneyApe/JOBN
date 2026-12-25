@@ -28,6 +28,8 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from .application_router import create_application_router
 from .application_service import ApplicationService
+from .application_tracking_router import create_application_tracking_router
+from .application_tracking_service import ApplicationTrackingService
 from .backup import MAX_BACKUP_BYTES
 from .config import Settings, settings
 from .document_router import create_document_router
@@ -311,6 +313,7 @@ application_service = ApplicationService(
     storage,
     local_client=LocalApplicationClient(settings.ollama_url),
 )
+application_tracking_service = ApplicationTrackingService(storage)
 voice_briefing_service = VoiceBriefingService(
     storage,
     elevenlabs_client=build_optional_elevenlabs_client(settings),
@@ -346,6 +349,7 @@ def create_app(
         local_matching_service = matching_service
         local_document_service = document_service
         local_application_service = application_service
+        local_application_tracking_service = application_tracking_service
         local_voice_briefing_service = voice_briefing_service
         local_voice_delivery_service = voice_delivery_service
         local_ollama_runtime = ollama_runtime
@@ -377,6 +381,7 @@ def create_app(
             local_storage,
             local_client=LocalApplicationClient(effective_settings.ollama_url),
         )
+        local_application_tracking_service = ApplicationTrackingService(local_storage)
         local_voice_briefing_service = VoiceBriefingService(
             local_storage,
             elevenlabs_client=build_optional_elevenlabs_client(effective_settings),
@@ -496,6 +501,9 @@ def create_app(
     fastapi_app.include_router(create_matching_router(local_matching_service, require_storage))
     fastapi_app.include_router(create_document_router(local_document_service, require_storage))
     fastapi_app.include_router(create_application_router(local_application_service, require_storage))
+    fastapi_app.include_router(
+        create_application_tracking_router(local_application_tracking_service, require_storage)
+    )
     fastapi_app.include_router(
         create_extension_router(
             get_job_repository, get_extension_assist, require_storage

@@ -163,6 +163,8 @@ class ApplicationApiResponse(BaseModel):
     opened_external_at: str | None = None
     submitted_at: str | None = None
     withdrawn_at: str | None = None
+    pipeline_stage: str | None = None
+    pipeline_stage_updated_at: str | None = None
     is_locally_approved: bool
     is_manually_submitted: bool
     human_boundary_notice: str
