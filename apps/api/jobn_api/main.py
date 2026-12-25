@@ -56,6 +56,8 @@ from .models import (
     ProfileUpdate,
 )
 from .ollama import OllamaClient
+from .ollama_runtime import OllamaRuntimeService
+from .ollama_runtime_router import create_ollama_runtime_router
 from .repository import DuplicateResumeError, NotFoundError, Repository
 from .resume_parser import ResumeValidationError, parse_resume
 from .storage import EncryptedStorage, StorageLockedError
@@ -262,6 +264,7 @@ storage, ollama, token = (
     OllamaClient(settings.ollama_url),
     secrets.token_urlsafe(32),
 )
+ollama_runtime = OllamaRuntimeService(settings.ollama_url)
 repository = Repository(storage)
 job_repository = JobRepository(storage)
 discovery = DiscoveryService(job_repository, settings)
@@ -320,9 +323,11 @@ def create_app(
         local_application_service = application_service
         local_voice_briefing_service = voice_briefing_service
         local_voice_delivery_service = voice_delivery_service
+        local_ollama_runtime = ollama_runtime
     else:
         local_storage = EncryptedStorage(effective_settings.data_dir)
         local_ollama = OllamaClient(effective_settings.ollama_url)
+        local_ollama_runtime = OllamaRuntimeService(effective_settings.ollama_url)
         local_repository = Repository(local_storage)
         local_job_repository = JobRepository(local_storage)
         local_discovery = DiscoveryService(local_job_repository, effective_settings)
@@ -449,6 +454,7 @@ def create_app(
     fastapi_app.include_router(
         create_voice_delivery_router(local_voice_delivery_service, require_storage)
     )
+    fastapi_app.include_router(create_ollama_runtime_router(local_ollama_runtime, require_session))
 
     @fastapi_app.exception_handler(NotFoundError)
     async def not_found_handler(_request, exception: NotFoundError):

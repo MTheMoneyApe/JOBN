@@ -7,6 +7,7 @@ from pydantic import AliasChoices, Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from .elevenlabs_client import DEFAULT_ELEVENLABS_MODEL_ID
+from .local_ai_runtime import validate_loopback_ollama_url
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -92,6 +93,11 @@ class Settings(BaseSettings):
         ),
     )
     data_dir: Path = Field(default_factory=default_data_dir)
+
+    @field_validator("ollama_url")
+    @classmethod
+    def _validate_ollama_url(cls, value: str) -> str:
+        return validate_loopback_ollama_url(value)
 
     @field_validator(
         "matching_requirement_ai_enabled",

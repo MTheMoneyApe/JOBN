@@ -1,4 +1,3 @@
-import asyncio
 import hashlib
 import json
 import re
@@ -7,6 +6,7 @@ import httpx
 import psutil
 from pydantic import ValidationError
 
+from .local_ai_runtime import LOCAL_MODEL_LOCK
 from .models import (
     AiFactBatch,
     Education,
@@ -21,7 +21,9 @@ from .repository import Repository
 
 EMAIL_PATTERN = re.compile(r"\b([A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,})\b", re.IGNORECASE)
 URL_PATTERN = re.compile(r"https?://[^\s|<>]+", re.IGNORECASE)
-EXTRACTION_LOCK = asyncio.Lock()
+# Unified with the shared sequential local-model lock so extraction cannot race
+# M04/M05/M06 inference or an explicit `/api/pull`.
+EXTRACTION_LOCK = LOCAL_MODEL_LOCK
 MAX_OLLAMA_TEXT_CHARS = 80_000
 
 
@@ -719,10 +721,10 @@ async def extract_with_ollama(
     text: str,
     model: str,
 ) -> list:
-    # Availability, inference and unload are one exclusive unit. This prevents
-    # an unload from racing another resume extraction after infer() releases
-    # the lower-level MISSION-01 generation lock.
-    async with EXTRACTION_LOCK:
+    # Availability, inference and unload are one exclusive unit on the shared
+    # LOCAL_MODEL_LOCK. This serializes extraction with embeddings, Qwen
+    # assistance, and explicit model pulls on 8 GB RAM hardware.
+    async with LOCAL_MODEL_LOCK:
         return await _extract_with_ollama_locked(
             repository, client, profile_id, resume_id, text, model
         )
