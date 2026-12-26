@@ -35,4 +35,23 @@ fail_wins_code="$(bash -c "$fn"$'\n''overall_exit_code 1 1')"
 grep -F 'OVERALL VERDICT: BLOCKED' "$SCRIPT" >/dev/null
 grep -F 'exit "$OVERALL_EXIT"' "$SCRIPT" >/dev/null
 
+WEB_PACKAGE="$ROOT/apps/web/package.json"
+WEB_START="$ROOT/apps/web/scripts/start.mjs"
+if ! grep -F '"start":"node ./scripts/start.mjs"' "$WEB_PACKAGE" >/dev/null; then
+  echo "apps/web/package.json is missing the production start script" >&2
+  exit 1
+fi
+if [[ ! -f "$WEB_START" ]]; then
+  echo "apps/web/scripts/start.mjs is missing" >&2
+  exit 1
+fi
+if ! grep -F 'pnpm --filter web start' "$SCRIPT" >/dev/null; then
+  echo "verify-wsl2-local.sh no longer starts the frontend with pnpm --filter web start" >&2
+  exit 1
+fi
+if grep -F 'next start' "$SCRIPT" >/dev/null; then
+  echo "verify-wsl2-local.sh still documents next start, which does not match the standalone web build" >&2
+  exit 1
+fi
+
 echo "verify-wsl2-local.sh syntax and exit-code checks passed"

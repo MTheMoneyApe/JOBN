@@ -27,7 +27,7 @@ Usage: scripts/verify-wsl2-local.sh [OPTIONS] [EXPECTED_SHA]
 
 Options:
   --expected-sha <sha>   Verify HEAD matches the exact expected commit SHA
-  --no-build             Skip 'pnpm --filter web build' before 'next start'
+  --no-build             Skip 'pnpm --filter web build' before 'pnpm --filter web start'
   --dev                  Start frontend with 'pnpm --filter web dev' instead of build+start
   --repo-dir <path>      Override repository path (default: script parent, e.g. /mnt/c/Users/M/Projects/JOBN)
   -h, --help             Show this help message
@@ -489,12 +489,18 @@ else
 
     log "Starting frontend (pnpm --filter web start -H $WEB_HOST -p $WEB_PORT)"
     t0=$(date +%s)
-    setsid env CI=true pnpm --filter web start -H "$WEB_HOST" -p "$WEB_PORT" >"$ISOLATED_DATA_DIR/web.log" 2>&1 &
+    setsid env CI=true JOBN_WEB_HOST="$WEB_HOST" JOBN_WEB_PORT="$WEB_PORT" \
+      pnpm --filter web start -H "$WEB_HOST" -p "$WEB_PORT" >"$ISOLATED_DATA_DIR/web.log" 2>&1 &
     WEB_PID=$!
   fi
 
   web_ready=0
+  web_exited=0
   for _ in $(seq 1 45); do
+    if [[ -n "$WEB_PID" ]] && ! kill -0 "$WEB_PID" 2>/dev/null; then
+      web_exited=1
+      break
+    fi
     code="$(curl -sS -o /dev/null -w '%{http_code}' "http://$WEB_HOST:$WEB_PORT/" 2>/dev/null || true)"
     if [[ "$code" == "200" ]]; then
       web_ready=1
@@ -505,6 +511,8 @@ else
   t1=$(date +%s)
   if [[ "$web_ready" -eq 1 ]]; then
     record_result "Frontend startup (127.0.0.1:$WEB_PORT)" "PASS" "Ready in $((t1 - t0))s (PID $WEB_PID)"
+  elif [[ "$web_exited" -eq 1 ]]; then
+    record_result "Frontend startup (127.0.0.1:$WEB_PORT)" "FAIL" "Frontend process exited before becoming ready (see $ISOLATED_DATA_DIR/web.log)"
   else
     record_result "Frontend startup (127.0.0.1:$WEB_PORT)" "FAIL" "Not ready within 45s (see $ISOLATED_DATA_DIR/web.log)"
   fi
