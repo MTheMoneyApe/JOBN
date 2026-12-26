@@ -53,11 +53,13 @@ from .job_adapters import AdapterError
 from .job_discovery import DiscoveryService
 from .job_models import (
     FirecrawlDiscoverRequest,
+    JobCategory,
     JobListPage,
     JobProviderStatus,
     JobSourceCreate,
     JobSourceUpdate,
     SourceType,
+    StarterPackSyncRequest,
 )
 from .job_repository import JobRepository
 from .job_scheduler import JobSyncScheduler
@@ -818,6 +820,21 @@ def create_app(
     def list_job_sources(_: Secured):
         return get_job_repository().list_sources()
 
+    @fastapi_app.get("/api/v1/job-sources/curated")
+    def list_curated_job_sources(_: Secured):
+        return get_discovery().list_curated_sources()
+
+    @fastapi_app.post("/api/v1/job-sources/starter-pack")
+    async def activate_starter_pack_sources(
+        _: Secured,
+        payload: StarterPackSyncRequest | None = None,
+    ):
+        req = payload or StarterPackSyncRequest()
+        return await get_discovery().activate_starter_pack(
+            categories=req.categories,
+            sync=req.sync,
+        )
+
     @fastapi_app.get("/api/v1/job-providers")
     def job_providers(_: Secured):
         configured = bool(get_settings().superteam_api_key)
@@ -891,6 +908,8 @@ def create_app(
         ] = None,
         employment_type: Annotated[str | None, Query(max_length=100)] = None,
         source: Annotated[str | None, Query(max_length=30)] = None,
+        category: Annotated[JobCategory | None, Query()] = None,
+        profile_id: Annotated[str | None, Query(max_length=100)] = None,
         min_compensation: Annotated[float | None, Query(ge=0)] = None,
         freshness_days: Annotated[int | None, Query(ge=0, le=3650)] = None,
         job_status: Annotated[
@@ -907,16 +926,19 @@ def create_app(
             "workplace_type": workplace_type,
             "employment_type": employment_type,
             "source": source,
+            "category": category,
             "min_compensation": min_compensation,
             "freshness_days": freshness_days,
             "status": job_status,
         }
         repository = get_job_repository()
         if limit is None and offset is None:
-            return repository.list_jobs(**filters)
+            return repository.list_jobs(**filters, profile_id=profile_id)
         page_limit = 50 if limit is None else limit
         page_offset = 0 if offset is None else offset
-        items = repository.list_jobs(**filters, limit=page_limit, offset=page_offset)
+        items = repository.list_jobs(
+            **filters, profile_id=profile_id, limit=page_limit, offset=page_offset
+        )
         total = repository.count_jobs(**filters)
         return JobListPage(
             items=items,
@@ -927,8 +949,12 @@ def create_app(
         )
 
     @fastapi_app.get("/api/v1/jobs/{job_id}")
-    def get_job(job_id: str, _: Secured):
-        return get_job_repository().get_job(job_id)
+    def get_job(
+        job_id: str,
+        _: Secured,
+        profile_id: Annotated[str | None, Query(max_length=100)] = None,
+    ):
+        return get_job_repository().get_job(job_id, profile_id=profile_id)
 
     @fastapi_app.get("/api/v1/job-sync-runs")
     def list_job_sync_runs(_: Secured):

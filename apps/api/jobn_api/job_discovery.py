@@ -5,13 +5,176 @@ import httpx
 from .config import Settings
 from .feed_safety import FeedSafetyError, validate_public_feed_url
 from .job_adapters import AdapterError, FirecrawlAdapter, SuperteamAdapter, build_adapter
-from .job_models import JobSourceCreate, SourceType
+from .job_catalog import STARTER_PACK_ID, STARTER_PACK_SOURCES, VALID_CATEGORIES
+from .job_models import (
+    CuratedJobSourceResponse,
+    JobCategory,
+    JobSourceCreate,
+    SourceType,
+    StarterPackSourceResult,
+    StarterPackSyncResponse,
+)
 from .job_repository import JobRepository
 
 
 class DiscoveryService:
     def __init__(self, repository: JobRepository, settings: Settings):
         self.repository, self.settings = repository, settings
+
+    def list_curated_sources(self) -> list[CuratedJobSourceResponse]:
+        existing_by_key = {
+            (source.source_type, source.source_identifier): source
+            for source in self.repository.list_sources()
+        }
+        items: list[CuratedJobSourceResponse] = []
+        for entry in STARTER_PACK_SOURCES:
+            existing = existing_by_key.get((entry.source_type, entry.source_identifier))
+            items.append(
+                CuratedJobSourceResponse(
+                    pack_id=entry.pack_id,
+                    source_type=entry.source_type,
+                    source_identifier=entry.source_identifier,
+                    label=entry.label,
+                    category=entry.category,
+                    description_es=entry.description_es,
+                    description_en=entry.description_en,
+                    activated=existing is not None,
+                    source_id=existing.id if existing else None,
+                    enabled=existing.enabled if existing else False,
+                    last_sync_at=existing.last_sync_at if existing else None,
+                    last_success_at=existing.last_success_at if existing else None,
+                    last_error=existing.last_error if existing else None,
+                )
+            )
+        return items
+
+    async def activate_starter_pack(
+        self,
+        categories: list[JobCategory] | None = None,
+        *,
+        sync: bool = True,
+        per_source_timeout_seconds: float = 15.0,
+    ) -> StarterPackSyncResponse:
+        selected_categories: list[JobCategory] = (
+            list(dict.fromkeys(categories)) if categories else list(VALID_CATEGORIES)
+        )
+        selected_entries = [
+            entry for entry in STARTER_PACK_SOURCES if entry.category in selected_categories
+        ]
+
+        ensured: list[tuple[object, object, bool]] = []
+        created_count = 0
+        existing_count = 0
+        for entry in selected_entries:
+            source, created = self.repository.ensure_source(
+                JobSourceCreate(
+                    source_type=entry.source_type,
+                    label=entry.label,
+                    source_identifier=entry.source_identifier,
+                    enabled=True,
+                    configuration={
+                        "category": entry.category,
+                        "curated_pack": entry.pack_id,
+                    },
+                )
+            )
+            if created:
+                created_count += 1
+            else:
+                existing_count += 1
+            ensured.append((entry, source, created))
+
+        results: list[StarterPackSourceResult] = []
+        if not sync:
+            for entry, source, created in ensured:
+                results.append(
+                    StarterPackSourceResult(
+                        source_id=source.id,
+                        label=entry.label,
+                        source_type=entry.source_type,
+                        category=entry.category,
+                        created=created,
+                        status="skipped",
+                    )
+                )
+        else:
+            semaphore = asyncio.Semaphore(4)
+
+            async def sync_entry(entry, source, created: bool) -> StarterPackSourceResult:
+                async with semaphore:
+                    try:
+                        outcome = await asyncio.wait_for(
+                            self.sync_source(source.id),
+                            timeout=per_source_timeout_seconds,
+                        )
+                    except TimeoutError:
+                        message = f"{entry.source_type} timed out after {per_source_timeout_seconds:g}s"
+                        self.repository.record_source_failure(source.id, message)
+                        return StarterPackSourceResult(
+                            source_id=source.id,
+                            label=entry.label,
+                            source_type=entry.source_type,
+                            category=entry.category,
+                            created=created,
+                            status="failed",
+                            error=message,
+                        )
+                    except Exception as exc:  # noqa: BLE001 - isolate each curated source failure
+                        message = str(exc) or type(exc).__name__
+                        self.repository.record_source_failure(source.id, message)
+                        return StarterPackSourceResult(
+                            source_id=source.id,
+                            label=entry.label,
+                            source_type=entry.source_type,
+                            category=entry.category,
+                            created=created,
+                            status="failed",
+                            error=message,
+                        )
+
+                    if outcome.get("status") == "success":
+                        return StarterPackSourceResult(
+                            source_id=source.id,
+                            label=entry.label,
+                            source_type=entry.source_type,
+                            category=entry.category,
+                            created=created,
+                            status="success",
+                            fetched=int(outcome.get("fetched", 0)),
+                            inserted=int(outcome.get("inserted", 0)),
+                            updated=int(outcome.get("updated", 0)),
+                            deduplicated=int(outcome.get("deduplicated", 0)),
+                        )
+                    return StarterPackSourceResult(
+                        source_id=source.id,
+                        label=entry.label,
+                        source_type=entry.source_type,
+                        category=entry.category,
+                        created=created,
+                        status="failed",
+                        error=outcome.get("error") or "Source sync failed",
+                    )
+
+            results = list(
+                await asyncio.gather(
+                    *(sync_entry(entry, source, created) for entry, source, created in ensured)
+                )
+            )
+
+        return StarterPackSyncResponse(
+            pack_id=STARTER_PACK_ID,
+            categories=selected_categories,
+            total_sources=len(results),
+            created_sources=created_count,
+            existing_sources=existing_count,
+            succeeded_sources=sum(1 for r in results if r.status == "success"),
+            failed_sources=sum(1 for r in results if r.status == "failed"),
+            total_fetched=sum(r.fetched for r in results),
+            total_inserted=sum(r.inserted for r in results),
+            total_updated=sum(r.updated for r in results),
+            total_deduplicated=sum(r.deduplicated for r in results),
+            results=results,
+        )
 
     async def sync_source(self, source_id: str) -> dict:
         source = self.repository.get_source(source_id)
