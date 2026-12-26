@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { FormEvent, useEffect, useState } from "react";
 
-import { useI18n } from "../_components/app-preferences-provider";
+import { useI18n, type TranslateFn } from "../_components/app-preferences-provider";
 import { VoiceBriefingPanel } from "../_components/voice-briefing-panel";
 import {
   StorageUnlockPanel,
@@ -80,21 +80,22 @@ type Overview = {
 };
 
 const PAGE_SIZE = 20;
-const DISCLAIMER = "Compatibility score, not a hiring probability or guarantee.";
 
-function messageFrom(value: unknown): string {
+function messageFrom(value: unknown, fallback: string): string {
   if (typeof value === "object" && value) {
     const payload = value as { detail?: unknown; error?: { message?: unknown } };
     if (typeof payload.error?.message === "string") return payload.error.message;
     if (typeof payload.detail === "string") return payload.detail;
   }
-  return "La operación no pudo completarse.";
+  return fallback;
 }
 
 function parseList(value: string): string[] {
   try {
     const parsed: unknown = JSON.parse(value);
-    return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === "string") : [];
+    return Array.isArray(parsed)
+      ? parsed.filter((item): item is string => typeof item === "string")
+      : [];
   } catch {
     return [];
   }
@@ -106,67 +107,76 @@ function parseConstraints(value: string): Array<[string, Constraint]> {
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return [];
     return Object.entries(parsed).filter((entry): entry is [string, Constraint] => {
       const constraint = entry[1] as Constraint;
-      return typeof constraint === "object" && constraint !== null &&
-        ["PASS", "FAIL", "UNKNOWN"].includes(constraint.state);
+      return (
+        typeof constraint === "object" &&
+        constraint !== null &&
+        ["PASS", "FAIL", "UNKNOWN"].includes(constraint.state)
+      );
     });
   } catch {
     return [];
   }
 }
 
-function score(value?: number | null): string {
-  return value == null ? "Sin evidencia" : `${value.toFixed(1)} / 100`;
+function formatDimensionScore(value: number | null | undefined, t: TranslateFn): string {
+  return value == null ? t("matches.scoreNoEvidence") : `${Math.round(value)}%`;
 }
 
-function provenanceStateLabel(state: string): string {
+function provenanceStateLabel(state: string, t: TranslateFn): string {
   switch (state) {
     case "direct_ats_verified":
-      return "ATS directo verificado";
+      return t("matches.provenanceDirectAts");
     case "superteam_agent_verified":
-      return "Superteam verificado";
+      return t("matches.provenanceSuperteam");
     case "firecrawl_web_discovered":
-      return "Descubierta en la web";
+      return t("matches.provenanceWeb");
     case "browser_user_captured":
-      return "Capturada en el navegador";
+      return t("matches.provenanceBrowser");
     case "rss_feed_sanitized":
-      return "Feed RSS sanitizado";
+      return t("matches.provenanceRss");
     case "atom_feed_sanitized":
-      return "Feed Atom sanitizado";
+      return t("matches.provenanceAtom");
     default:
       return state.replaceAll("_", " ");
   }
 }
 
-function eligibilityStateLabel(state: string): string {
+function eligibilityStateLabel(state: string, t: TranslateFn): string {
   switch (state) {
     case "eligible":
-      return "Elegible";
+      return t("matches.eligibilityEligible");
     case "blocked":
-      return "No elegible por una restricción";
+      return t("matches.eligibilityBlocked");
     case "needs_review":
-      return "Requiere revisión";
+      return t("matches.eligibilityNeedsReview");
     default:
       return state.replaceAll("_", " ");
   }
 }
 
-function unknownComponentLabel(key: string): string {
+function eligibilityBadgeClass(state: string): string {
+  if (state === "eligible") return "badge confirmed";
+  if (state === "blocked") return "badge rejected";
+  return "badge";
+}
+
+function unknownComponentLabel(key: string, t: TranslateFn): string {
   switch (key) {
     case "semantic":
-      return "Relevancia semántica";
+      return t("matches.dimSemantic");
     case "skills":
-      return "Skills";
+      return t("matches.dimSkills");
     case "experience":
-      return "Experiencia";
+      return t("matches.dimExperience");
     case "preferences":
-      return "Preferencias";
+      return t("matches.dimPreferences");
     default:
       return key.replaceAll("_", " ");
   }
 }
 
 export default function MatchesPage() {
-  const { locale, t } = useI18n();
+  const { t } = useI18n();
   const [token, setToken] = useState("");
   const [profile, setProfile] = useState<Profile | null>(null);
   const [status, setStatus] = useState<MatchingStatus | null>(null);
@@ -188,8 +198,14 @@ export default function MatchesPage() {
     const response = await localFetch(path, { ...init, headers });
     if (!response.ok) {
       let payload: unknown = null;
-      try { payload = await response.json(); } catch { /* HTTP status remains explicit. */ }
-      throw new Error(`${messageFrom(payload)} (HTTP ${response.status})`);
+      try {
+        payload = await response.json();
+      } catch {
+        /* HTTP status remains explicit. */
+      }
+      throw new Error(
+        `${messageFrom(payload, t("matches.operationFailed"))} (HTTP ${response.status})`,
+      );
     }
     return response.json() as Promise<T>;
   }
@@ -235,7 +251,7 @@ export default function MatchesPage() {
           await loadMatches(profiles[0].id, sessionToken, "", 0);
         }
       } catch (reason) {
-        setError(reason instanceof Error ? reason.message : "Servicio local no disponible.");
+        setError(reason instanceof Error ? reason.message : t("matches.serviceUnavailable"));
       } finally {
         setBusy(false);
       }
@@ -246,22 +262,25 @@ export default function MatchesPage() {
 
   async function refresh(scope: "all" | "stale_or_new") {
     if (!profile) return;
-    setBusy(true); setError(""); setNotice("");
+    setBusy(true);
+    setError("");
+    setNotice("");
     try {
-      const path = scope === "stale_or_new"
-        ? `/api/v1/profiles/${profile.id}/matches/recalculate`
-        : `/api/v1/profiles/${profile.id}/matches/refresh`;
+      const path =
+        scope === "stale_or_new"
+          ? `/api/v1/profiles/${profile.id}/matches/recalculate`
+          : `/api/v1/profiles/${profile.id}/matches/refresh`;
       await request(path, { method: "POST" });
       const matchCount = await loadMatches(profile.id, token, filters, 0);
       const currentStatus = await request<MatchingStatus>("/api/v1/matching/status");
       setStatus(currentStatus);
       setNotice(
         scope === "stale_or_new"
-          ? `Recálculo local completado: ${matchCount} coincidencia(s) visibles.`
-          : `Análisis local completado: ${matchCount} coincidencia(s).`,
+          ? t("matches.noticeRecalculated", { count: matchCount })
+          : t("matches.noticeRefreshed", { count: matchCount }),
       );
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "No se pudo actualizar el análisis.");
+      setError(reason instanceof Error ? reason.message : t("matches.refreshError"));
     } finally {
       setBusy(false);
     }
@@ -290,20 +309,22 @@ export default function MatchesPage() {
     if (staleOnly) params.set("stale_only", "true");
     const query = params.toString();
     setFilters(query);
-    setBusy(true); setError("");
+    setBusy(true);
+    setError("");
     void loadMatches(profile.id, token, query, 0)
       .catch((reason: unknown) => {
-        setError(reason instanceof Error ? reason.message : "No se pudieron filtrar las coincidencias.");
+        setError(reason instanceof Error ? reason.message : t("matches.filterError"));
       })
       .finally(() => setBusy(false));
   }
 
   function changePage(nextOffset: number) {
     if (!profile) return;
-    setBusy(true); setError("");
+    setBusy(true);
+    setError("");
     void loadMatches(profile.id, token, filters, nextOffset)
       .catch((reason: unknown) => {
-        setError(reason instanceof Error ? reason.message : "No se pudo cambiar de página.");
+        setError(reason instanceof Error ? reason.message : t("matches.pageError"));
       })
       .finally(() => setBusy(false));
   }
@@ -312,11 +333,43 @@ export default function MatchesPage() {
 
   return (
     <div className="jobs-shell">
-      <header className="jobs-intro"><p className="eyebrow">Matching explicable</p><h1 id="matches-heading" tabIndex={-1}>Compatibilidad con evidencia.</h1><p className="lede">El score mide compatibilidad con tu perfil confirmado. {DISCLAIMER} No es una garantía ni una decisión de solicitud.</p><div className="button-row"><button className="primary" type="button" onClick={() => void refresh("all")} disabled={busy || !profile || Boolean(storageStatus && !storageStatus.unlocked)}>Actualizar análisis local</button><button type="button" onClick={() => void refresh("stale_or_new")} disabled={busy || !profile || pendingCount === 0 || Boolean(storageStatus && !storageStatus.unlocked)}>Recalcular coincidencias obsoletas/nuevas</button></div></header>
+      <header className="jobs-intro">
+        <p className="eyebrow">{t("matches.kicker")}</p>
+        <h1 id="matches-heading" tabIndex={-1}>
+          {t("matches.title")}
+        </h1>
+        <p className="lede">{t("matches.subtitle")}</p>
+        <div className="button-row">
+          <button
+            className="primary"
+            type="button"
+            onClick={() => void refresh("all")}
+            disabled={busy || !profile || Boolean(storageStatus && !storageStatus.unlocked)}
+          >
+            {t("matches.refreshAll")}
+          </button>
+          <button
+            type="button"
+            onClick={() => void refresh("stale_or_new")}
+            disabled={
+              busy || !profile || pendingCount === 0 || Boolean(storageStatus && !storageStatus.unlocked)
+            }
+          >
+            {t("matches.recalculatePending", { count: pendingCount })}
+          </button>
+        </div>
+      </header>
 
-      <div className="announcer" role="status" aria-live="polite">{notice}</div>
-      {error && <div className="error-banner" role="alert"><strong>No se pudo cargar el matching.</strong> {error}</div>}
-      {busy && <progress aria-label="Calculando compatibilidad local" />}
+      <div className="announcer" role="status" aria-live="polite">
+        {notice}
+      </div>
+      {error && (
+        <div className="error-banner" role="alert">
+          <strong>{t("matches.errorTitle")}</strong> {error}
+        </div>
+      )}
+      {busy && <progress aria-label={t("matches.busyLabel")} />}
+
       {storageStatus && !storageStatus.unlocked ? (
         <StorageUnlockPanel
           status={storageStatus}
@@ -329,110 +382,354 @@ export default function MatchesPage() {
               await unlockStorage(token, passphrase);
               window.location.reload();
             } catch (reason) {
-              setUnlockError(reason instanceof Error ? reason.message : "No se pudo desbloquear.");
+              setUnlockError(
+                reason instanceof Error ? reason.message : t("matches.unlockError"),
+              );
               setBusy(false);
             }
           }}
         />
       ) : (
-      <>
-      <section className="source-grid" aria-labelledby="matching-state-title">
-        <h2 id="matching-state-title">Estado del análisis</h2>
-        {!profile && !busy ? (
-          <p className="empty">Crea primero un perfil profesional para calcular coincidencias.</p>
-        ) : (
-          <dl className="status-list">
-            <div><dt>Perfil</dt><dd>{profile ? formatDisplayName(profile.name) : "Cargando"}</dd></div>
-            <div>
-              <dt>Modo</dt>
-              <dd>
-                {status?.semantic_available
-                  ? locale === "en"
-                    ? "Local AI (semantic search)"
-                    : "IA local (búsqueda semántica)"
-                  : locale === "en"
-                    ? "Safe mode without AI"
-                    : "Modo seguro sin IA"}
-              </dd>
+        <>
+          <section className="source-grid" aria-labelledby="matching-state-title">
+            <h2 id="matching-state-title">{t("matches.statusHeading")}</h2>
+            {!profile && !busy ? (
+              <p className="empty">{t("matches.noProfile")}</p>
+            ) : (
+              <dl className="status-list">
+                <div>
+                  <dt>{t("matches.profileLabel")}</dt>
+                  <dd>{profile ? formatDisplayName(profile.name) : t("matches.loading")}</dd>
+                </div>
+                <div>
+                  <dt>{t("matches.modeLabel")}</dt>
+                  <dd>
+                    {status?.semantic_available
+                      ? t("matches.modeSemantic")
+                      : t("matches.modeSafe")}
+                  </dd>
+                </div>
+                <div>
+                  <dt>{t("matches.privacyLabel")}</dt>
+                  <dd>{t("shell.encryptedLocalNote")}</dd>
+                </div>
+                <div>
+                  <dt>{t("matches.staleLabel")}</dt>
+                  <dd>{overview?.stale_count ?? 0}</dd>
+                </div>
+                <div>
+                  <dt>{t("matches.newLabel")}</dt>
+                  <dd>{overview?.new_count ?? 0}</dd>
+                </div>
+                <div>
+                  <dt>{t("matches.currentLabel")}</dt>
+                  <dd>{overview?.current_count ?? 0}</dd>
+                </div>
+              </dl>
+            )}
+            {status && !status.semantic_available && (
+              <p className="privacy-note">
+                <strong>{t("matches.safeModeTitle")}</strong> {t("matches.safeModeBody")}
+              </p>
+            )}
+            {overview && (
+              <p className="privacy-note">
+                <strong>{t("matches.disclaimer")}</strong> {t("matches.honestyNote")}
+              </p>
+            )}
+          </section>
+
+          {overview && overview.top_opportunities.items.length > 0 && (
+            <section aria-labelledby="top-opportunities-title">
+              <h2 id="top-opportunities-title">{t("matches.topHeading")}</h2>
+              <ul className="job-grid" role="list">
+                {overview.top_opportunities.items.map((item) => (
+                  <li key={item.job_id}>
+                    <article className="match-card">
+                      <header className="match-card-head">
+                        <div className="match-card-title">
+                          <h3>{formatDisplayRole(item.title)}</h3>
+                          <p>{item.company}</p>
+                        </div>
+                        <span className="discover-match-badge">
+                          {t("matches.matchBadge", { score: Math.round(item.score) })}
+                        </span>
+                      </header>
+                      <p className="hint">{t("matches.topDefaultNextStep")}</p>
+                    </article>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+
+          <div className="jobs-tools">
+            <search>
+              <form aria-labelledby="match-filters-title" onSubmit={applyFilters}>
+                <h2 id="match-filters-title">{t("matches.filtersHeading")}</h2>
+                <div className="field-grid">
+                  <div className="field">
+                    <label htmlFor="match-q">{t("matches.filterQuery")}</label>
+                    <input
+                      id="match-q"
+                      name="q"
+                      type="search"
+                      placeholder={t("matches.filterQueryPlaceholder")}
+                      autoCorrect="off"
+                      spellCheck={false}
+                    />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="match-min-score">{t("matches.filterMinScore")}</label>
+                    <input id="match-min-score" name="min_score" type="number" min={0} max={100} />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="match-eligibility">{t("matches.filterEligibility")}</label>
+                    <select id="match-eligibility" name="eligibility">
+                      <option value="">{t("matches.filterAll")}</option>
+                      <option value="eligible">{t("matches.filterEligible")}</option>
+                      <option value="needs_review">{t("matches.filterNeedsReview")}</option>
+                      <option value="blocked">{t("matches.filterBlocked")}</option>
+                    </select>
+                  </div>
+                  <div className="field">
+                    <label htmlFor="match-source">{t("matches.filterSource")}</label>
+                    <select id="match-source" name="source">
+                      <option value="">{t("matches.filterAll")}</option>
+                      <option value="greenhouse">Greenhouse</option>
+                      <option value="lever">Lever</option>
+                      <option value="ashby">Ashby</option>
+                      <option value="rss">RSS</option>
+                      <option value="atom">Atom</option>
+                      <option value="superteam">Superteam</option>
+                      <option value="firecrawl">Firecrawl</option>
+                    </select>
+                  </div>
+                  <div className="field">
+                    <label htmlFor="match-location">{t("matches.filterLocation")}</label>
+                    <input id="match-location" name="location" />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="match-remote">{t("matches.filterRemote")}</label>
+                    <select id="match-remote" name="remote">
+                      <option value="">{t("matches.filterAll")}</option>
+                      <option value="true">{t("matches.filterRemoteOnly")}</option>
+                      <option value="false">{t("matches.filterOnsite")}</option>
+                    </select>
+                  </div>
+                  <div className="field">
+                    <label htmlFor="match-sort">{t("matches.filterSort")}</label>
+                    <select id="match-sort" name="sort" defaultValue="score_desc">
+                      <option value="score_desc">{t("matches.sortScore")}</option>
+                      <option value="coverage_desc">{t("matches.sortCoverage")}</option>
+                      <option value="newest">{t("matches.sortNewest")}</option>
+                    </select>
+                  </div>
+                  <div className="field checks">
+                    <label htmlFor="match-stale">
+                      <input id="match-stale" name="stale_only" type="checkbox" />{" "}
+                      {t("matches.filterStaleOnly")}
+                    </label>
+                  </div>
+                </div>
+                <button type="submit" disabled={busy || !profile}>
+                  {t("matches.filterApply")}
+                </button>
+              </form>
+            </search>
+          </div>
+
+          <section aria-labelledby="matches-results-title">
+            <h2 id="matches-results-title">{t("matches.resultsHeading", { count: total })}</h2>
+            {!busy && matches.length === 0 ? (
+              <p className="empty">
+                {filters ? t("matches.emptyFiltered") : t("matches.emptyNone")}
+              </p>
+            ) : (
+              <ul className="job-grid" role="list">
+                {matches.map((match) => {
+                  const matchedSkills = parseList(match.matched_skills_json);
+                  const skillGaps = parseList(match.skill_gaps_json);
+                  const unknowns = parseList(match.unknowns_json);
+                  const conflicts = parseConstraints(match.hard_constraints_json).filter(
+                    ([, item]) => item.state === "FAIL",
+                  );
+                  return (
+                    <li key={match.id}>
+                      <article className="match-card">
+                        <header className="match-card-head">
+                          <div className="match-card-title">
+                            <div className="match-badges-row">
+                              <span className={eligibilityBadgeClass(match.eligibility_state)}>
+                                {eligibilityStateLabel(match.eligibility_state, t)}
+                              </span>
+                              <span className="badge">
+                                {provenanceStateLabel(match.provenance_state, t)}
+                              </span>
+                              {match.stale ? (
+                                <span className="badge rejected">{t("matches.staleBadge")}</span>
+                              ) : null}
+                            </div>
+                            <h3>{formatDisplayRole(match.title)}</h3>
+                            <p>
+                              {match.company}
+                              {match.location ? ` · ${match.location}` : ""}
+                            </p>
+                          </div>
+                          <span className="discover-match-badge">
+                            {t("matches.matchBadge", { score: Math.round(match.score) })}
+                          </span>
+                        </header>
+
+                        {match.stale ? (
+                          <p className="external-warning">{t("matches.staleWarning")}</p>
+                        ) : null}
+
+                        <ul className="match-score-pills" role="list">
+                          <li>
+                            {t("matches.coverageBadge", {
+                              coverage: Math.round(match.evidence_coverage),
+                            })}
+                          </li>
+                          <li>
+                            {t("matches.dimSkills")}:{" "}
+                            <strong>{formatDimensionScore(match.skills_score, t)}</strong>
+                          </li>
+                          <li>
+                            {t("matches.dimExperience")}:{" "}
+                            <strong>{formatDimensionScore(match.experience_score, t)}</strong>
+                          </li>
+                          <li>
+                            {t("matches.dimPreferences")}:{" "}
+                            <strong>{formatDimensionScore(match.preferences_score, t)}</strong>
+                          </li>
+                          <li>
+                            {t("matches.dimSemantic")}:{" "}
+                            <strong>{formatDimensionScore(match.semantic_score, t)}</strong>
+                          </li>
+                        </ul>
+
+                        <div className="match-breakdown">
+                          <div className="match-fit-box">
+                            <h4>{t("matches.whyFitsHeading")}</h4>
+                            {matchedSkills.length > 0 ? (
+                              <ul className="match-chip-list" role="list">
+                                {matchedSkills.map((skill) => (
+                                  <li key={skill} className="match-chip fit">
+                                    {skill}
+                                  </li>
+                                ))}
+                              </ul>
+                            ) : (
+                              <p>{t("matches.whyFitsEmpty")}</p>
+                            )}
+                          </div>
+
+                          <div className="match-gap-box">
+                            <h4>{t("matches.missingHeading")}</h4>
+                            {skillGaps.length > 0 ? (
+                              <ul className="match-chip-list" role="list">
+                                {skillGaps.map((gap) => (
+                                  <li key={gap} className="match-chip gap">
+                                    {gap}
+                                  </li>
+                                ))}
+                              </ul>
+                            ) : (
+                              <p>{t("matches.missingEmpty")}</p>
+                            )}
+                            {conflicts.length > 0 && (
+                              <p>
+                                <strong>{t("matches.conflictsLabel")}</strong>{" "}
+                                {conflicts
+                                  .map(
+                                    ([name, item]) =>
+                                      `${name}: ${item.evidence ?? t("matches.conflictFallback")}`,
+                                  )
+                                  .join("; ")}
+                              </p>
+                            )}
+                            {unknowns.length > 0 && (
+                              <p>
+                                <strong>{t("matches.unknownsLabel")}</strong>{" "}
+                                {unknowns.map((item) => unknownComponentLabel(item, t)).join(", ")}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+
+                        {profile && (
+                          <VoiceBriefingPanel
+                            target={{ kind: "match", profileId: profile.id, jobId: match.job_id }}
+                            sessionToken={token}
+                            contextLabel={`${formatDisplayRole(match.title)} · ${match.company}`}
+                          />
+                        )}
+
+                        <footer>
+                          <div className="button-row">
+                            {profile && (
+                              <Link
+                                className="button-link primary"
+                                href={`/documents?profile_id=${encodeURIComponent(profile.id)}&job_id=${encodeURIComponent(match.job_id)}&match_id=${encodeURIComponent(match.id)}`}
+                              >
+                                {t("matches.ctaPrepareDocs")}
+                              </Link>
+                            )}
+                            {profile && (
+                              <Link
+                                className="button-link"
+                                href={`/applications?profile_id=${encodeURIComponent(profile.id)}&job_id=${encodeURIComponent(match.job_id)}&match_id=${encodeURIComponent(match.id)}`}
+                              >
+                                {t("matches.ctaPrepareApp")}
+                              </Link>
+                            )}
+                            {match.public_job_url ? (
+                              <a
+                                className="button-link"
+                                href={match.public_job_url}
+                                target="_blank"
+                                rel="noreferrer"
+                              >
+                                {t("matches.ctaOpenOriginal", { company: match.company })}
+                              </a>
+                            ) : (
+                              <span className="hint">{t("matches.noPublicUrl")}</span>
+                            )}
+                          </div>
+                        </footer>
+                      </article>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+
+            <div className="button-row" role="navigation" aria-label={t("matches.paginationAria")}>
+              <button
+                type="button"
+                onClick={() => changePage(Math.max(0, offset - PAGE_SIZE))}
+                disabled={busy || offset === 0}
+              >
+                {t("matches.prev")}
+              </button>
+              <p className="hint">
+                {t("matches.showingRange", {
+                  start: matches.length ? offset + 1 : 0,
+                  end: offset + matches.length,
+                  total,
+                })}
+              </p>
+              <button
+                type="button"
+                onClick={() => changePage(offset + PAGE_SIZE)}
+                disabled={busy || !hasMore}
+              >
+                {t("matches.next")}
+              </button>
             </div>
-            <div><dt>Privacidad</dt><dd>{t("shell.encryptedLocalNote")}</dd></div>
-            <div><dt>Obsoletas</dt><dd>{overview?.stale_count ?? 0}</dd></div>
-            <div><dt>Nuevas sin calcular</dt><dd>{overview?.new_count ?? 0}</dd></div>
-            <div><dt>Actuales</dt><dd>{overview?.current_count ?? 0}</dd></div>
-          </dl>
-        )}
-        {status && !status.semantic_available && (
-          <p className="privacy-note">
-            <strong>
-              {locale === "en" ? "Safe mode without AI active." : "Modo seguro sin IA activo."}
-            </strong>{" "}
-            {locale === "en"
-              ? "Your skills, experience, preferences, and requirements are evaluated locally without needing AI. Semantic similarity stays marked as unknown evidence."
-              : "Tus habilidades, experiencia, preferencias y requisitos se evalúan localmente sin necesidad de IA. La relevancia semántica permanece como evidencia desconocida."}
-          </p>
-        )}
-        {overview && <p className="privacy-note"><strong>{overview.disclaimer}</strong> {overview.honesty}</p>}
-      </section>
-
-      {overview && overview.top_opportunities.items.length > 0 && (
-        <section aria-labelledby="top-opportunities-title">
-          <h2 id="top-opportunities-title">Oportunidades priorizadas</h2>
-          <p className="privacy-note">{overview.top_opportunities.disclaimer}</p>
-          <ul className="job-grid" role="list">
-            {overview.top_opportunities.items.map((item) => (
-              <li key={item.job_id}>
-                <article className="job-card">
-                  <h3>{formatDisplayRole(item.title)}</h3>
-                  <p>{item.company}</p>
-                  <p><strong>{item.score.toFixed(1)} / 100</strong> de compatibilidad</p>
-                  <p>{item.next_steps[0] ?? "Revisa la evidencia confirmada antes de preparar documentos."}</p>
-                </article>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
-
-      <div className="jobs-tools">
-        <search>
-          <form aria-labelledby="match-filters-title" onSubmit={applyFilters}>
-            <h2 id="match-filters-title">Filtros de coincidencias</h2>
-            <div className="field-grid">
-              <div className="field"><label htmlFor="match-q">Texto</label><input id="match-q" name="q" type="search" autoCorrect="off" spellCheck={false} /></div>
-              <div className="field"><label htmlFor="match-min-score">Score mínimo</label><input id="match-min-score" name="min_score" type="number" min={0} max={100} /></div>
-              <div className="field"><label htmlFor="match-eligibility">Elegibilidad</label><select id="match-eligibility" name="eligibility"><option value="">Todas</option><option value="eligible">Elegible</option><option value="needs_review">Requiere revisión</option><option value="blocked">Bloqueada</option></select></div>
-              <div className="field"><label htmlFor="match-source">Fuente</label><select id="match-source" name="source"><option value="">Todas</option><option value="greenhouse">Greenhouse</option><option value="lever">Lever</option><option value="ashby">Ashby</option><option value="rss">RSS</option><option value="atom">Atom</option><option value="superteam">Superteam</option><option value="firecrawl">Firecrawl</option></select></div>
-              <div className="field"><label htmlFor="match-location">Ubicación</label><input id="match-location" name="location" /></div>
-              <div className="field"><label htmlFor="match-remote">Modalidad</label><select id="match-remote" name="remote"><option value="">Todas</option><option value="true">Remoto</option><option value="false">No remoto</option></select></div>
-              <div className="field"><label htmlFor="match-sort">Orden</label><select id="match-sort" name="sort" defaultValue="score_desc"><option value="score_desc">Score</option><option value="coverage_desc">Cobertura</option><option value="newest">Más recientes</option></select></div>
-              <div className="field checks"><label htmlFor="match-stale"><input id="match-stale" name="stale_only" type="checkbox" /> Solo obsoletas</label></div>
-            </div>
-            <button type="submit" disabled={busy || !profile}>Aplicar filtros</button>
-          </form>
-        </search>
-      </div>
-
-      <section aria-labelledby="matches-results-title">
-        <h2 id="matches-results-title">Coincidencias ({total})</h2>
-        {!busy && matches.length === 0 ? <p className="empty">{filters ? "Ninguna coincidencia cumple estos filtros." : "Todavía no hay resultados. Añade empleos abiertos y ejecuta el análisis local."}</p> : <ul className="job-grid" role="list">{matches.map((match) => {
-          const matchedSkills = parseList(match.matched_skills_json);
-          const skillGaps = parseList(match.skill_gaps_json);
-          const unknowns = parseList(match.unknowns_json);
-          const conflicts = parseConstraints(match.hard_constraints_json).filter(([, item]) => item.state === "FAIL");
-          const recommendations = match.recommendations;
-          return <li key={match.id}><article className="job-card"><header><span className="badge">{provenanceStateLabel(match.provenance_state)}</span>{match.stale ? <span className="badge">Obsoleta</span> : null}<h3>{formatDisplayRole(match.title)}</h3><p>{match.company}</p></header><div><p><strong>{match.score.toFixed(1)} / 100</strong> de compatibilidad · cobertura de evidencia {match.evidence_coverage.toFixed(0)}%</p><p><strong>Elegibilidad:</strong> {eligibilityStateLabel(match.eligibility_state)}</p>{match.stale ? <p className="privacy-note">Esta coincidencia está obsoleta porque el perfil, las evidencias, las preferencias o la oferta cambiaron. Recalcula antes de usarla.</p> : null}<dl><div><dt>Semántica</dt><dd>{score(match.semantic_score)}</dd></div><div><dt>Skills</dt><dd>{score(match.skills_score)}</dd></div><div><dt>Experiencia</dt><dd>{score(match.experience_score)}</dd></div><div><dt>Preferencias</dt><dd>{score(match.preferences_score)}</dd></div></dl><h4>Skills coincidentes</h4><p>{matchedSkills.length ? matchedSkills.join(", ") : "Ninguna confirmada"}</p><h4>Brechas de skills</h4><p>{skillGaps.length ? skillGaps.join(", ") : "Ninguna explícita"}</p><h4>Conflictos obligatorios</h4><p>{conflicts.length ? conflicts.map(([name, item]) => `${name}: ${item.evidence ?? "conflicto explícito"}`).join("; ") : "Ninguno explícito"}</p><h4>Evidencia desconocida</h4><p>{unknowns.length ? unknowns.map(unknownComponentLabel).join(", ") : "Ninguna"}</p>{recommendations ? <><h4>Recomendaciones honestas</h4><p>{recommendations.disclaimer}</p><p><strong>Fortalezas verificadas:</strong> {recommendations.strengths.join(" ")}</p><p><strong>Brechas no verificadas:</strong> {recommendations.gaps.length ? recommendations.gaps.join(" ") : "Ninguna explícita."}</p><p><strong>Bloqueos:</strong> {recommendations.blockers.length ? recommendations.blockers.join(" ") : "Ninguno explícito."}</p><p><strong>Siguientes pasos:</strong> {recommendations.next_steps.join(" ")}</p><p className="privacy-note">{recommendations.honesty}</p></> : null}</div>{profile && <VoiceBriefingPanel target={{ kind: "match", profileId: profile.id, jobId: match.job_id }} sessionToken={token} contextLabel={`${formatDisplayRole(match.title)} · ${match.company}`} />}<footer><div className="button-row">{profile && <Link className="button-link" href={`/documents?profile_id=${encodeURIComponent(profile.id)}&job_id=${encodeURIComponent(match.job_id)}&match_id=${encodeURIComponent(match.id)}`}>Preparar documentos</Link>}{profile && <Link className="button-link" href={`/applications?profile_id=${encodeURIComponent(profile.id)}&job_id=${encodeURIComponent(match.job_id)}&match_id=${encodeURIComponent(match.id)}`}>Preparar candidatura</Link>}{match.public_job_url ? <a className="button-link" href={match.public_job_url} target="_blank" rel="noreferrer">Abrir publicación original de {match.company}</a> : <p>La fuente no proporcionó un enlace público.</p>}</div></footer></article></li>;
-        })}</ul>}
-        <div className="button-row" role="navigation" aria-label="Paginación de coincidencias">
-          <button type="button" onClick={() => changePage(Math.max(0, offset - PAGE_SIZE))} disabled={busy || offset === 0}>Anterior</button>
-          <p className="hint">
-            {locale === "en"
-              ? `Showing ${matches.length ? offset + 1 : 0}–${offset + matches.length} of ${total}`
-              : `Mostrando ${matches.length ? offset + 1 : 0}–${offset + matches.length} de ${total}`}
-          </p>
-          <button type="button" onClick={() => changePage(offset + PAGE_SIZE)} disabled={busy || !hasMore}>Siguiente</button>
-        </div>
-      </section>
-      </>
+          </section>
+        </>
       )}
     </div>
   );
