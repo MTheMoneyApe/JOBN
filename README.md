@@ -10,7 +10,7 @@ Your career profile, evidence, documents, application state, and review history 
 
 ## Demo
 
-[Open the JOBN demo](https://jobn-career.juicyparsnip3.chatgpt.site) · [@jobn_ai](https://x.com/jobn_ai)
+[Open the JOBN demo](https://jobn.vercel.app) · [@jobn_ai](https://x.com/jobn_ai)
 
 The hosted demo uses sample data. The local product keeps private career data on your device. JOBN prepares materials for your review; **you submit every application yourself on the employer's site**.
 
