@@ -7,6 +7,7 @@ import {
   StorageUnlockPanel,
   type StorageSecurityStatus,
 } from "../_components/storage-unlock-panel";
+import { formatDisplayRole } from "../_lib/display-format";
 import { formatJobDescription } from "../_lib/job-description";
 import { bootstrapLocalSession, localFetch } from "../_lib/local-api";
 import { fetchStorageStatus, unlockStorage } from "../_lib/storage-security";
@@ -532,7 +533,7 @@ export default function JobsPage() {
         <form action="/api/v1/jobs/discover/firecrawl" method="post" aria-labelledby="firecrawl-title" onSubmit={firecrawl}><h2 id="firecrawl-title">Búsqueda web opcional</h2>{externalSearchConfigured && <p className="hint">La búsqueda externa ya se ha usado en este espacio local; sus resultados permanecen cifrados.</p>}<p id="firecrawl-warning" className="external-warning"><strong>Firecrawl es externo y opcional.</strong> Solo si confirmas esta búsqueda, los términos, ubicación y preferencia remota saldrán de este dispositivo. JOBN no envía tu perfil, CV, skills ni historial.</p><div className="field"><label htmlFor="external-query">Términos públicos <span aria-hidden="true">*</span></label><input id="external-query" name="query" required minLength={2} maxLength={300} aria-describedby="firecrawl-warning" /></div><div className="field-grid"><div className="field"><label htmlFor="external-location">Ubicación pública</label><input id="external-location" name="location" maxLength={150} /></div><div className="field"><label htmlFor="external-remote">Modalidad</label><select id="external-remote" name="remote"><option value="any">Cualquiera</option><option value="true">Remoto</option><option value="false">Presencial</option></select></div></div><button className="primary" type="submit" disabled={busy}>Confirmar búsqueda externa</button></form>
       </div>
 
-      <section aria-labelledby="results-title"><h2 id="results-title">Resultados ({total})</h2>{jobs.length === 0 ? <p className="empty">No hay empleos para estos filtros. Los fallos se muestran arriba.</p> : <ul className="job-grid" role="list">{jobs.map((job) => <li key={job.id}><article className="job-card"><header><span className="badge">{provenanceStateLabel(job.provenance_state)}</span><h3>{job.title}</h3><p>{job.company}</p></header><dl><div><dt>Ubicación</dt><dd>{[job.location, job.country].filter(Boolean).join(", ") || "No indicada"}</dd></div><div><dt>Modalidad</dt><dd>{workplaceTypeLabel(job.workplace_type)}</dd></div><div><dt>Verificado</dt><dd>{new Date(job.last_verified).toLocaleString()}</dd></div></dl><button type="button" onClick={() => setSelected(job)}>Inspeccionar <span className="visually-hidden">{job.title} en {job.company}</span></button></article></li>)}</ul>}
+      <section aria-labelledby="results-title"><h2 id="results-title">Resultados ({total})</h2>{jobs.length === 0 ? <p className="empty">No hay empleos para estos filtros. Los fallos se muestran arriba.</p> : <ul className="job-grid" role="list">{jobs.map((job) => <li key={job.id}><article className="job-card"><header><span className="badge">{provenanceStateLabel(job.provenance_state)}</span><h3>{formatDisplayRole(job.title)}</h3><p>{job.company}</p></header><dl><div><dt>Ubicación</dt><dd>{[job.location, job.country].filter(Boolean).join(", ") || "No indicada"}</dd></div><div><dt>Modalidad</dt><dd>{workplaceTypeLabel(job.workplace_type)}</dd></div><div><dt>Verificado</dt><dd>{new Date(job.last_verified).toLocaleString()}</dd></div></dl><button type="button" onClick={() => setSelected(job)}>Inspeccionar <span className="visually-hidden">{formatDisplayRole(job.title)} en {job.company}</span></button></article></li>)}</ul>}
         <div className="button-row" role="navigation" aria-label="Paginación de empleos">
           <button type="button" onClick={() => changePage(Math.max(0, offset - PAGE_SIZE))} disabled={busy || offset === 0}>Anterior</button>
           <p className="hint">
@@ -549,7 +550,7 @@ export default function JobsPage() {
         return (
           <aside className="job-detail" aria-labelledby="job-detail-title">
             <button type="button" onClick={() => setSelected(null)}>Cerrar detalle</button>
-            <h2 id="job-detail-title">{selected.title}</h2>
+            <h2 id="job-detail-title">{formatDisplayRole(selected.title)}</h2>
             <p className="lede">{selected.company} · {[selected.location, selected.country].filter(Boolean).join(", ") || "Ubicación no indicada"}</p>
             {descriptionParagraphs.length > 0 ? (
               descriptionParagraphs.map((paragraph, index) => <p key={index}>{paragraph}</p>)

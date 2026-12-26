@@ -7,6 +7,7 @@ import { FormEvent, useEffect, useRef, useState } from "react";
 import { useI18n } from "./_components/app-preferences-provider";
 import { StorageUnlockPanel } from "./_components/storage-unlock-panel";
 import { bootstrapLocalSession, localFetch } from "./_lib/local-api";
+import { formatDisplayName, formatDisplayRole } from "./_lib/display-format";
 
 type WorkExperience = {
   employer: string;
@@ -582,7 +583,7 @@ export default function Home() {
     ? t("dashboard.statusAiReady")
     : t("dashboard.statusSafeMode");
 
-  const firstName = profile?.name.trim().split(/\s+/)[0] ?? "";
+  const firstName = formatDisplayName(profile?.name.trim().split(/\s+/)[0]);
   const topMatches = [...dashboardMatches]
     .sort((a, b) => b.score - a.score)
     .slice(0, 3);
@@ -1212,7 +1213,7 @@ export default function Home() {
                   {topMatches.map((match) => (
                     <li key={match.id} className="dashboard-match-item">
                       <div className="dashboard-match-meta">
-                        <strong>{match.title}</strong>
+                        <strong>{formatDisplayRole(match.title)}</strong>
                         <span>{match.company}</span>
                       </div>
                       <span

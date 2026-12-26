@@ -789,7 +789,7 @@ export function ProfileEditorPanel() {
                 {resumes.map((resume) => (
                   <article className="item resume-item" key={resume.id}>
                     <div>
-                      <h3>{resume.file_name}</h3>
+                      <h3 className="path-code">{resume.file_name}</h3>
                       {resume.is_active ? (
                         <span className="badge confirmed">
                           {t("profile.resumeActiveBadge")}

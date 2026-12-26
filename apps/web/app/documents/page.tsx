@@ -8,6 +8,7 @@ import {
   StorageUnlockPanel,
   type StorageSecurityStatus,
 } from "../_components/storage-unlock-panel";
+import { formatDisplayName, formatDisplayRole } from "../_lib/display-format";
 import { bootstrapLocalSession, localFetch } from "../_lib/local-api";
 import { fetchStorageStatus, unlockStorage } from "../_lib/storage-security";
 
@@ -748,7 +749,7 @@ export default function DocumentsPage() {
                 ) : (
                   profiles.map((item) => (
                     <option key={item.id} value={item.id}>
-                      {item.name}
+                      {formatDisplayName(item.name)}
                     </option>
                   ))
                 )}
@@ -768,7 +769,7 @@ export default function DocumentsPage() {
                 ) : (
                   jobs.map((job) => (
                     <option key={job.id} value={job.id}>
-                      {job.title} — {job.company}
+                      {formatDisplayRole(job.title)} — {job.company}
                     </option>
                   ))
                 )}

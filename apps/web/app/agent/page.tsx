@@ -10,6 +10,7 @@ import {
   type StorageSecurityStatus,
 } from "../_components/storage-unlock-panel";
 import { bootstrapLocalSession, localFetch } from "../_lib/local-api";
+import { formatDisplayName } from "../_lib/display-format";
 import { fetchStorageStatus, unlockStorage } from "../_lib/storage-security";
 
 type Profile = { id: string; name: string };
@@ -471,7 +472,7 @@ export default function AgentPage() {
                 <option value="">Selecciona un perfil</option>
                 {profiles.map((profile) => (
                   <option key={profile.id} value={profile.id}>
-                    {profile.name}
+                    {formatDisplayName(profile.name)}
                   </option>
                 ))}
               </select>

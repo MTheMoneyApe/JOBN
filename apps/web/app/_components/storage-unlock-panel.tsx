@@ -45,7 +45,7 @@ export function StorageUnlockPanel({
       </p>
       <p className="privacy-note">
         <strong>Sin recuperación en la nube.</strong> Si olvidas la frase de acceso, JOBN no
-        puede restablecerla. Conserva una copia de seguridad `.jobnbackup` y la frase usada
+        puede restablecerla. Conserva una copia de seguridad .jobnbackup y la frase usada
         al exportarla.
       </p>
       {error ? (

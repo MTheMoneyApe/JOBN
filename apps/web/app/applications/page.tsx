@@ -13,6 +13,7 @@ import {
   StorageUnlockPanel,
   type StorageSecurityStatus,
 } from "../_components/storage-unlock-panel";
+import { formatDisplayName, formatDisplayRole } from "../_lib/display-format";
 import { bootstrapLocalSession, localFetch } from "../_lib/local-api";
 import { fetchStorageStatus, unlockStorage } from "../_lib/storage-security";
 
@@ -1415,7 +1416,7 @@ export default function ApplicationsPage() {
                 ) : (
                   profiles.map((item) => (
                     <option key={item.id} value={item.id}>
-                      {item.name}
+                      {formatDisplayName(item.name)}
                     </option>
                   ))
                 )}
@@ -1435,7 +1436,7 @@ export default function ApplicationsPage() {
                 ) : (
                   jobs.map((job) => (
                     <option key={job.id} value={job.id}>
-                      {job.title} — {job.company}
+                      {formatDisplayRole(job.title)} — {job.company}
                       {job.status === "closed" ? " (cerrado)" : ""}
                     </option>
                   ))
@@ -1530,7 +1531,7 @@ export default function ApplicationsPage() {
                 disabled={busy}
               />
               {(selectedCreateJob?.application_url || selectedCreateJob?.public_job_url) && (
-                <span className="hint">
+                <span className="hint path-code">
                   URL detectada en la oferta:{" "}
                   {selectedCreateJob.application_url ?? selectedCreateJob.public_job_url}
                 </span>
@@ -1590,7 +1591,7 @@ export default function ApplicationsPage() {
                     <article key={item.id} className="item">
                       <div>
                         <h3>
-                          {job ? `${job.title} — ${job.company}` : "Oferta asociada"}
+                          {job ? `${formatDisplayRole(job.title)} — ${job.company}` : "Oferta asociada"}
                         </h3>
                         <p>
                           <span className={appStateBadgeClass(item.state)}>
@@ -1659,7 +1660,7 @@ export default function ApplicationsPage() {
               <h2 id="application-detail-heading">
                 Detalle de la candidatura:{" "}
                 {selectedAppJob
-                  ? `${selectedAppJob.title} — ${selectedAppJob.company}`
+                  ? `${formatDisplayRole(selectedAppJob.title)} — ${selectedAppJob.company}`
                   : "Paquete seleccionado"}
               </h2>
 
@@ -1705,7 +1706,7 @@ export default function ApplicationsPage() {
                   <dt>Puesto y empresa</dt>
                   <dd>
                     {selectedAppJob
-                      ? `${selectedAppJob.title} · ${selectedAppJob.company}`
+                      ? `${formatDisplayRole(selectedAppJob.title)} · ${selectedAppJob.company}`
                       : "Oferta local"}
                   </dd>
                 </div>
@@ -1960,7 +1961,7 @@ export default function ApplicationsPage() {
               sessionToken={token}
               contextLabel={
                 selectedAppJob
-                  ? `${selectedAppJob.title} · ${selectedAppJob.company}`
+                  ? `${formatDisplayRole(selectedAppJob.title)} · ${selectedAppJob.company}`
                   : undefined
               }
             />
