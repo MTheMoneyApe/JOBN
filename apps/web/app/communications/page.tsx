@@ -88,7 +88,8 @@ type Suggestion = {
   reason: string;
 };
 
-function statusLabel(value: string, locale: "es" | "en"): string {
+function statusLabel(value: string | null | undefined, locale: "es" | "en"): string {
+  if (!value) return "";
   const es: Record<string, string> = {
     not_configured: "No configurado",
     configured: "Configurado",
