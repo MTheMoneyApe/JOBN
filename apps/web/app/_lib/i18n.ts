@@ -488,6 +488,13 @@ const ES_MESSAGES = {
   "discover.errorBannerPrefix": "No se pudo completar la operación.",
   "discover.serviceUnavailable": "Servicio local no disponible.",
   "discover.unexpectedError": "Error inesperado.",
+
+  // Profile work experience review
+  "profile.experienceHeading": "Experiencia laboral",
+  "profile.experienceEmpty": "Todavía no hay experiencias registradas en tu perfil.",
+  "profile.experienceAdd": "Añadir experiencia",
+  "profile.experienceRemove": "Eliminar",
+  "profile.experienceItemLabel": "Experiencia {index}",
 } as const;
 
 export type MessageKey = keyof typeof ES_MESSAGES;
@@ -979,6 +986,13 @@ const EN_MESSAGES: Record<MessageKey, string> = {
   "discover.errorBannerPrefix": "Operation could not be completed.",
   "discover.serviceUnavailable": "Local service unavailable.",
   "discover.unexpectedError": "Unexpected error.",
+
+  // Profile work experience review
+  "profile.experienceHeading": "Work experience",
+  "profile.experienceEmpty": "No work experience entries saved on your profile yet.",
+  "profile.experienceAdd": "Add experience",
+  "profile.experienceRemove": "Remove",
+  "profile.experienceItemLabel": "Experience {index}",
 };
 
 export const MESSAGES: Record<Locale, Record<MessageKey, string>> = {

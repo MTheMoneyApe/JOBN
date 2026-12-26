@@ -893,54 +893,55 @@ export default function Home() {
                     ) : (
                       <div className="item-list">
                         {draft.work_experience.map((item, index) => (
-                          <article className="item" key={`${item.employer}-${item.title}-${index}`}>
-                            <div className="field-grid">
-                              <div className="field">
-                                <label htmlFor={`work-title-${index}`}>{t("onboarding.workRole")}</label>
-                                <input
-                                  id={`work-title-${index}`}
-                                  value={item.title}
-                                  onChange={(event) => updateWork(index, { title: event.target.value })}
-                                />
-                              </div>
-                              <div className="field">
-                                <label htmlFor={`work-employer-${index}`}>{t("onboarding.workEmployer")}</label>
-                                <input
-                                  id={`work-employer-${index}`}
-                                  value={item.employer}
-                                  onChange={(event) => updateWork(index, { employer: event.target.value })}
-                                />
-                              </div>
-                              <div className="field">
-                                <label htmlFor={`work-start-${index}`}>{t("onboarding.workStart")}</label>
-                                <input
-                                  id={`work-start-${index}`}
-                                  value={item.start_date ?? ""}
-                                  onChange={(event) => updateWork(index, { start_date: event.target.value || null })}
-                                />
-                              </div>
-                              <div className="field">
-                                <label htmlFor={`work-end-${index}`}>{t("onboarding.workEnd")}</label>
-                                <input
-                                  id={`work-end-${index}`}
-                                  value={item.end_date ?? ""}
-                                  onChange={(event) => updateWork(index, { end_date: event.target.value || null })}
-                                />
-                              </div>
-                              <div className="field">
-                                <label htmlFor={`work-location-${index}`}>{t("onboarding.workLocation")}</label>
-                                <input
-                                  id={`work-location-${index}`}
-                                  value={item.location ?? ""}
-                                  onChange={(event) => updateWork(index, { location: event.target.value || null })}
-                                />
-                              </div>
+                          <article
+                            className="experience-card"
+                            key={`${item.employer}-${item.title}-${index}`}
+                          >
+                            <div className="field">
+                              <label htmlFor={`work-title-${index}`}>{t("onboarding.workRole")}</label>
+                              <input
+                                id={`work-title-${index}`}
+                                value={item.title}
+                                onChange={(event) => updateWork(index, { title: event.target.value })}
+                              />
                             </div>
                             <div className="field">
+                              <label htmlFor={`work-employer-${index}`}>{t("onboarding.workEmployer")}</label>
+                              <input
+                                id={`work-employer-${index}`}
+                                value={item.employer}
+                                onChange={(event) => updateWork(index, { employer: event.target.value })}
+                              />
+                            </div>
+                            <div className="field">
+                              <label htmlFor={`work-start-${index}`}>{t("onboarding.workStart")}</label>
+                              <input
+                                id={`work-start-${index}`}
+                                value={item.start_date ?? ""}
+                                onChange={(event) => updateWork(index, { start_date: event.target.value || null })}
+                              />
+                            </div>
+                            <div className="field">
+                              <label htmlFor={`work-end-${index}`}>{t("onboarding.workEnd")}</label>
+                              <input
+                                id={`work-end-${index}`}
+                                value={item.end_date ?? ""}
+                                onChange={(event) => updateWork(index, { end_date: event.target.value || null })}
+                              />
+                            </div>
+                            <div className="field experience-field-full">
+                              <label htmlFor={`work-location-${index}`}>{t("onboarding.workLocation")}</label>
+                              <input
+                                id={`work-location-${index}`}
+                                value={item.location ?? ""}
+                                onChange={(event) => updateWork(index, { location: event.target.value || null })}
+                              />
+                            </div>
+                            <div className="field experience-field-full">
                               <label htmlFor={`work-description-${index}`}>{t("onboarding.workDescription")}</label>
                               <textarea
                                 id={`work-description-${index}`}
-                                rows={4}
+                                rows={5}
                                 value={item.description ?? ""}
                                 onChange={(event) => updateWork(index, { description: event.target.value || null })}
                               />

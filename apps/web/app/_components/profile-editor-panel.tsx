@@ -154,6 +154,7 @@ export function ProfileEditorPanel() {
   const [token, setToken] = useState("");
   const [system, setSystem] = useState<SystemStatus | null>(null);
   const [profile, setProfile] = useState<Profile | null>(null);
+  const [workExperience, setWorkExperience] = useState<WorkExperience[]>([]);
   const [resumes, setResumes] = useState<Resume[]>([]);
   const [preferences, setPreferences] = useState<Preferences | null>(null);
   const [openJobCount, setOpenJobCount] = useState(0);
@@ -226,6 +227,7 @@ export function ProfileEditorPanel() {
       setSystem(status);
       if (!status.storage.unlocked) {
         setProfile(null);
+        setWorkExperience([]);
         setResumes([]);
         setPreferences(null);
         setOpenJobCount(0);
@@ -238,9 +240,11 @@ export function ProfileEditorPanel() {
       );
       if (profiles[0]) {
         setProfile(profiles[0]);
+        setWorkExperience(profiles[0].work_experience ?? []);
         await loadProfileDetails(profiles[0].id, sessionToken);
       } else {
         setProfile(null);
+        setWorkExperience([]);
         setResumes([]);
         setPreferences(null);
         setOpenJobCount(0);
@@ -307,10 +311,45 @@ export function ProfileEditorPanel() {
     }
   }
 
+  function updateExperience(index: number, patch: Partial<WorkExperience>) {
+    setWorkExperience((current) =>
+      current.map((item, idx) => (idx === index ? { ...item, ...patch } : item)),
+    );
+  }
+
+  function addExperience() {
+    setWorkExperience((current) => [
+      ...current,
+      {
+        title: "",
+        employer: "",
+        start_date: null,
+        end_date: null,
+        location: null,
+        description: null,
+      },
+    ]);
+  }
+
+  function removeExperience(index: number) {
+    setWorkExperience((current) => current.filter((_, idx) => idx !== index));
+  }
+
   async function saveProfile(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!profile) return;
     const form = new FormData(event.currentTarget);
+    const sanitizedExperience = workExperience
+      .map((item) => ({
+        title: item.title.trim(),
+        employer: item.employer.trim(),
+        start_date: item.start_date?.trim() || null,
+        end_date: item.end_date?.trim() || null,
+        location: item.location?.trim() || null,
+        description: item.description?.trim() || null,
+      }))
+      .filter((item) => item.title.length > 0 && item.employer.length > 0);
+
     await run(async () => {
       const updated = await request<Profile>(`/api/v1/profiles/${profile.id}`, {
         method: "PATCH",
@@ -321,6 +360,7 @@ export function ProfileEditorPanel() {
           location: String(form.get("location") ?? "") || null,
           headline: String(form.get("headline") ?? "") || null,
           summary: String(form.get("summary") ?? "") || null,
+          work_experience: sanitizedExperience,
           technical_skills: splitLines(
             String(form.get("technical_skills") ?? ""),
           ),
@@ -333,6 +373,7 @@ export function ProfileEditorPanel() {
         }),
       });
       setProfile(updated);
+      setWorkExperience(updated.work_experience ?? []);
       await loadProfileDetails(updated.id);
       setNotice(t("profile.noticeProfileSaved"));
     });
@@ -573,6 +614,134 @@ export function ProfileEditorPanel() {
                   defaultValue={profile.summary ?? ""}
                 />
               </div>
+
+              <section aria-labelledby="profile-experience-heading">
+                <div className="experience-card-head">
+                  <h3 id="profile-experience-heading">
+                    {t("profile.experienceHeading")}
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={addExperience}
+                    disabled={busy}
+                  >
+                    {t("profile.experienceAdd")}
+                  </button>
+                </div>
+
+                {workExperience.length === 0 ? (
+                  <p className="empty">{t("profile.experienceEmpty")}</p>
+                ) : (
+                  <div className="item-list">
+                    {workExperience.map((item, index) => (
+                      <article
+                        className="experience-card"
+                        key={`profile-work-${index}`}
+                      >
+                        <div className="experience-card-head">
+                          <strong>
+                            {t("profile.experienceItemLabel", {
+                              index: index + 1,
+                            })}
+                          </strong>
+                          <button
+                            type="button"
+                            onClick={() => removeExperience(index)}
+                            disabled={busy}
+                          >
+                            {t("profile.experienceRemove")}
+                          </button>
+                        </div>
+                        <div className="field">
+                          <label htmlFor={`profile-work-title-${index}`}>
+                            {t("onboarding.workRole")}
+                          </label>
+                          <input
+                            id={`profile-work-title-${index}`}
+                            value={item.title}
+                            onChange={(event) =>
+                              updateExperience(index, {
+                                title: event.target.value,
+                              })
+                            }
+                          />
+                        </div>
+                        <div className="field">
+                          <label htmlFor={`profile-work-employer-${index}`}>
+                            {t("onboarding.workEmployer")}
+                          </label>
+                          <input
+                            id={`profile-work-employer-${index}`}
+                            value={item.employer}
+                            onChange={(event) =>
+                              updateExperience(index, {
+                                employer: event.target.value,
+                              })
+                            }
+                          />
+                        </div>
+                        <div className="field">
+                          <label htmlFor={`profile-work-start-${index}`}>
+                            {t("onboarding.workStart")}
+                          </label>
+                          <input
+                            id={`profile-work-start-${index}`}
+                            value={item.start_date ?? ""}
+                            onChange={(event) =>
+                              updateExperience(index, {
+                                start_date: event.target.value || null,
+                              })
+                            }
+                          />
+                        </div>
+                        <div className="field">
+                          <label htmlFor={`profile-work-end-${index}`}>
+                            {t("onboarding.workEnd")}
+                          </label>
+                          <input
+                            id={`profile-work-end-${index}`}
+                            value={item.end_date ?? ""}
+                            onChange={(event) =>
+                              updateExperience(index, {
+                                end_date: event.target.value || null,
+                              })
+                            }
+                          />
+                        </div>
+                        <div className="field experience-field-full">
+                          <label htmlFor={`profile-work-location-${index}`}>
+                            {t("onboarding.workLocation")}
+                          </label>
+                          <input
+                            id={`profile-work-location-${index}`}
+                            value={item.location ?? ""}
+                            onChange={(event) =>
+                              updateExperience(index, {
+                                location: event.target.value || null,
+                              })
+                            }
+                          />
+                        </div>
+                        <div className="field experience-field-full">
+                          <label htmlFor={`profile-work-description-${index}`}>
+                            {t("onboarding.workDescription")}
+                          </label>
+                          <textarea
+                            id={`profile-work-description-${index}`}
+                            rows={5}
+                            value={item.description ?? ""}
+                            onChange={(event) =>
+                              updateExperience(index, {
+                                description: event.target.value || null,
+                              })
+                            }
+                          />
+                        </div>
+                      </article>
+                    ))}
+                  </div>
+                )}
+              </section>
 
               <div className="field">
                 <label htmlFor="profile-page-tech-skills">
