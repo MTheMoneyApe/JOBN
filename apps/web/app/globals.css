@@ -1387,6 +1387,178 @@
     max-inline-size: 18ch;
   }
 
+  .discover-hero {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 14px 20px;
+    margin-block-end: 20px;
+    min-inline-size: 0;
+  }
+
+  .discover-hero-copy {
+    display: grid;
+    gap: 6px;
+    min-inline-size: 0;
+  }
+
+  .discover-hero-copy .lede {
+    margin: 0;
+  }
+
+  .discover-toolbar {
+    display: grid;
+    gap: 12px;
+    margin-block-end: 20px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: var(--surface);
+    padding: 16px;
+    min-inline-size: 0;
+  }
+
+  .discover-search-form {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    align-items: stretch;
+    min-inline-size: 0;
+  }
+
+  .discover-search-form input[type="search"] {
+    flex: 1 1 14rem;
+    min-inline-size: 0;
+  }
+
+  .discover-chips {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    min-inline-size: 0;
+  }
+
+  .discover-chip {
+    min-block-size: 38px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: var(--control-bg);
+    color: var(--muted);
+    padding: 6px 14px;
+    font-size: 0.86rem;
+    font-weight: 700;
+  }
+
+  .discover-chip:hover:not(:disabled) {
+    border-color: var(--mint-border);
+    color: var(--ink);
+  }
+
+  .discover-chip[aria-pressed="true"] {
+    border-color: var(--mint);
+    background: var(--mint);
+    color: var(--mint-ink);
+  }
+
+  .discover-chip[aria-pressed="true"]:hover:not(:disabled) {
+    border-color: var(--mint);
+    background: var(--mint);
+    color: var(--mint-ink);
+    filter: brightness(0.95);
+  }
+
+  .discover-empty-card {
+    display: grid;
+    gap: 14px;
+    margin-block: 16px 24px;
+    border: 1px solid var(--mint-border);
+    border-radius: 12px;
+    background: var(--surface);
+    padding: clamp(18px, 3vw, 28px);
+    box-shadow: 0 8px 24px color-mix(in srgb, var(--shadow) 28%, transparent);
+    min-inline-size: 0;
+  }
+
+  .discover-empty-card h2 {
+    margin: 0;
+  }
+
+  .discover-empty-card p {
+    margin: 0;
+    color: var(--muted);
+    max-inline-size: 46rem;
+    overflow-wrap: anywhere;
+  }
+
+  .discover-card-badges {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    margin-block-end: 8px;
+    min-inline-size: 0;
+  }
+
+  .badge.match-badge {
+    border-color: var(--mint-border);
+    background: var(--mint-soft);
+    color: var(--mint-text);
+    font-weight: 800;
+    letter-spacing: 0.04em;
+  }
+
+  .badge.category-web3 {
+    border-color: var(--lilac-border);
+    background: var(--lilac-soft);
+    color: var(--lilac);
+  }
+
+  .badge.category-freelance {
+    border-color: var(--pink);
+    background: var(--pink-soft);
+    color: var(--ink);
+  }
+
+  .badge.category-traditional {
+    border-color: var(--line);
+    background: var(--panel);
+    color: var(--muted);
+  }
+
+  .discover-advanced-accordion {
+    margin-block-start: 2rem;
+    min-inline-size: 0;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: var(--panel);
+    padding: 18px;
+  }
+
+  .discover-advanced-accordion > summary {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 6px 12px;
+    cursor: pointer;
+    font-weight: 700;
+    color: var(--ink);
+  }
+
+  .discover-advanced-accordion[open] > summary {
+    margin-block-end: 1rem;
+    padding-block-end: 0.75rem;
+    border-block-end: 1px solid var(--line-soft);
+  }
+
+  .discover-advanced-body {
+    display: grid;
+    gap: 1.5rem;
+    min-inline-size: 0;
+  }
+
   .source-grid {
     margin-block: 2rem;
   }
