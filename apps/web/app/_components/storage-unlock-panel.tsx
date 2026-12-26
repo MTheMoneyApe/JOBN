@@ -2,6 +2,8 @@
 
 import { FormEvent, useState } from "react";
 
+import { useI18n } from "./app-preferences-provider";
+
 export type StorageSecurityStatus = {
   encrypted: boolean;
   unlocked: boolean;
@@ -25,6 +27,7 @@ export function StorageUnlockPanel({
   error,
   onUnlock,
 }: StorageUnlockPanelProps) {
+  const { t } = useI18n();
   const [passphrase, setPassphrase] = useState("");
   const needsPassphrase = Boolean(status?.passphrase_configured);
 
@@ -37,26 +40,21 @@ export function StorageUnlockPanel({
 
   return (
     <section className="panel" aria-labelledby="storage-unlock-title">
-      <p className="step-kicker">Espacio local protegido</p>
-      <h2 id="storage-unlock-title">Desbloquea tus datos para continuar</h2>
-      <p>
-        JOBN no puede leer tu perfil ni tus documentos mientras el almacenamiento está
-        bloqueado.
-      </p>
+      <p className="step-kicker">{t("unlock.kicker")}</p>
+      <h2 id="storage-unlock-title">{t("unlock.title")}</h2>
+      <p>{t("unlock.body")}</p>
       <p className="privacy-note">
-        <strong>Sin recuperación en la nube.</strong> Si olvidas la frase de acceso, JOBN no
-        puede restablecerla. Conserva una copia de seguridad .jobnbackup y la frase usada
-        al exportarla.
+        <strong>{t("unlock.noRecoveryStrong")}</strong> {t("unlock.noRecoveryBody")}
       </p>
       {error ? (
         <div className="error-banner" role="alert">
-          <strong>No se pudo desbloquear.</strong> {error}
+          <strong>{t("unlock.errorTitle")}</strong> {error}
         </div>
       ) : null}
       <form onSubmit={(event) => void handleSubmit(event)}>
         {needsPassphrase ? (
           <div className="field">
-            <label htmlFor="unlock-passphrase">Frase de acceso</label>
+            <label htmlFor="unlock-passphrase">{t("unlock.passphraseLabel")}</label>
             <input
               id="unlock-passphrase"
               name="passphrase"
@@ -71,7 +69,7 @@ export function StorageUnlockPanel({
           </div>
         ) : null}
         <button className="primary" type="submit" disabled={busy}>
-          Desbloquear datos locales
+          {t("unlock.submit")}
         </button>
       </form>
     </section>
