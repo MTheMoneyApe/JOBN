@@ -133,9 +133,12 @@ def test_curated_catalog_and_starter_pack_are_idempotent_and_require_auth(tmp_pa
         assert len(curated_before) == len(STARTER_PACK_SOURCES)
         assert {item["category"] for item in curated_before} == {
             "traditional",
-            "freelance",
             "web3",
         }
+        categories_by_label = {item["label"]: item["category"] for item in curated_before}
+        assert categories_by_label["GitLab"] == "traditional"
+        assert categories_by_label["Remote"] == "traditional"
+        assert categories_by_label["Deel"] == "traditional"
         assert all(item["activated"] is False for item in curated_before)
 
         first = client.post(
@@ -281,51 +284,58 @@ def test_jobs_endpoint_exposes_category_filtering_and_single_query_match_score(
         assert madrid_page["total"] >= 1
         assert all("Madrid" in (item["location"] or "") for item in madrid_page["items"])
 
-        # Insert a real job_matches row for one web3 job and verify profile_id returns match_score.
+        # Insert two real job_matches rows and verify profile_id orders by match_score DESC NULLS LAST.
         target_job_id = web3_page["items"][0]["id"]
+        higher_job_id = web3_page["items"][2]["id"]
         with storage.transaction() as conn:
-            conn.execute(
-                "INSERT INTO job_matches("
-                "id,profile_id,job_id,score,semantic_score,skills_score,experience_score,"
-                "preferences_score,evidence_coverage,eligibility_state,hard_constraints_json,"
-                "matched_skills_json,skill_gaps_json,unknowns_json,explanation_json,"
-                "profile_content_hash,job_content_hash,embedding_model_identity,"
-                "algorithm_version,computed_at"
-                ") VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                (
-                    "match-test-1",
-                    profile.id,
-                    target_job_id,
-                    87.5,
-                    None,
-                    90.0,
-                    85.0,
-                    88.0,
-                    80.0,
-                    "eligible",
-                    "{}",
-                    '["TypeScript"]',
-                    "[]",
-                    "[]",
-                    "{}",
-                    "p-hash",
-                    "j-hash",
-                    "deterministic",
-                    "m04-v1",
-                    "2026-12-26T12:00:00Z",
-                ),
-            )
+            for mid, jid, score in (
+                ("match-test-1", target_job_id, 87.5),
+                ("match-test-2", higher_job_id, 94.0),
+            ):
+                conn.execute(
+                    "INSERT INTO job_matches("
+                    "id,profile_id,job_id,score,semantic_score,skills_score,experience_score,"
+                    "preferences_score,evidence_coverage,eligibility_state,hard_constraints_json,"
+                    "matched_skills_json,skill_gaps_json,unknowns_json,explanation_json,"
+                    "profile_content_hash,job_content_hash,embedding_model_identity,"
+                    "algorithm_version,computed_at"
+                    ") VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (
+                        mid,
+                        profile.id,
+                        jid,
+                        score,
+                        None,
+                        90.0,
+                        85.0,
+                        88.0,
+                        80.0,
+                        "eligible",
+                        "{}",
+                        '["TypeScript"]',
+                        "[]",
+                        "[]",
+                        "{}",
+                        "p-hash",
+                        "j-hash",
+                        "deterministic",
+                        "m04-v1",
+                        "2026-12-26T12:00:00Z",
+                    ),
+                )
 
         enriched = client.get(
             f"/api/v1/jobs?limit=20&offset=0&category=web3&profile_id={profile.id}",
             headers=headers,
         ).json()
+        ordered_scores = [item["match_score"] for item in enriched["items"]]
+        assert ordered_scores == [94.0, 87.5, None]
+        assert enriched["items"][0]["id"] == higher_job_id
+        assert enriched["items"][1]["id"] == target_job_id
         by_id = {item["id"]: item for item in enriched["items"]}
         assert by_id[target_job_id]["match_score"] == 87.5
         assert by_id[target_job_id]["match_id"] == "match-test-1"
         assert by_id[target_job_id]["match_eligibility_state"] == "eligible"
-        other_ids = [jid for jid in by_id if jid != target_job_id]
-        assert all(by_id[jid]["match_score"] is None for jid in other_ids)
 
         # Single job endpoint also supports profile_id enrichment.
         single = client.get(

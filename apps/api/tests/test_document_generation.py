@@ -913,3 +913,98 @@ def test_claim_provenance_completeness(gen_env):
         for ref in claim.evidence:
             ok, err, msg = resolve_evidence_reference(ref, snapshot)
             assert ok, f"Claim '{claim.id}' evidence unresolvable [{err}]: {msg}"
+
+
+def test_undated_and_thematic_experience_omits_none_and_duplicate_title(tmp_path):
+    storage = EncryptedStorage(tmp_path)
+    conn = storage.unlock()
+    ts = "2026-12-26T00:00:00+00:00"
+    profile_id = "prof-undated-thematic"
+    job_id = "job-undated-thematic"
+    thematic = "Web3 Growth Campaigns, Exchange Affiliates & IRL Activations"
+
+    profile_data = {
+        "name": "Marco Candidate",
+        "email": "marco@example.local",
+        "headline": "Community & Growth Manager",
+        "summary": "Community builder for Web3 protocols.",
+        "technical_skills": ["Community Management", "Social Media"],
+        "nontechnical_skills": ["Partnerships"],
+        "work_experience": [
+            {
+                "employer": "Protocol One",
+                "title": "Community Manager",
+                "start_date": None,
+                "end_date": None,
+                "description": "Managed X and Telegram channels.",
+            },
+            {
+                "employer": thematic,
+                "title": thematic,
+                "start_date": None,
+                "end_date": None,
+                "description": "Coordinated exchange affiliates and IRL meetups.",
+            },
+            {
+                "employer": "Beta Labs",
+                "title": "Growth Lead",
+                "start_date": "2023-01",
+                "end_date": None,
+                "description": "Scaled organic community campaigns.",
+            },
+        ],
+        "education": [
+            {
+                "institution": "Open Digital Academy",
+                "credential": "Certificate",
+                "field_of_study": "Digital Marketing",
+                "start_date": None,
+                "end_date": None,
+            }
+        ],
+        "certifications": [],
+        "languages": [],
+        "projects": [],
+    }
+    conn.execute(
+        "INSERT INTO profiles(id,payload,profile_uuid,data_json,created_at,updated_at) VALUES(?,?,?,?,?,?)",
+        (1, b"enc", profile_id, json.dumps(profile_data), ts, ts),
+    )
+    conn.execute(
+        "INSERT INTO jobs(id,title,company,description,status,content_hash,provenance_state,"
+        "first_seen,last_seen,last_verified,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+        (
+            job_id,
+            "Community Manager",
+            "Target DAO",
+            "Lead community growth, social media, and partnerships.",
+            "open",
+            hashlib.sha256(b"job-undated-thematic").hexdigest(),
+            "verified",
+            ts,
+            ts,
+            ts,
+            ts,
+            ts,
+        ),
+    )
+    conn.commit()
+
+    snapshot = collect_candidate_evidence(storage, profile_id)
+    allowed = build_allowed_claims(snapshot)
+    job_req = collect_job_requirements(storage, job_id, snapshot)
+    res = DeterministicResumeGenerator().generate(snapshot, job_req, allowed)
+
+    assert "None - Present" not in res.plain_text
+    assert "(None" not in res.plain_text
+    assert f"{thematic} | {thematic}" not in res.plain_text
+    assert f"\n{thematic}\n" in res.plain_text
+    assert "Community Manager | Protocol One\n" in res.plain_text
+    assert "Growth Lead | Beta Labs | 2023-01 - Present" in res.plain_text
+
+    for diff in res.diffs:
+        for text in (diff.before_text or "", diff.after_text or ""):
+            assert "None - Present" not in text
+            assert "(None" not in text
+            assert f"{thematic} | {thematic}" not in text
+

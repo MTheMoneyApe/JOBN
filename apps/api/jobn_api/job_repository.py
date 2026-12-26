@@ -429,7 +429,12 @@ class JobRepository:
             freshness_days=freshness_days,
         )
         include_match = bool(profile_id)
-        sql = self._enriched_job_select(include_match=include_match) + " WHERE " + where + " ORDER BY j.last_verified DESC"
+        order_clause = (
+            " ORDER BY CASE WHEN jm.score IS NULL THEN 1 ELSE 0 END ASC, jm.score DESC, j.last_verified DESC"
+            if include_match
+            else " ORDER BY j.last_verified DESC"
+        )
+        sql = self._enriched_job_select(include_match=include_match) + " WHERE " + where + order_clause
         query_params: list = ([profile_id] if include_match else []) + list(params)
         if category is None:
             if limit is None and offset is None:

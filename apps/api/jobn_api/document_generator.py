@@ -279,11 +279,12 @@ class DeterministicResumeGenerator:
         # Order experience entries: roles that match job keywords prioritized, or stable reverse-chronological.
         experiences_json: list[dict[str, Any]] = []
         for idx, exp in enumerate(candidate.work_experience):
-            emp = exp.get("employer", "")
-            ttl = exp.get("title", "")
-            s_date = exp.get("start_date", "")
-            e_date = exp.get("end_date") or "Present"
-            desc = exp.get("description", "")
+            emp = (exp.get("employer") or "").strip()
+            ttl = (exp.get("title") or "").strip()
+            s_date = (exp.get("start_date") or "").strip()
+            raw_end = (exp.get("end_date") or "").strip()
+            e_date = raw_end or ("Present" if s_date else "")
+            desc = (exp.get("description") or "").strip()
 
             exp_ev_id = f"profile:work_experience:{idx}"
             ev_item = candidate.evidence_items.get(exp_ev_id)
@@ -345,14 +346,23 @@ class DeterministicResumeGenerator:
                 }
             )
 
+            date_label = (
+                f"{s_date} - {e_date}"
+                if s_date and e_date
+                else (s_date or e_date)
+            )
+            has_distinct_employer = bool(emp) and emp.casefold() != ttl.casefold()
+            role_label = f"{ttl} at {emp}" if (ttl and has_distinct_employer) else (ttl or emp)
+            diff_summary = f"{role_label} ({date_label})" if date_label else role_label
+
             diffs.append(
                 DocumentDiff(
                     id=deterministic_id(doc_id, f"diff:exp:{idx}"),
                     document_id=doc_id,
                     section=f"work_experience:{idx}",
                     operation=DiffOperation.KEEP,
-                    before_text=f"{ttl} at {emp} ({s_date} - {e_date})",
-                    after_text=f"{ttl} at {emp} ({s_date} - {e_date})",
+                    before_text=diff_summary,
+                    after_text=diff_summary,
                     reason="Preserved verified employment history and dates",
                     evidence=ev_refs,
                     created_at=self.timestamp,
@@ -362,11 +372,12 @@ class DeterministicResumeGenerator:
         # 6. Education
         education_json: list[dict[str, Any]] = []
         for idx, edu in enumerate(candidate.education):
-            inst = edu.get("institution", "")
-            cred = edu.get("credential", "")
-            field = edu.get("field_of_study", "")
-            s_date = edu.get("start_date", "")
-            e_date = edu.get("end_date") or "Present"
+            inst = (edu.get("institution") or "").strip()
+            cred = (edu.get("credential") or "").strip()
+            field = (edu.get("field_of_study") or "").strip()
+            s_date = (edu.get("start_date") or "").strip()
+            raw_end = (edu.get("end_date") or "").strip()
+            e_date = raw_end or ("Present" if s_date else "")
 
             edu_ev_id = f"profile:education:{idx}"
             ev_item = candidate.evidence_items.get(edu_ev_id)
@@ -504,9 +515,17 @@ class DeterministicResumeGenerator:
         if experiences_json:
             exp_blocks = []
             for exp in experiences_json:
-                block = f"{exp['title']} | {exp['employer']} | {exp['start_date']} - {exp['end_date']}"
-                if exp.get("location"):
-                    block += f" | {exp['location']}"
+                ttl = (exp.get("title") or "").strip()
+                emp = (exp.get("employer") or "").strip()
+                distinct_emp = emp if emp and emp.casefold() != ttl.casefold() else ""
+                s_date = (exp.get("start_date") or "").strip()
+                e_date = (exp.get("end_date") or "").strip()
+                date_part = (
+                    f"{s_date} - {e_date}" if s_date and e_date else (s_date or e_date)
+                )
+                loc = (exp.get("location") or "").strip()
+                header_parts = [part for part in (ttl, distinct_emp, date_part, loc) if part]
+                block = " | ".join(header_parts)
                 if exp.get("description"):
                     block += f"\n- {exp['description']}"
                 exp_blocks.append(block)
@@ -516,8 +535,21 @@ class DeterministicResumeGenerator:
         if education_json:
             edu_blocks = []
             for edu in education_json:
-                block = f"{edu['credential']} in {edu['field_of_study']} | {edu['institution']} | {edu['start_date']} - {edu['end_date']}"
-                edu_blocks.append(block)
+                cred = (edu.get("credential") or "").strip()
+                field = (edu.get("field_of_study") or "").strip()
+                inst = (edu.get("institution") or "").strip()
+                s_date = (edu.get("start_date") or "").strip()
+                e_date = (edu.get("end_date") or "").strip()
+                date_part = (
+                    f"{s_date} - {e_date}" if s_date and e_date else (s_date or e_date)
+                )
+                degree = (
+                    f"{cred} in {field}"
+                    if cred and field
+                    else (cred or field)
+                )
+                edu_parts = [part for part in (degree, inst, date_part) if part]
+                edu_blocks.append(" | ".join(edu_parts))
             plain_sections.append("EDUCATION\n" + "\n".join(edu_blocks))
 
         # Certifications

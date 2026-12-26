@@ -165,7 +165,12 @@ def _resume_blocks(document: DocumentDraft) -> list[tuple[str, str]]:
                     date_range = f"{start_date} - {end_date}"
                 else:
                     date_range = start_date or end_date
-                role_parts = [part for part in (title, employer, date_range, location) if part]
+                distinct_employer = (
+                    employer
+                    if employer and employer.casefold() != title.casefold()
+                    else ""
+                )
+                role_parts = [part for part in (title, distinct_employer, date_range, location) if part]
                 if role_parts:
                     blocks.append(("subhead", " | ".join(role_parts)))
                 desc = _clean_text(exp.get("description"))
