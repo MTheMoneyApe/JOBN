@@ -131,11 +131,12 @@ test("licensing page never uses dangerouslySetInnerHTML", () => {
     path.resolve(__dirname, "../licensing/page.tsx"),
     "utf8",
   );
+  const i18nSource = fs.readFileSync(path.resolve(__dirname, "./i18n.ts"), "utf8");
   assert.equal(licensingPage.includes("dangerouslySetInnerHTML"), false);
-  assert.equal(licensingPage.includes("Free Local"), true);
+  assert.equal(licensingPage.includes('t("licensing.planFreeLocal")'), true);
   assert.equal(licensingPage.includes("BYOK"), false);
   assert.equal(
-    licensingPage.includes("tus propias claves") && licensingPage.includes("own keys"),
+    i18nSource.includes("tus propias claves") && i18nSource.includes("own keys"),
     true,
   );
 });
