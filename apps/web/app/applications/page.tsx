@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { FormEvent, useEffect, useState } from "react";
 
+import { useI18n } from "../_components/app-preferences-provider";
 import { VoiceBriefingPanel } from "../_components/voice-briefing-panel";
 import {
   ApplicationTrackingPanel,
@@ -244,7 +245,27 @@ function isSafeHttpUrl(url?: string | null): url is string {
   }
 }
 
-function appStateLabel(state: ApplicationState): string {
+function appStateLabel(state: ApplicationState, locale: "es" | "en" = "es"): string {
+  if (locale === "en") {
+    switch (state) {
+      case "draft":
+        return "Draft";
+      case "needs_input":
+        return "Needs your input";
+      case "ready_for_review":
+        return "Ready for review";
+      case "approved":
+        return "Approved to continue";
+      case "stale":
+        return "Needs update";
+      case "opened_external":
+        return "Official posting opened";
+      case "submitted":
+        return "Marked as submitted";
+      case "withdrawn":
+        return "Withdrawn";
+    }
+  }
   switch (state) {
     case "draft":
       return "Borrador";
@@ -265,7 +286,27 @@ function appStateLabel(state: ApplicationState): string {
   }
 }
 
-function appStateDescription(state: ApplicationState): string {
+function appStateDescription(state: ApplicationState, locale: "es" | "en" = "es"): string {
+  if (locale === "en") {
+    switch (state) {
+      case "draft":
+        return "Local draft";
+      case "needs_input":
+        return "Requires answers or confirmations";
+      case "ready_for_review":
+        return "Ready for human review";
+      case "approved":
+        return "Package approved locally (not submitted)";
+      case "stale":
+        return "Sources changed · needs review";
+      case "opened_external":
+        return "Official posting opened by you (not submitted)";
+      case "submitted":
+        return "Marked by you as submitted";
+      case "withdrawn":
+        return "Application withdrawn";
+    }
+  }
   switch (state) {
     case "draft":
       return "Borrador local";
@@ -510,6 +551,7 @@ function eligibilityStateLabel(state: string): string {
 }
 
 export default function ApplicationsPage() {
+  const { locale, t } = useI18n();
   const [token, setToken] = useState("");
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [jobs, setJobs] = useState<Job[]>([]);
@@ -1355,14 +1397,11 @@ export default function ApplicationsPage() {
   return (
     <div className="jobs-shell">
         <header className="jobs-intro">
-          <p className="eyebrow">Asistente de candidaturas</p>
+          <p className="eyebrow">{t("apps.kicker")}</p>
           <h1 id="applications-heading" tabIndex={-1}>
-            Prepara la candidatura. Tú decides cuándo enviarla.
+            {t("apps.title")}
           </h1>
-          <p className="lede">
-            JOBN organiza documentos y respuestas con evidencia local. Aprobar un paquete nunca
-            envía una candidatura.
-          </p>
+          <p className="lede">{t("apps.subtitle")}</p>
         </header>
 
         <div className="announcer" role="status" aria-live="polite">
@@ -1370,10 +1409,15 @@ export default function ApplicationsPage() {
         </div>
         {error && (
           <div className="error-banner" role="alert">
-            <strong>Operación detenida.</strong> {error}
+            <strong>{locale === "en" ? "Operation paused." : "Operación detenida."}</strong> {error}
           </div>
         )}
-        {busy && <progress className="busy-progress" aria-label="Procesando candidatura local" />}
+        {busy && (
+          <progress
+            className="busy-progress"
+            aria-label={locale === "en" ? "Processing local application" : "Procesando candidatura local"}
+          />
+        )}
         {storageStatus && !storageStatus.unlocked ? (
           <StorageUnlockPanel
             status={storageStatus}
@@ -1387,7 +1431,11 @@ export default function ApplicationsPage() {
                 window.location.reload();
               } catch (reason) {
                 setUnlockError(
-                  reason instanceof Error ? reason.message : "No se pudo desbloquear.",
+                  reason instanceof Error
+                    ? reason.message
+                    : locale === "en"
+                      ? "Could not unlock storage."
+                      : "No se pudo desbloquear.",
                 );
                 setBusy(false);
               }
@@ -1397,10 +1445,11 @@ export default function ApplicationsPage() {
         <>
         <section className="jobs-tools" aria-labelledby="new-application-heading">
           <form onSubmit={handleCreateApplication}>
-            <h2 id="new-application-heading">Nueva candidatura</h2>
+            <h2 id="new-application-heading">{t("apps.newHeading")}</h2>
             <p className="hint">
-              Solo pueden adjuntarse documentos aprobados y vigentes. JOBN prepara el paquete,
-              pero el envío final siempre lo haces tú en la web oficial.
+              {locale === "en"
+                ? "Only approved and current documents can be attached. JOBN prepares the package, and you always complete the final submission on the official website."
+                : "Solo pueden adjuntarse documentos aprobados y vigentes. JOBN prepara el paquete, pero el envío final siempre lo haces tú en la web oficial."}
             </p>
 
             <div className="field">
@@ -1550,27 +1599,35 @@ export default function ApplicationsPage() {
           </form>
 
           <section className="panel" aria-labelledby="applications-list-heading">
-            <h2 id="applications-list-heading">Candidaturas ({visibleApplications.length})</h2>
+            <h2 id="applications-list-heading">
+              {t("apps.listHeading", { count: visibleApplications.length })}
+            </h2>
             <p className="privacy-note">
-              <strong>JOBN prepara. Tú decides y envías.</strong> Todas las candidaturas permanecen
-              cifradas en tu equipo y nunca se envían automáticamente.
+              <strong>
+                {locale === "en"
+                  ? "JOBN prepares. You decide and submit."
+                  : "JOBN prepara. Tú decides y envías."}
+              </strong>{" "}
+              {locale === "en"
+                ? "All applications remain encrypted on your device and are never submitted automatically."
+                : "Todas las candidaturas permanecen cifradas en tu equipo y nunca se envían automáticamente."}
             </p>
             {trackingOverview && (
               <p className="meta">
-                Pipeline · enviadas {trackingOverview.pipeline_counts.applied ?? 0} · cribado{" "}
-                {trackingOverview.pipeline_counts.screening ?? 0} · entrevistas{" "}
-                {trackingOverview.pipeline_counts.interviewing ?? 0} · ofertas{" "}
-                {trackingOverview.pipeline_counts.offer ?? 0} · rechazadas{" "}
-                {trackingOverview.pipeline_counts.rejected ?? 0} · follow-ups vencidos{" "}
-                {trackingOverview.follow_up_overdue_count} · próximos{" "}
-                {trackingOverview.follow_up_upcoming_count}
+                {locale === "en"
+                  ? `Stages · applied ${trackingOverview.pipeline_counts.applied ?? 0} · screening ${trackingOverview.pipeline_counts.screening ?? 0} · interviewing ${trackingOverview.pipeline_counts.interviewing ?? 0} · offers ${trackingOverview.pipeline_counts.offer ?? 0} · rejected ${trackingOverview.pipeline_counts.rejected ?? 0} · overdue reminders ${trackingOverview.follow_up_overdue_count} · upcoming ${trackingOverview.follow_up_upcoming_count}`
+                  : `Etapas · enviadas ${trackingOverview.pipeline_counts.applied ?? 0} · filtro inicial ${trackingOverview.pipeline_counts.screening ?? 0} · entrevistas ${trackingOverview.pipeline_counts.interviewing ?? 0} · ofertas ${trackingOverview.pipeline_counts.offer ?? 0} · descartadas ${trackingOverview.pipeline_counts.rejected ?? 0} · recordatorios vencidos ${trackingOverview.follow_up_overdue_count} · próximos ${trackingOverview.follow_up_upcoming_count}`}
               </p>
             )}
             {visibleApplications.length === 0 ? (
               <p className="empty">
                 {applications.length === 0
-                  ? "Todavía no hay paquetes de candidatura para este perfil. Selecciona un empleo con CV aprobado para crear el primero."
-                  : "Ninguna candidatura coincide con los filtros de etapa o recordatorio."}
+                  ? locale === "en"
+                    ? "No application packages for this profile yet. Select a role with an approved resume to create the first one."
+                    : "Todavía no hay paquetes de candidatura para este perfil. Selecciona un empleo con CV aprobado para crear el primero."
+                  : locale === "en"
+                    ? "No application matches the active stage or reminder filters."
+                    : "Ninguna candidatura coincide con los filtros de etapa o recordatorio."}
               </p>
             ) : (
               <div className="item-list">
@@ -1591,27 +1648,44 @@ export default function ApplicationsPage() {
                     <article key={item.id} className="item">
                       <div>
                         <h3>
-                          {job ? `${formatDisplayRole(job.title)} — ${job.company}` : "Oferta asociada"}
+                          {job
+                            ? `${formatDisplayRole(job.title)} — ${job.company}`
+                            : locale === "en"
+                              ? "Linked role"
+                              : "Oferta asociada"}
                         </h3>
                         <p>
                           <span className={appStateBadgeClass(item.state)}>
-                            {appStateLabel(item.state)}
+                            {appStateLabel(item.state, locale)}
                           </span>{" "}
-                          · {appStateDescription(item.state)}
-                          {item.pipeline_stage ? ` · etapa ${pipelineLabel(item.pipeline_stage)}` : ""}
+                          · {appStateDescription(item.state, locale)}
+                          {item.pipeline_stage
+                            ? ` · ${locale === "en" ? "stage" : "etapa"} ${pipelineLabel(item.pipeline_stage, locale)}`
+                            : ""}
                         </p>
                         <p className="meta">
-                          Actualizado: {item.updated_at} · CV:{" "}
-                          {resumeDoc ? `${resumeDoc.title} (${resumeDoc.state})` : "Adjunto"}
-                          {coverDoc ? ` · Carta: ${coverDoc.title} (${coverDoc.state})` : ""}
+                          {locale === "en" ? "Updated" : "Actualizado"}: {item.updated_at} · CV:{" "}
+                          {resumeDoc
+                            ? `${resumeDoc.title} (${resumeDoc.state})`
+                            : locale === "en"
+                              ? "Attached"
+                              : "Adjunto"}
+                          {coverDoc
+                            ? ` · ${locale === "en" ? "Cover letter" : "Carta"}: ${coverDoc.title} (${coverDoc.state})`
+                            : ""}
                         </p>
                         <p className="meta">
-                          Preguntas: {item.questions.length} · Confirmadas: {confirmedCount}
+                          {locale === "en" ? "Questions" : "Preguntas"}: {item.questions.length} ·{" "}
+                          {locale === "en" ? "Confirmed" : "Confirmadas"}: {confirmedCount}
                           {tracking && tracking.overdue_follow_up_count > 0
-                            ? ` · ${tracking.overdue_follow_up_count} follow-up vencido(s)`
+                            ? locale === "en"
+                              ? ` · ${tracking.overdue_follow_up_count} overdue reminder(s)`
+                              : ` · ${tracking.overdue_follow_up_count} recordatorio(s) vencido(s)`
                             : ""}
                           {tracking && tracking.upcoming_follow_up_count > 0
-                            ? ` · ${tracking.upcoming_follow_up_count} follow-up próximo(s)`
+                            ? locale === "en"
+                              ? ` · ${tracking.upcoming_follow_up_count} upcoming reminder(s)`
+                              : ` · ${tracking.upcoming_follow_up_count} recordatorio(s) próximo(s)`
                             : ""}
                         </p>
                       </div>
@@ -1665,7 +1739,11 @@ export default function ApplicationsPage() {
               </h2>
 
               <p className="privacy-note">
-                <strong>Estado actual: {appStateLabel(selectedApp.state)}</strong> —{" "}
+                <strong>
+                  {locale === "en" ? "Current status:" : "Estado actual:"}{" "}
+                  {appStateLabel(selectedApp.state, locale)}
+                </strong>{" "}
+                —{" "}
                 {appStateDescription(selectedApp.state)}. ({selectedApp.human_boundary_notice})
               </p>
 
@@ -1968,7 +2046,7 @@ export default function ApplicationsPage() {
 
             {readiness && (
               <section className="panel" aria-labelledby="readiness-heading">
-                <h2 id="readiness-heading">Estado del paquete</h2>
+                <h2 id="readiness-heading">{t("apps.readinessHeading")}</h2>
                 <dl className="status-list">
                   <div>
                     <dt>CV aprobado</dt>
@@ -2065,7 +2143,7 @@ export default function ApplicationsPage() {
             )}
 
             <section className="panel" aria-labelledby="questions-heading">
-              <h2 id="questions-heading">Preguntas de la candidatura</h2>
+              <h2 id="questions-heading">{t("apps.questionsHeading")}</h2>
               <p>
                 Revisa cada pregunta, su nivel de sensibilidad y la evidencia verificada detrás de
                 cada sugerencia. Ninguna pregunta sensible se infiere ni se confirma automáticamente.
@@ -2415,13 +2493,13 @@ export default function ApplicationsPage() {
             </section>
 
             <section className="panel" aria-labelledby="history-heading">
-              <h2 id="history-heading">Historial y marcas de tiempo</h2>
+              <h2 id="history-heading">{t("apps.historyHeading")}</h2>
               <dl className="status-list">
                 <div>
-                  <dt>Estado actual</dt>
+                  <dt>{locale === "en" ? "Current status" : "Estado actual"}</dt>
                   <dd>
                     <span className={appStateBadgeClass(selectedApp.state)}>
-                      {appStateLabel(selectedApp.state)}
+                      {appStateLabel(selectedApp.state, locale)}
                     </span>
                   </dd>
                 </div>
@@ -2457,8 +2535,8 @@ export default function ApplicationsPage() {
                         <strong>{formatEventLabel(ev.event_type)}</strong>
                         {ev.from_state || ev.to_state ? (
                           <p className="meta">
-                            {ev.from_state ? appStateLabel(ev.from_state) : "—"} →{" "}
-                            {ev.to_state ? appStateLabel(ev.to_state) : "—"}
+                            {ev.from_state ? appStateLabel(ev.from_state, locale) : "—"} →{" "}
+                            {ev.to_state ? appStateLabel(ev.to_state, locale) : "—"}
                           </p>
                         ) : null}
                       </div>

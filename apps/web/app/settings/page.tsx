@@ -316,7 +316,7 @@ export default function SettingsPage() {
         headers: { "X-JOBN-Confirm": "wipe-local-data" },
       });
       await refreshStatus();
-      setNotice("Datos locales eliminados. El espacio cifrado se recreará en el próximo uso.");
+      setNotice(t("settings.noticeWiped"));
     });
   }
 

@@ -2,6 +2,7 @@
 
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 
+import { useI18n } from "./app-preferences-provider";
 import { localFetch } from "../_lib/local-api";
 
 export type PipelineStage = "applied" | "screening" | "interviewing" | "offer" | "rejected";
@@ -84,16 +85,21 @@ type TrackingSnapshot = {
   human_boundary_notice: string;
 };
 
-const PIPELINE_STAGES: Array<{ value: PipelineStage; label: string }> = [
-  { value: "applied", label: "Enviada" },
-  { value: "screening", label: "Cribado" },
-  { value: "interviewing", label: "Entrevistas" },
-  { value: "offer", label: "Oferta" },
-  { value: "rejected", label: "Rechazada" },
+const PIPELINE_STAGES: Array<{ value: PipelineStage; es: string; en: string }> = [
+  { value: "applied", es: "Enviada", en: "Applied" },
+  { value: "screening", es: "Filtro inicial", en: "Screening" },
+  { value: "interviewing", es: "Entrevistas", en: "Interviewing" },
+  { value: "offer", es: "Oferta", en: "Offer" },
+  { value: "rejected", es: "Descartada", en: "Rejected" },
 ];
 
-export function pipelineLabel(stage?: PipelineStage | string | null): string {
-  return PIPELINE_STAGES.find((item) => item.value === stage)?.label ?? "Sin etapa";
+export function pipelineLabel(
+  stage?: PipelineStage | string | null,
+  locale: "es" | "en" = "es",
+): string {
+  const found = PIPELINE_STAGES.find((item) => item.value === stage);
+  if (!found) return locale === "en" ? "No stage" : "Sin etapa";
+  return locale === "en" ? found.en : found.es;
 }
 
 function outcomeLabel(outcome?: StageOutcome | null): string {
@@ -177,6 +183,7 @@ export function ApplicationTrackingPanel({
   onFollowUpFilter,
   onChanged,
 }: Props) {
+  const { locale, t } = useI18n();
   const [snapshot, setSnapshot] = useState<TrackingSnapshot | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -302,33 +309,37 @@ export function ApplicationTrackingPanel({
 
   return (
     <section className="panel" aria-labelledby="tracking-heading">
-      <h2 id="tracking-heading">Seguimiento post-candidatura</h2>
+      <h2 id="tracking-heading">{t("apps.trackingHeading")}</h2>
       <p className="privacy-note">
-        Las etapas, recordatorios y notas permanecen cifrados en tu equipo. JOBN no envía correos
-        ni mensajes de seguimiento: tú decides cada acción fuera de la aplicación.
+        {locale === "en"
+          ? "Stages, reminders, and notes remain encrypted on your device. JOBN never sends follow-up emails or messages: you decide every external action."
+          : "Las etapas, recordatorios y notas permanecen cifrados en tu equipo. JOBN no envía correos ni mensajes de seguimiento: tú decides cada acción fuera de la aplicación."}
       </p>
       {error && (
         <div className="error-banner" role="alert">
-          <strong>Seguimiento detenido.</strong> {error}
+          <strong>{locale === "en" ? "Tracking paused." : "Seguimiento detenido."}</strong> {error}
         </div>
       )}
 
       {overview && (
-        <dl className="status-list" aria-label="Resumen del pipeline">
+        <dl
+          className="status-list"
+          aria-label={locale === "en" ? "Pipeline summary" : "Resumen de etapas"}
+        >
           {PIPELINE_STAGES.map((item) => (
             <div key={item.value}>
-              <dt>{item.label}</dt>
+              <dt>{locale === "en" ? item.en : item.es}</dt>
               <dd>{overview.pipeline_counts[item.value] ?? 0}</dd>
             </div>
           ))}
           <div>
-            <dt>Follow-ups vencidos</dt>
+            <dt>{locale === "en" ? "Overdue reminders" : "Recordatorios vencidos"}</dt>
             <dd data-state={overview.follow_up_overdue_count > 0 ? "warn" : "ok"}>
               {overview.follow_up_overdue_count}
             </dd>
           </div>
           <div>
-            <dt>Follow-ups próximos</dt>
+            <dt>{locale === "en" ? "Upcoming reminders" : "Recordatorios próximos"}</dt>
             <dd>{overview.follow_up_upcoming_count}</dd>
           </div>
         </dl>
@@ -336,62 +347,79 @@ export function ApplicationTrackingPanel({
 
       <div className="jobs-tools">
         <div className="field">
-          <label htmlFor="pipeline-filter">Filtrar por etapa</label>
+          <label htmlFor="pipeline-filter">
+            {locale === "en" ? "Filter by stage" : "Filtrar por etapa"}
+          </label>
           <select
             id="pipeline-filter"
             value={pipelineFilter}
             onChange={(event) => onPipelineFilter(event.target.value)}
           >
-            <option value="">Todas las etapas</option>
+            <option value="">{locale === "en" ? "All stages" : "Todas las etapas"}</option>
             {PIPELINE_STAGES.map((item) => (
               <option key={item.value} value={item.value}>
-                {item.label}
+                {locale === "en" ? item.en : item.es}
               </option>
             ))}
           </select>
         </div>
         <div className="field">
-          <label htmlFor="follow-up-filter">Filtrar recordatorios</label>
+          <label htmlFor="follow-up-filter">
+            {locale === "en" ? "Filter reminders" : "Filtrar recordatorios"}
+          </label>
           <select
             id="follow-up-filter"
             value={followUpFilter}
             onChange={(event) => onFollowUpFilter(event.target.value)}
           >
-            <option value="">Todos los recordatorios</option>
-            <option value="overdue">Vencidos</option>
-            <option value="upcoming">Próximos 7 días</option>
-            <option value="pending">Pendientes</option>
+            <option value="">
+              {locale === "en" ? "All reminders" : "Todos los recordatorios"}
+            </option>
+            <option value="overdue">{locale === "en" ? "Overdue" : "Vencidos"}</option>
+            <option value="upcoming">
+              {locale === "en" ? "Next 7 days" : "Próximos 7 días"}
+            </option>
+            <option value="pending">{locale === "en" ? "Pending" : "Pendientes"}</option>
           </select>
         </div>
       </div>
 
       {!applicationId ? (
-        <p className="empty">Selecciona una candidatura para registrar etapas, recordatorios y notas.</p>
+        <p className="empty">
+          {locale === "en"
+            ? "Select an application to record stages, reminders, and encrypted notes."
+            : "Selecciona una candidatura para registrar etapas, recordatorios y notas."}
+        </p>
       ) : (
         <>
           {selectedSummary && (
             <p className="meta">
-              Esta candidatura · vencidos: {selectedSummary.overdue_follow_up_count} · próximos:{" "}
-              {selectedSummary.upcoming_follow_up_count} · notas: {selectedSummary.note_count}
+              {locale === "en"
+                ? `This application · overdue: ${selectedSummary.overdue_follow_up_count} · upcoming: ${selectedSummary.upcoming_follow_up_count} · notes: ${selectedSummary.note_count}`
+                : `Esta candidatura · vencidos: ${selectedSummary.overdue_follow_up_count} · próximos: ${selectedSummary.upcoming_follow_up_count} · notas: ${selectedSummary.note_count}`}
             </p>
           )}
 
-          <h3>Etapa del proceso</h3>
+          <h3>{t("apps.trackingStageHeading")}</h3>
           <p>
-            Etapa actual: <strong>{pipelineLabel(snapshot?.pipeline_stage)}</strong>
+            {locale === "en" ? "Current stage:" : "Etapa actual:"}{" "}
+            <strong>{pipelineLabel(snapshot?.pipeline_stage, locale)}</strong>
             {snapshot?.pipeline_stage_updated_at
-              ? ` · actualizada ${snapshot.pipeline_stage_updated_at}`
+              ? ` · ${locale === "en" ? "updated" : "actualizada"} ${snapshot.pipeline_stage_updated_at}`
               : ""}
           </p>
           {!canTrackPipeline ? (
             <p className="hint">
-              El pipeline de entrevistas se activa cuando marcas la candidatura como enviada
-              manualmente. JOBN nunca envía la solicitud.
+              {locale === "en"
+                ? "Interview tracking activates once you mark this application as submitted manually. JOBN never submits applications."
+                : "El seguimiento de entrevistas se activa cuando marcas la candidatura como enviada manualmente. JOBN nunca envía la solicitud."}
             </p>
           ) : (
             <form onSubmit={(event) => void handleStageSubmit(event)}>
               <div className="field">
-                <label htmlFor="pipeline-stage-select">Nueva etapa</label>
+                <label htmlFor="pipeline-stage-select">
+                  {locale === "en" ? "New stage" : "Nueva etapa"}
+                </label>
                 <select
                   id="pipeline-stage-select"
                   value={stage}
@@ -400,7 +428,7 @@ export function ApplicationTrackingPanel({
                 >
                   {PIPELINE_STAGES.map((item) => (
                     <option key={item.value} value={item.value}>
-                      {item.label}
+                      {locale === "en" ? item.en : item.es}
                     </option>
                   ))}
                 </select>

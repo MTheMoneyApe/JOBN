@@ -88,8 +88,9 @@ type Suggestion = {
   reason: string;
 };
 
-function statusLabel(value: string): string {
-  const labels: Record<string, string> = {
+function statusLabel(value: string | null | undefined, locale: "es" | "en"): string {
+  if (!value) return "";
+  const es: Record<string, string> = {
     not_configured: "No configurado",
     configured: "Configurado",
     error: "Error",
@@ -104,10 +105,28 @@ function statusLabel(value: string): string {
     tts: "Texto a voz",
     voice_alert_prep: "Alerta de voz",
     sms_alert_prep: "Alerta SMS",
-    offline_text: "Texto offline",
+    offline_text: "Texto sin conexión",
     provider: "Proveedor externo",
   };
-  return labels[value] ?? value;
+  const en: Record<string, string> = {
+    not_configured: "Not configured",
+    configured: "Configured",
+    error: "Error",
+    draft: "Draft",
+    approved: "Approved",
+    sent: "Sent",
+    failed: "Failed",
+    canceled: "Cancelled",
+    imap_smtp: "IMAP/SMTP",
+    oauth2: "OAuth2",
+    interview_prep: "Interview preparation",
+    tts: "Text to speech",
+    voice_alert_prep: "Voice alert draft",
+    sms_alert_prep: "SMS alert draft",
+    offline_text: "Offline text",
+    provider: "External provider",
+  };
+  return (locale === "en" ? en : es)[value] ?? value.replaceAll("_", " ");
 }
 
 function messageFrom(value: unknown): string {
@@ -557,17 +576,11 @@ export default function CommunicationsPage() {
   return (
     <div className="jobs-shell">
         <header className="jobs-intro">
-          <p className="eyebrow">
-            {locale === "en" ? "Email and voice under your control" : "Correo y voz bajo tu control"}
-          </p>
+          <p className="eyebrow">{t("comms.kicker")}</p>
           <h1 id="communications-heading" tabIndex={-1}>
-            Tú apruebas cada envío.
+            {t("comms.title")}
           </h1>
-          <p className="lede">
-            El correo vive cifrado en este equipo. JOBN nunca envía mensajes, SMS ni
-            llamadas de forma autónoma. ElevenLabs y Vonage son opcionales y usan tus
-            propias claves. La licencia no incluye voz cloud ilimitada.
-          </p>
+          <p className="lede">{t("comms.subtitle")}</p>
         </header>
 
         {locked ? (
@@ -594,12 +607,22 @@ export default function CommunicationsPage() {
           <>
             {profiles.length === 0 ? (
               <p className="empty">
-                Crea un perfil local en <Link href="/">Dashboard</Link> antes de
-                configurar correo o voz. JOBN no envía nada sin tu confirmación.
+                {locale === "en" ? (
+                  <>
+                    Create a local profile in <Link href="/">{t("nav.home")}</Link> before
+                    configuring email or optional voice. JOBN never sends anything without your
+                    confirmation.
+                  </>
+                ) : (
+                  <>
+                    Crea un perfil local en <Link href="/">{t("nav.home")}</Link> antes de
+                    configurar correo o voz opcional. JOBN no envía nada sin tu confirmación.
+                  </>
+                )}
               </p>
             ) : (
               <div className="field">
-                <label htmlFor="communications-profile">Perfil local</label>
+                <label htmlFor="communications-profile">{t("comms.profileLabel")}</label>
                 <select
                   id="communications-profile"
                   value={profileId}
@@ -617,7 +640,7 @@ export default function CommunicationsPage() {
             {workspace ? (
               <dl className="status-list">
                 <div>
-                  <dt>Modo</dt>
+                  <dt>{locale === "en" ? "Mode" : "Modo"}</dt>
                   <dd data-state={workspace.offline_mode ? "warn" : "ok"}>
                     {workspace.offline_mode
                       ? locale === "en"
@@ -629,20 +652,20 @@ export default function CommunicationsPage() {
                   </dd>
                 </div>
                 <div>
-                  <dt>Almacenamiento</dt>
+                  <dt>{locale === "en" ? "Storage" : "Almacenamiento"}</dt>
                   <dd>{t("shell.encryptedLocalNote")}</dd>
                 </div>
                 <div>
                   <dt>ElevenLabs</dt>
-                  <dd>{statusLabel(workspace.elevenlabs_status)}</dd>
+                  <dd>{statusLabel(workspace.elevenlabs_status, locale)}</dd>
                 </div>
                 <div>
                   <dt>Vonage</dt>
-                  <dd>{statusLabel(workspace.vonage_status)}</dd>
+                  <dd>{statusLabel(workspace.vonage_status, locale)}</dd>
                 </div>
               </dl>
             ) : null}
-            {workspace ? <p className="privacy-note">{workspace.hitl_notice}</p> : null}
+            {workspace ? <p className="privacy-note">{t("comms.humanControlNote")}</p> : null}
             {workspace ? (
               <p className="hint">
                 {locale === "en"
@@ -652,12 +675,16 @@ export default function CommunicationsPage() {
             ) : null}
 
             <section className="panel" aria-labelledby="email-accounts-heading">
-              <h2 id="email-accounts-heading">Cuentas de correo</h2>
-              <p>IMAP/SMTP y OAuth2 con TLS obligatorio. Los secretos nunca se muestran en claro.</p>
+              <h2 id="email-accounts-heading">{t("comms.accountsHeading")}</h2>
+              <p>
+                {locale === "en"
+                  ? "Encrypted IMAP/SMTP and OAuth2 connections. Secrets are never shown in plain text."
+                  : "Conexiones IMAP/SMTP y OAuth2 cifradas. Los secretos nunca se muestran en claro."}
+              </p>
               <form onSubmit={(event) => void handleCreateAccount(event)}>
                 <div className="field-grid">
                   <div className="field">
-                    <label htmlFor="account-name">Nombre</label>
+                    <label htmlFor="account-name">{t("comms.accountName")}</label>
                     <input
                       id="account-name"
                       value={displayName}
@@ -768,7 +795,7 @@ export default function CommunicationsPage() {
                   </div>
                 )}
                 <button type="submit" disabled={busy || !profileId}>
-                  Guardar cuenta cifrada
+                  {t("comms.saveAccount")}
                 </button>
               </form>
               <ul className="local-ai-models">
@@ -777,24 +804,25 @@ export default function CommunicationsPage() {
                     <div>
                       <strong>{account.display_name}</strong>
                       <p>
-                        {account.email_address} · {statusLabel(account.auth_type)} ·{" "}
-                        {statusLabel(account.status)}
+                        {account.email_address} · {statusLabel(account.auth_type, locale)} ·{" "}
+                        {statusLabel(account.status, locale)}
                       </p>
                       <p>
-                        Secreto: {account.password_masked || account.oauth_access_token_masked || "—"}{" "}
-                        · {t("shell.encryptedLocalNote")}
+                        {locale === "en" ? "Secret:" : "Secreto:"}{" "}
+                        {account.password_masked || account.oauth_access_token_masked || "—"} ·{" "}
+                        {t("shell.encryptedLocalNote")}
                       </p>
                     </div>
                     <div className="button-row">
                       <button type="button" disabled={busy} onClick={() => void handleSync(account.id)}>
-                        Sincronizar bandeja
+                        {t("comms.syncNow")}
                       </button>
                       <button
                         type="button"
                         disabled={busy}
                         onClick={() => void handleDeleteAccount(account.id)}
                       >
-                        Eliminar
+                        {t("comms.deleteAccount")}
                       </button>
                     </div>
                   </li>
@@ -803,8 +831,12 @@ export default function CommunicationsPage() {
             </section>
 
             <section className="panel" aria-labelledby="inbox-heading">
-              <h2 id="inbox-heading">Bandeja sincronizada</h2>
-              <p>Asuntos y cuerpos se tratan como datos no confiables y se muestran como texto.</p>
+              <h2 id="inbox-heading">{t("comms.inboxHeading")}</h2>
+              <p>
+                {locale === "en"
+                  ? "Subjects and message bodies are treated as untrusted data and rendered safely as plain text."
+                  : "Asuntos y cuerpos se tratan como datos no confiables y se muestran como texto seguro."}
+              </p>
               <ul className="local-ai-models">
                 {messages.map((message) => (
                   <li key={message.id}>
@@ -813,7 +845,7 @@ export default function CommunicationsPage() {
                       <p>{message.from_address}</p>
                     </div>
                     <button type="button" onClick={() => void handleSelectMessage(message.id)}>
-                      Ver texto
+                      {locale === "en" ? "Read text" : "Ver texto"}
                     </button>
                   </li>
                 ))}
@@ -825,7 +857,11 @@ export default function CommunicationsPage() {
                     <p key={paragraph}>{paragraph}</p>
                   ))}
                   {selectedMessage.application_id ? (
-                    <p>Vinculado a candidatura {selectedMessage.application_id}.</p>
+                    <p>
+                      {locale === "en"
+                        ? `Linked to application ${selectedMessage.application_id}.`
+                        : `Vinculado a candidatura ${selectedMessage.application_id}.`}
+                    </p>
                   ) : null}
                   {suggestions.length ? (
                     <ul>
@@ -836,35 +872,41 @@ export default function CommunicationsPage() {
                             type="button"
                             onClick={() => void handleLinkApplication(suggestion.application_id)}
                           >
-                            Vincular sin cambiar el estado
+                            {t("comms.linkApplication")}
                           </button>
                         </li>
                       ))}
                     </ul>
                   ) : (
-                    <p className="hint">No hay sugerencias de candidatura para este mensaje.</p>
+                    <p className="hint">
+                      {locale === "en"
+                        ? "No application link suggestions for this message."
+                        : "No hay sugerencias de candidatura para este mensaje."}
+                    </p>
                   )}
                 </article>
               ) : null}
             </section>
 
             <section className="panel" aria-labelledby="outbox-heading">
-              <h2 id="outbox-heading">
+              <h2 id="outbox-heading">{t("comms.outboxHeading")}</h2>
+              <p>
                 {locale === "en"
-                  ? "Drafts pending your approval"
-                  : "Borradores pendientes de aprobación"}
-              </h2>
-              <p>Crear, editar, cancelar o enviar solo después de una confirmación explícita.</p>
+                  ? "Create, edit, discard, or send only after your explicit confirmation."
+                  : "Crea, edita, descarta o envía únicamente tras tu confirmación explícita."}
+              </p>
               <form noValidate onSubmit={(event) => void handleSaveDraft(event)}>
                 <div className="field">
-                  <label htmlFor="draft-account">Cuenta</label>
+                  <label htmlFor="draft-account">{t("comms.draftAccount")}</label>
                   <select
                     id="draft-account"
                     value={draftAccountId}
                     onChange={(event) => setDraftAccountId(event.target.value)}
                     required
                   >
-                    <option value="">Selecciona una cuenta</option>
+                    <option value="">
+                      {locale === "en" ? "Select an account" : "Selecciona una cuenta"}
+                    </option>
                     {accounts.map((account) => (
                       <option key={account.id} value={account.id}>
                         {account.email_address}
@@ -873,7 +915,7 @@ export default function CommunicationsPage() {
                   </select>
                 </div>
                 <div className="field">
-                  <label htmlFor="draft-to">Para</label>
+                  <label htmlFor="draft-to">{t("comms.draftTo")}</label>
                   <input
                     id="draft-to"
                     value={draftTo}
@@ -882,7 +924,7 @@ export default function CommunicationsPage() {
                   />
                 </div>
                 <div className="field">
-                  <label htmlFor="draft-subject">Asunto</label>
+                  <label htmlFor="draft-subject">{t("comms.draftSubject")}</label>
                   <input
                     id="draft-subject"
                     value={draftSubject}
@@ -891,7 +933,7 @@ export default function CommunicationsPage() {
                   />
                 </div>
                 <div className="field">
-                  <label htmlFor="draft-body">Cuerpo</label>
+                  <label htmlFor="draft-body">{t("comms.draftBody")}</label>
                   <textarea
                     id="draft-body"
                     value={draftBody}
@@ -901,11 +943,19 @@ export default function CommunicationsPage() {
                   />
                 </div>
                 {editingDraftId ? (
-                  <p className="hint">Estás editando un borrador. El envío sigue bloqueado hasta una nueva confirmación.</p>
+                  <p className="hint">
+                    {locale === "en"
+                      ? "You are editing a draft. Sending stays blocked until you explicitly confirm."
+                      : "Estás editando un borrador. El envío sigue bloqueado hasta una nueva confirmación."}
+                  </p>
                 ) : null}
                 <div className="button-row">
                   <button type="submit" disabled={busy || !draftAccountId}>
-                    {editingDraftId ? "Guardar cambios" : "Crear borrador"}
+                    {editingDraftId
+                      ? locale === "en"
+                        ? "Save changes"
+                        : "Guardar cambios"
+                      : t("comms.saveDraft")}
                   </button>
                   {editingDraftId ? (
                     <button
@@ -918,7 +968,7 @@ export default function CommunicationsPage() {
                         setDraftBody("");
                       }}
                     >
-                      Cancelar edición
+                      {t("comms.cancelEdit")}
                     </button>
                   ) : null}
                 </div>
@@ -929,7 +979,7 @@ export default function CommunicationsPage() {
                     <div>
                       <strong>{draft.subject}</strong>
                       <p>
-                        {draft.to_addresses} · {statusLabel(draft.status)}
+                        {draft.to_addresses} · {statusLabel(draft.status, locale)}
                       </p>
                     </div>
                     {draft.status === "draft" ? (
@@ -945,20 +995,23 @@ export default function CommunicationsPage() {
                             setDraftBody(draft.body_text);
                           }}
                         >
-                          Editar
+                          {t("comms.editDraft")}
                         </button>
                         <button type="button" onClick={() => void handleCancelDraft(draft.id)}>
-                          Cancelar
+                          {t("comms.cancelDraft")}
                         </button>
                         <button type="button" onClick={() => void handleApproveAndSend(draft.id)}>
                           {confirmSendId === draft.id
-                            ? "Confirmar envío ahora"
-                            : "Aprobar y enviar"}
+                            ? locale === "en"
+                              ? "Confirm send now"
+                              : "Confirmar envío ahora"
+                            : t("comms.approveAndSend")}
                         </button>
                         {confirmSendId === draft.id ? (
                           <p className="hint">
-                            Pulsa otra vez para enviar este borrador. JOBN no despacha correo sin
-                            esta confirmación.
+                            {locale === "en"
+                              ? "Click again to send this draft. JOBN never dispatches email without this confirmation."
+                              : "Pulsa otra vez para enviar este borrador. JOBN no despacha correo sin esta confirmación."}
                           </p>
                         ) : null}
                       </div>
@@ -969,15 +1022,8 @@ export default function CommunicationsPage() {
             </section>
 
             <section className="panel" aria-labelledby="voice-heading">
-              <h2 id="voice-heading">
-                {locale === "en"
-                  ? "Optional voice and calls (bring your own keys)"
-                  : "Voz y comunicaciones opcionales (con tus propias claves)"}
-              </h2>
-              <p>
-                ElevenLabs y Vonage no forman parte del uso básico. Sin claves, JOBN
-                prepara texto local y no llama a APIs de pago.
-              </p>
+              <h2 id="voice-heading">{t("comms.voiceHeading")}</h2>
+              <p>{t("comms.voiceIntro")}</p>
               {workspace ? (
                 <p className="hint">
                   {locale === "en"
@@ -986,7 +1032,7 @@ export default function CommunicationsPage() {
                 </p>
               ) : null}
               <form onSubmit={(event) => void handleSaveEleven(event)}>
-                <h3>{locale === "en" ? "ElevenLabs (optional)" : "ElevenLabs (opcional)"}</h3>
+                <h3>{t("comms.elevenHeading")}</h3>
                 <div className="field">
                   <label htmlFor="eleven-key">API key</label>
                   <input
@@ -1008,18 +1054,18 @@ export default function CommunicationsPage() {
                   />
                 </div>
                 <button type="submit" disabled={busy}>
-                  Guardar ElevenLabs
+                  {t("comms.saveProvider")}
                 </button>
                 <button
                   type="button"
                   disabled={busy}
                   onClick={() => void handleCheckProvider("elevenlabs")}
                 >
-                  Comprobar estado
+                  {locale === "en" ? "Check status" : "Comprobar estado"}
                 </button>
               </form>
               <form onSubmit={(event) => void handleSaveVonage(event)}>
-                <h3>{locale === "en" ? "Vonage (optional)" : "Vonage (opcional)"}</h3>
+                <h3>{t("comms.vonageHeading")}</h3>
                 <div className="field">
                   <label htmlFor="vonage-key">API key</label>
                   <input
@@ -1043,14 +1089,14 @@ export default function CommunicationsPage() {
                   />
                 </div>
                 <button type="submit" disabled={busy}>
-                  Guardar Vonage
+                  {t("comms.saveProvider")}
                 </button>
                 <button
                   type="button"
                   disabled={busy}
                   onClick={() => void handleCheckProvider("vonage")}
                 >
-                  Comprobar estado
+                  {locale === "en" ? "Check status" : "Comprobar estado"}
                 </button>
               </form>
               <ul className="local-ai-models">
@@ -1059,7 +1105,8 @@ export default function CommunicationsPage() {
                     <div>
                       <strong>{provider.provider}</strong>
                       <p>
-                        {statusLabel(provider.status)} · {provider.api_key_masked || "sin clave"} ·{" "}
+                        {statusLabel(provider.status, locale)} ·{" "}
+                        {provider.api_key_masked || (locale === "en" ? "no key" : "sin clave")} ·{" "}
                         {t("shell.encryptedLocalNote")}
                       </p>
                     </div>
@@ -1067,22 +1114,28 @@ export default function CommunicationsPage() {
                 ))}
               </ul>
               <form onSubmit={(event) => void handleVoiceSession(event)}>
-                <h3>Preparación de entrevista y alertas</h3>
+                <h3>{t("comms.practiceHeading")}</h3>
                 <div className="field">
-                  <label htmlFor="voice-kind">Tipo de sesión</label>
+                  <label htmlFor="voice-kind">{t("comms.sessionKind")}</label>
                   <select
                     id="voice-kind"
                     value={voiceKind}
                     onChange={(event) => setVoiceKind(event.target.value)}
                   >
-                    <option value="interview_prep">Preparación de entrevista</option>
-                    <option value="tts">Texto a voz</option>
-                    <option value="voice_alert_prep">Borrador de alerta de voz</option>
-                    <option value="sms_alert_prep">Borrador de alerta SMS</option>
+                    <option value="interview_prep">
+                      {statusLabel("interview_prep", locale)}
+                    </option>
+                    <option value="tts">{statusLabel("tts", locale)}</option>
+                    <option value="voice_alert_prep">
+                      {statusLabel("voice_alert_prep", locale)}
+                    </option>
+                    <option value="sms_alert_prep">
+                      {statusLabel("sms_alert_prep", locale)}
+                    </option>
                   </select>
                 </div>
                 <div className="field">
-                  <label htmlFor="voice-prompt">Texto</label>
+                  <label htmlFor="voice-prompt">{t("comms.sessionPrompt")}</label>
                   <textarea
                     id="voice-prompt"
                     value={voicePrompt}
@@ -1104,7 +1157,7 @@ export default function CommunicationsPage() {
                   </label>
                 </div>
                 <button type="submit" disabled={busy}>
-                  Crear sesión
+                  {t("comms.createSession")}
                 </button>
               </form>
               <ul className="local-ai-models">
@@ -1112,7 +1165,8 @@ export default function CommunicationsPage() {
                   <li key={session.id}>
                     <div>
                       <strong>
-                        {statusLabel(session.session_kind)} · {statusLabel(session.fallback_mode)}
+                        {statusLabel(session.session_kind, locale)} ·{" "}
+                        {statusLabel(session.fallback_mode, locale)}
                       </strong>
                       <p>{session.transcript}</p>
                       <p className="hint">
