@@ -3,7 +3,6 @@
 import Link from "next/link";
 import { FormEvent, useEffect, useMemo, useState } from "react";
 
-import { MainNav } from "../_components/main-nav";
 import {
   StorageUnlockPanel,
   type StorageSecurityStatus,
@@ -429,24 +428,7 @@ export default function AgentPage() {
   const locked = Boolean(status && !status.unlocked);
 
   return (
-    <>
-      <a className="skip-link" href="#agent-heading">
-        Saltar al agente
-      </a>
-      <header className="site-header">
-        <Link className="brand" href="/">
-          <span className="brand-mark" aria-hidden="true">
-            J
-          </span>{" "}
-          JOBN
-        </Link>
-        <MainNav current="agent" />
-        <div className="privacy-pill">
-          <span aria-hidden="true">●</span> SQLCipher local
-        </div>
-      </header>
-
-      <main className="jobs-shell">
+    <div className="jobs-shell">
         <header className="jobs-intro">
           <p className="eyebrow">Agente de carrera personal</p>
           <h1 id="agent-heading" tabIndex={-1}>
@@ -736,7 +718,6 @@ export default function AgentPage() {
             </div>
           </>
         ) : null}
-      </main>
-    </>
+    </div>
   );
 }

@@ -4,7 +4,6 @@ import Link from "next/link";
 import { FormEvent, useEffect, useState } from "react";
 
 import { VoiceBriefingPanel } from "../_components/voice-briefing-panel";
-import { MainNav } from "../_components/main-nav";
 import {
   StorageUnlockPanel,
   type StorageSecurityStatus,
@@ -308,10 +307,8 @@ export default function MatchesPage() {
 
   const pendingCount = (overview?.stale_count ?? 0) + (overview?.new_count ?? 0);
 
-  return <>
-    <a className="skip-link" href="#matches-heading">Saltar a coincidencias</a>
-    <header className="site-header"><Link className="brand" href="/"><span className="brand-mark" aria-hidden="true">J</span> JOBN</Link><MainNav current="matches" /><div className="privacy-pill"><span aria-hidden="true">●</span> Análisis local</div></header>
-    <main className="jobs-shell">
+  return (
+    <div className="jobs-shell">
       <header className="jobs-intro"><p className="eyebrow">Matching explicable</p><h1 id="matches-heading" tabIndex={-1}>Compatibilidad con evidencia.</h1><p className="lede">El score mide compatibilidad con tu perfil confirmado. {DISCLAIMER} No es una garantía ni una decisión de solicitud.</p><div className="button-row"><button className="primary" type="button" onClick={() => void refresh("all")} disabled={busy || !profile || Boolean(storageStatus && !storageStatus.unlocked)}>Actualizar análisis local</button><button type="button" onClick={() => void refresh("stale_or_new")} disabled={busy || !profile || pendingCount === 0 || Boolean(storageStatus && !storageStatus.unlocked)}>Recalcular coincidencias obsoletas/nuevas</button></div></header>
 
       <div className="announcer" role="status" aria-live="polite">{notice}</div>
@@ -399,6 +396,6 @@ export default function MatchesPage() {
       </section>
       </>
       )}
-    </main>
-  </>;
+    </div>
+  );
 }

@@ -3,7 +3,6 @@
 import Link from "next/link";
 import { FormEvent, useEffect, useState } from "react";
 
-import { MainNav } from "../_components/main-nav";
 import {
   StorageUnlockPanel,
   type StorageSecurityStatus,
@@ -366,23 +365,7 @@ export default function SettingsPage() {
   const maskedToken = maskSessionToken(token);
 
   return (
-    <>
-      <a className="skip-link" href="#settings-heading">
-        Saltar a ajustes
-      </a>
-      <header className="site-header">
-        <Link className="brand" href="/">
-          <span className="brand-mark" aria-hidden="true">
-            J
-          </span>{" "}
-          JOBN
-        </Link>
-        <MainNav current="settings" />
-        <div className="privacy-pill">
-          <span aria-hidden="true">●</span> SQLCipher local
-        </div>
-      </header>
-      <main className="jobs-shell settings-shell">
+    <div className="jobs-shell settings-shell">
         <header className="jobs-intro">
           <p className="eyebrow">Seguridad y privacidad</p>
           <h1 id="settings-heading" tabIndex={-1}>
@@ -864,7 +847,6 @@ export default function SettingsPage() {
             Borrar datos locales
           </button>
         </section>
-      </main>
-    </>
+    </div>
   );
 }

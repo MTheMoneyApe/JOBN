@@ -3,7 +3,6 @@
 import Link from "next/link";
 import { FormEvent, useEffect, useState } from "react";
 
-import { MainNav } from "../_components/main-nav";
 import {
   StorageUnlockPanel,
   type StorageSecurityStatus,
@@ -553,24 +552,7 @@ export default function CommunicationsPage() {
   }
 
   return (
-    <>
-      <a className="skip-link" href="#communications-heading">
-        Saltar a comunicaciones
-      </a>
-      <header className="site-header">
-        <Link className="brand" href="/">
-          <span className="brand-mark" aria-hidden="true">
-            J
-          </span>{" "}
-          JOBN
-        </Link>
-        <MainNav current="communications" />
-        <div className="privacy-pill">
-          <span aria-hidden="true">●</span> SQLCipher local
-        </div>
-      </header>
-
-      <main className="jobs-shell">
+    <div className="jobs-shell">
         <header className="jobs-intro">
           <p className="eyebrow">Correo HITL y voz BYOK</p>
           <h1 id="communications-heading" tabIndex={-1}>
@@ -1108,7 +1090,6 @@ export default function CommunicationsPage() {
             </section>
           </>
         ) : null}
-      </main>
-    </>
+    </div>
   );
 }

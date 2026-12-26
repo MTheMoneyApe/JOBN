@@ -3,7 +3,6 @@
 import Link from "next/link";
 import { FormEvent, useEffect, useState } from "react";
 
-import { MainNav } from "../_components/main-nav";
 import {
   StorageUnlockPanel,
   type StorageSecurityStatus,
@@ -681,24 +680,7 @@ export default function DocumentsPage() {
   })();
 
   return (
-    <>
-      <a className="skip-link" href="#documents-heading">
-        Saltar a documentos ATS
-      </a>
-      <header className="site-header">
-        <Link className="brand" href="/">
-          <span className="brand-mark" aria-hidden="true">
-            J
-          </span>{" "}
-          JOBN
-        </Link>
-        <MainNav current="documents" />
-        <div className="privacy-pill">
-          <span aria-hidden="true">●</span> Documentos locales cifrados
-        </div>
-      </header>
-
-      <main className="jobs-shell">
+    <div className="jobs-shell">
         <header className="jobs-intro">
           <p className="eyebrow">Documentos ATS con evidencia</p>
           <h1 id="documents-heading" tabIndex={-1}>
@@ -1147,7 +1129,6 @@ export default function DocumentsPage() {
         </section>
         </>
         )}
-      </main>
-    </>
+    </div>
   );
 }

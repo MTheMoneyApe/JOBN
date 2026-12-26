@@ -3,7 +3,6 @@
 import Link from "next/link";
 import { FormEvent, useEffect, useState } from "react";
 
-import { MainNav } from "../_components/main-nav";
 import {
   StorageUnlockPanel,
   type StorageSecurityStatus,
@@ -272,24 +271,7 @@ export default function LicensingPage() {
   }
 
   return (
-    <>
-      <a className="skip-link" href="#licensing-heading">
-        Saltar a licencia
-      </a>
-      <header className="site-header">
-        <Link className="brand" href="/">
-          <span className="brand-mark" aria-hidden="true">
-            J
-          </span>{" "}
-          JOBN
-        </Link>
-        <MainNav current="licensing" />
-        <div className="privacy-pill">
-          <span aria-hidden="true">●</span> SQLCipher local
-        </div>
-      </header>
-
-      <main className="jobs-shell">
+    <div className="jobs-shell">
         <header className="jobs-intro">
           <p className="eyebrow">Pago único · verificación offline</p>
           <h1 id="licensing-heading" tabIndex={-1}>
@@ -567,7 +549,6 @@ export default function LicensingPage() {
             </section>
           </>
         ) : null}
-      </main>
-    </>
+    </div>
   );
 }

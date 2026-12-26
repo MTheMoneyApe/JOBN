@@ -1,9 +1,7 @@
 "use client";
 
 import { FormEvent, useEffect, useState } from "react";
-import Link from "next/link";
 
-import { MainNav } from "../_components/main-nav";
 import {
   StorageUnlockPanel,
   type StorageSecurityStatus,
@@ -358,10 +356,8 @@ export default function JobsPage() {
   const directSources = sources.filter((source) => source.source_type !== "firecrawl");
   const externalSearchConfigured = sources.some((source) => source.source_type === "firecrawl");
 
-  return <>
-    <a className="skip-link" href="#jobs-heading">Saltar a empleos</a>
-    <header className="site-header"><Link className="brand" href="/"><span className="brand-mark" aria-hidden="true">J</span> JOBN</Link><MainNav current="jobs" /><div className="privacy-pill"><span aria-hidden="true">●</span> SQLCipher local</div></header>
-    <main className="jobs-shell">
+  return (
+    <div className="jobs-shell">
       <header className="jobs-intro"><p className="eyebrow">Descubrimiento verificable</p><h1 id="jobs-heading" tabIndex={-1}>Encuentra empleos sin salir de JOBN.</h1><p className="lede">Añade fuentes públicas directas, sincronízalas y conserva cada resultado en tu almacenamiento cifrado local.</p><button className="primary" type="button" onClick={refreshSources} disabled={busy || Boolean(storageStatus && !storageStatus.unlocked) || directSources.filter((source) => source.enabled).length === 0}>Actualizar fuentes habilitadas</button></header>
       <div className="announcer" role="status" aria-live="polite">{notice}</div>
       {error && <div className="error-banner" role="alert"><strong>Error de fuente.</strong> {error}</div>}
@@ -555,6 +551,6 @@ export default function JobsPage() {
       })()}
       </>
       )}
-    </main>
-  </>;
+    </div>
+  );
 }

@@ -4,7 +4,6 @@ import Link from "next/link";
 import { FormEvent, useEffect, useRef, useState } from "react";
 
 import { LocalAiPanel } from "./_components/local-ai-panel";
-import { MainNav } from "./_components/main-nav";
 import { StorageUnlockPanel } from "./_components/storage-unlock-panel";
 import { bootstrapLocalSession, localFetch } from "./_lib/local-api";
 
@@ -743,17 +742,7 @@ export default function Home() {
   })();
 
   return (
-    <>
-      <a className="skip-link" href="#main-heading">Saltar al contenido</a>
-      <header className="site-header">
-        <Link className="brand" href="/">
-          <span className="brand-mark" aria-hidden="true">J</span> JOBN
-        </Link>
-        <MainNav current="dashboard" />
-        <div className="privacy-pill"><span aria-hidden="true">●</span> Local y cifrado</div>
-      </header>
-
-      <main className="shell">
+    <div className="shell">
         <aside className="system-card" aria-labelledby="system-title">
           <div>
             <p className="eyebrow">Agente profesional local</p>
@@ -1588,7 +1577,6 @@ export default function Home() {
             </>
           )}
         </div>
-      </main>
-    </>
+    </div>
   );
 }
