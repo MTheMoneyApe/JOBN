@@ -1735,7 +1735,7 @@
 
   .agent-layout {
     display: grid;
-    grid-template-columns: minmax(14rem, 0.7fr) minmax(0, 1.4fr) minmax(16rem, 0.9fr);
+    grid-template-columns: minmax(15.5rem, 0.78fr) minmax(0, 1.38fr) minmax(16rem, 0.84fr);
     gap: 1rem;
     align-items: start;
   }
@@ -1746,6 +1746,13 @@
     background: var(--surface);
     padding: 18px;
     min-inline-size: 0;
+  }
+
+  .agent-panel h2 {
+    font-size: 1.2rem;
+    line-height: 1.25;
+    overflow-wrap: normal;
+    word-break: normal;
   }
 
   .agent-thread-list,

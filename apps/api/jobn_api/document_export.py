@@ -365,8 +365,13 @@ class DocumentExporter:
                     else:
                         date_range = start_date or end_date
 
+                    distinct_employer = (
+                        employer
+                        if employer and employer.casefold() != title.casefold()
+                        else ""
+                    )
                     role_parts = [
-                        p for p in (title, employer, date_range, location) if p
+                        p for p in (title, distinct_employer, date_range, location) if p
                     ]
                     if role_parts:
                         docx_doc.add_heading(" | ".join(role_parts), level=2)
