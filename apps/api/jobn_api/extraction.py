@@ -207,10 +207,27 @@ def build_profile_draft(
 
 def _clean_resume_lines(text: str) -> list[str]:
     cleaned: list[str] = []
+    page1_header_fingerprints: set[str] = set()
+    page_number = 1
+    seen_lines_on_page = 0
     for raw in text.splitlines():
-        line = re.sub(r"^\[Page \d+\]\s*", "", raw).strip()
-        if line:
-            cleaned.append(re.sub(r"\s+", " ", line))
+        page_marker = re.match(r"^\s*\[Page\s+(\d+)\]\s*(.*)$", raw, re.IGNORECASE)
+        if page_marker:
+            page_number = int(page_marker.group(1))
+            seen_lines_on_page = 0
+            raw = page_marker.group(2)
+        line = re.sub(r"\[Page\s+\d+\]", "", raw, flags=re.IGNORECASE).strip()
+        line = re.sub(r"\s+", " ", line)
+        if not line:
+            continue
+        seen_lines_on_page += 1
+        fingerprint = line.casefold()
+        if page_number == 1 and seen_lines_on_page <= 2:
+            page1_header_fingerprints.add(fingerprint)
+        elif page_number > 1 and seen_lines_on_page <= 2 and fingerprint in page1_header_fingerprints:
+            # Drop repeated running header verbatim from page 1 on subsequent pages.
+            continue
+        cleaned.append(line)
     return cleaned
 
 
@@ -370,18 +387,26 @@ def _section_lines(lines: list[str], labels: tuple[str, ...]) -> list[str]:
     return collected
 
 
+_PAGE_COUNTER_RE = re.compile(
+    r"(?:\bpage\s+\d+\s*(?:of|/)\s*\d+\b"
+    r"|\bp[aá]gina\s+\d+\s*(?:de|/)\s*\d+\b"
+    r"|\bp[aá]g\.?\s*\d+\s*(?:de|/)\s*\d+\b)",
+    re.IGNORECASE,
+)
+_BARE_PAGE_NUMBER_RE = re.compile(
+    r"^\s*(?:[-–—]\s*\d{1,2}\s*[-–—]|\d{1,2}\s*(?:/|of|de)\s*\d{1,2})\s*$",
+    re.IGNORECASE,
+)
+
+
 def _is_page_noise(line: str) -> bool:
-    lowered = line.casefold()
-    return bool(
-        re.search(r"\bpage\s+\d+\s+of\s+\d+\b", lowered)
-        or re.search(r"\bpágina\s+\d+\s+de\s+\d+\b", lowered)
-    )
+    return bool(_PAGE_COUNTER_RE.search(line) or _BARE_PAGE_NUMBER_RE.match(line))
 
 
 def _parse_date_range(value: str) -> tuple[str | None, str | None]:
     normalized = value.strip()
     match = re.match(
-        r"^(?P<start>.+?)\s+(?:to|hasta|–|—)\s+(?P<end>.+)$",
+        r"^(?P<start>.+?)\s+(?:to|hasta|–|—|-)\s+(?P<end>.+)$",
         normalized,
         flags=re.IGNORECASE,
     )
@@ -395,6 +420,7 @@ _DATE_TOKEN_PATTERN = (
     r"|(?:0?[1-9]|1[0-2])/(?:19|20)\d{2}"
     r"|(?:jan|january|feb|february|mar|march|apr|april|may|jun|june|jul|july|aug|august|sep|sept|september|oct|october|nov|november|dec|december|ene|enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|diciembre)\s+(?:19|20)\d{2})"
 )
+_DATE_TOKEN_RE = re.compile(_DATE_TOKEN_PATTERN, re.IGNORECASE)
 _END_DATE_TOKEN_PATTERN = (
     rf"(?:{_DATE_TOKEN_PATTERN}|present|current|now|ongoing|actual|actualidad)"
 )
@@ -402,6 +428,177 @@ _ROLE_HEADER_DATE_RE = re.compile(
     rf"^(?P<title>.+?)\s+(?P<start>{_DATE_TOKEN_PATTERN})\s*(?:-|–|—|\bto\b|\bhasta\b)\s*(?P<end>{_END_DATE_TOKEN_PATTERN})$",
     re.IGNORECASE,
 )
+
+_HEADING_SMALL_WORDS = {
+    "and",
+    "&",
+    "of",
+    "in",
+    "for",
+    "the",
+    "to",
+    "with",
+    "on",
+    "at",
+    "by",
+    "or",
+    "de",
+    "del",
+    "la",
+    "las",
+    "los",
+    "y",
+    "e",
+    "en",
+    "con",
+    "para",
+    "por",
+    "a",
+    "/",
+}
+_RESUME_ACTION_STARTERS = {
+    "act",
+    "acted",
+    "active",
+    "analyzed",
+    "architected",
+    "assisted",
+    "automated",
+    "built",
+    "collaborated",
+    "conducted",
+    "configured",
+    "contributed",
+    "coordinated",
+    "create",
+    "created",
+    "deliver",
+    "delivered",
+    "designed",
+    "developed",
+    "direct",
+    "drove",
+    "engineered",
+    "established",
+    "executed",
+    "experienced",
+    "facilitated",
+    "handled",
+    "helped",
+    "implemented",
+    "improved",
+    "increased",
+    "integrated",
+    "launched",
+    "led",
+    "maintained",
+    "managed",
+    "mentored",
+    "migrated",
+    "monitored",
+    "negotiated",
+    "operated",
+    "organized",
+    "oversaw",
+    "owned",
+    "participated",
+    "prepared",
+    "presented",
+    "processed",
+    "provide",
+    "provided",
+    "proven",
+    "published",
+    "reduced",
+    "resolved",
+    "responsible",
+    "reviewed",
+    "streamlined",
+    "support",
+    "supported",
+    "tested",
+    "trained",
+    "used",
+    "utilized",
+    "worked",
+    "wrote",
+    "analicé",
+    "apoyé",
+    "colaboré",
+    "coordiné",
+    "creé",
+    "desarrollé",
+    "diseñé",
+    "gestioné",
+    "implementé",
+    "lideré",
+    "mantuve",
+    "optimicé",
+}
+
+
+def _looks_like_description_line(line: str | None) -> bool:
+    if not line:
+        return False
+    stripped = line.lstrip()
+    if stripped.startswith(("•", "-", "*", "–", "—", "·")):
+        return True
+    if "|" in line or _ROLE_HEADER_DATE_RE.match(line):
+        return False
+    words = [w for w in re.split(r"\s+", stripped) if w]
+    return line.rstrip().endswith((".", "!", "?")) or len(words) >= 6
+
+
+def _looks_like_standalone_experience_heading(line: str, next_line: str | None) -> bool:
+    """Detect thematic/initiative headings inside WORK EXPERIENCE without `|`.
+
+    Conservative structural heuristic: short Title Case heading with no trailing
+    sentence punctuation, not starting with a bullet or resume action verb, and
+    followed by a bullet or descriptive sentence.
+    """
+    stripped = line.strip()
+    if not (10 <= len(stripped) <= 110):
+        return False
+    if stripped.startswith(("•", "-", "*", "–", "—", "·", ">")):
+        return False
+    if any(token in stripped for token in ("|", "@", "http://", "https://")):
+        return False
+    if stripped.endswith((".", "!", "?", ";", ":")):
+        return False
+    if not _looks_like_description_line(next_line):
+        return False
+
+    raw_words = [w for w in re.split(r"\s+", stripped) if w]
+    if not (2 <= len(raw_words) <= 12):
+        return False
+
+    first_word = re.sub(r"^[^A-Za-zÀ-ÿ]+|[^A-Za-zÀ-ÿ]+$", "", raw_words[0]).casefold()
+    if not first_word or first_word in _RESUME_ACTION_STARTERS:
+        return False
+
+    content_words = []
+    for token in raw_words:
+        cleaned = token.strip(" ,()[]/")
+        if not cleaned or cleaned.casefold() in _HEADING_SMALL_WORDS:
+            continue
+        if any(ch.isalpha() for ch in cleaned):
+            content_words.append(cleaned)
+    if len(content_words) < 2:
+        return False
+
+    capitalized = sum(1 for w in content_words if w[0].isupper() or w[0].isdigit())
+    return (capitalized / len(content_words)) >= 0.75
+
+
+def _split_standalone_heading(line: str) -> tuple[str, str, str | None]:
+    for sep in (" — ", " – ", " - "):
+        if sep in line:
+            left, right = (part.strip() for part in line.split(sep, 1))
+            if left and right:
+                employer, location = _split_employer_location(right)
+                return left, employer, location
+    title, location = _split_employer_location(line)
+    return title, title, location
 
 
 def _split_employer_location(value: str) -> tuple[str, str | None]:
@@ -468,7 +665,8 @@ def _parse_work_experience(lines: list[str]) -> list[WorkExperience]:
             descriptions = []
             expecting_employer = False
 
-        for line in section:
+        for index, line in enumerate(section):
+            next_line = section[index + 1] if index + 1 < len(section) else None
             if "|" in line:
                 parts = [part.strip() for part in line.split("|") if part.strip()]
                 if (
@@ -476,13 +674,16 @@ def _parse_work_experience(lines: list[str]) -> list[WorkExperience]:
                     and 1 <= len(parts[0]) <= 200
                     and 1 <= len(parts[1]) <= 200
                     and "@" not in line
-                    and not re.search(r"\bpage\s+\d+\s+of\s+\d+\b", line, re.IGNORECASE)
+                    and not _is_page_noise(line)
                 ):
                     flush()
                     employer, location = _split_employer_location(parts[1])
                     start_date, end_date = (None, None)
                     if len(parts) >= 3:
-                        start_date, end_date = _parse_date_range(parts[2])
+                        if _DATE_TOKEN_RE.search(parts[2]):
+                            start_date, end_date = _parse_date_range(parts[2])
+                        elif not location:
+                            location = parts[2]
                     current = {
                         "title": parts[0],
                         "employer": employer,
@@ -518,6 +719,23 @@ def _parse_work_experience(lines: list[str]) -> list[WorkExperience]:
                     current["location"] = location
                     expecting_employer = False
                     continue
+
+            if (
+                not expecting_employer
+                and (current is None or len(descriptions) > 0)
+                and _looks_like_standalone_experience_heading(line, next_line)
+            ):
+                flush()
+                title, employer, location = _split_standalone_heading(line)
+                current = {
+                    "title": title,
+                    "employer": employer,
+                    "location": location,
+                    "start_date": None,
+                    "end_date": None,
+                }
+                expecting_employer = False
+                continue
 
             if current is not None:
                 descriptions.append(line)
