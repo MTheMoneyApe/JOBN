@@ -337,7 +337,7 @@ export function VoiceBriefingPanel({
       setStatusMessage("Resumen local preparado. Revísalo antes de cualquier paso adicional.");
     } catch {
       if (requestVersionRef.current !== currentVersion) return;
-      setErrorMessage("No se pudo conectar con el backend local para preparar el resumen.");
+      setErrorMessage("No se pudo conectar con el servicio local para preparar el resumen.");
       setStatusMessage("");
     } finally {
       if (requestVersionRef.current === currentVersion) {
@@ -520,7 +520,7 @@ export function VoiceBriefingPanel({
       setPhoneFallbackNotice(null);
       setPhoneStatusMessage("");
       setPhoneErrorMessage(
-        "Introduce un número de teléfono válido en formato E.164 (por ejemplo +34600123456).",
+        "Introduce un número de teléfono válido en formato internacional (por ejemplo +34600123456).",
       );
       return;
     }
@@ -608,7 +608,7 @@ export function VoiceBriefingPanel({
     } catch {
       if (phoneRequestVersionRef.current !== currentVersion) return;
       setPhoneErrorMessage(
-        "No se pudo conectar con el backend local para preparar la llamada.",
+        "No se pudo conectar con el servicio local para preparar la llamada.",
       );
       setPhoneStatusMessage("");
     } finally {
@@ -708,7 +708,7 @@ export function VoiceBriefingPanel({
         }
         if (parsed.code === "invalid_phone_number") {
           setPhoneErrorMessage(
-            "Introduce un número de teléfono válido en formato E.164 (por ejemplo +34600123456).",
+            "Introduce un número de teléfono válido en formato internacional (por ejemplo +34600123456).",
           );
           setPhoneStatusMessage("");
           return;

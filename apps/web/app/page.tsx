@@ -1,13 +1,12 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { FormEvent, useEffect, useRef, useState } from "react";
 
-import { LocalAiPanel } from "./_components/local-ai-panel";
+import { useI18n } from "./_components/app-preferences-provider";
 import { StorageUnlockPanel } from "./_components/storage-unlock-panel";
 import { bootstrapLocalSession, localFetch } from "./_lib/local-api";
-
-const onboardingSteps = ["Currículum", "Revisar perfil", "Qué buscas"];
 
 type WorkExperience = {
   employer: string;
@@ -86,7 +85,6 @@ type SystemStatus = {
   };
   ollama: { available: boolean; models: string[] };
   hardware: { ram_available_gib: number; ram_total_gib: number };
-  data_dir?: string;
   ready: boolean;
   blockers: string[];
 };
@@ -248,6 +246,8 @@ function splitLines(value: string): string[] {
 }
 
 export default function Home() {
+  const router = useRouter();
+  const { t } = useI18n();
   const [token, setToken] = useState("");
   const [system, setSystem] = useState<SystemStatus | null>(null);
   const [profile, setProfile] = useState<Profile | null>(null);
@@ -266,6 +266,12 @@ export default function Home() {
   const [error, setError] = useState("");
   const headingRef = useRef<HTMLHeadingElement>(null);
 
+  const onboardingSteps = [
+    t("onboarding.stepResume"),
+    t("onboarding.stepReview"),
+    t("onboarding.stepPreferences"),
+  ];
+
   async function request<T>(path: string, init: RequestInit = {}, session = token): Promise<T> {
     const headers = new Headers(init.headers);
     if (session) headers.set("X-JOBN-Session", session);
@@ -281,7 +287,7 @@ export default function Home() {
       const raw = messageFrom(payload);
       const localized =
         response.status === 401 && /passphrase/i.test(raw)
-          ? "Frase de acceso incorrecta o ausente."
+          ? t("onboarding.errorWrongPassphrase")
           : raw;
       throw new Error(`${localized} (HTTP ${response.status})`);
     }
@@ -333,12 +339,25 @@ export default function Home() {
           await loadProfileData(profiles[0].id, sessionToken);
         }
       } catch (reason) {
-        setError(reason instanceof Error ? reason.message : "Backend local no disponible.");
+        setError(reason instanceof Error ? reason.message : t("dashboard.backendUnavailable"));
       }
     })();
     // Initial local bootstrap only.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    function redirectIfProfileHash() {
+      if (!setupActive && profile && window.location.hash === "#profile") {
+        router.replace("/profile");
+      }
+    }
+    redirectIfProfileHash();
+    window.addEventListener("hashchange", redirectIfProfileHash);
+    return () => {
+      window.removeEventListener("hashchange", redirectIfProfileHash);
+    };
+  }, [setupActive, profile, router]);
 
   function goTo(nextStep: number) {
     setStep(nextStep);
@@ -354,7 +373,7 @@ export default function Home() {
     try {
       await action();
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Error inesperado.");
+      setError(reason instanceof Error ? reason.message : t("dashboard.unexpectedError"));
     } finally {
       setBusy(false);
     }
@@ -365,7 +384,7 @@ export default function Home() {
     const form = new FormData(event.currentTarget);
     const file = form.get("document");
     if (!(file instanceof File) || file.size === 0) {
-      setError("Selecciona un PDF o DOCX válido.");
+      setError(t("onboarding.errorInvalidCv"));
       return;
     }
 
@@ -379,7 +398,7 @@ export default function Home() {
       setPendingResume(file);
       setDraft(toEditableDraft(response));
       goTo(1);
-      setNotice("JOBN preparó un borrador local. Revísalo antes de guardar nada.");
+      setNotice(t("onboarding.noticeDraftReady"));
     });
   }
 
@@ -387,7 +406,7 @@ export default function Home() {
     setPendingResume(null);
     setDraft(emptyDraft());
     goTo(1);
-    setNotice("Modo manual. Solo guardaremos lo que confirmes.");
+    setNotice(t("onboarding.noticeManualMode"));
   }
 
   function updateDraftField(field: keyof Pick<
@@ -463,8 +482,8 @@ export default function Home() {
       goTo(2);
       setNotice(
         importedResume
-          ? "Perfil confirmado y CV guardado cifrado localmente."
-          : "Perfil manual guardado cifrado localmente.",
+          ? t("onboarding.noticeProfileWithCv")
+          : t("onboarding.noticeProfileManual"),
       );
     });
   }
@@ -508,118 +527,7 @@ export default function Home() {
       setPreferences(saved);
       await loadProfileData(profile.id);
       setSetupActive(false);
-      setNotice("Configuración lista. Tu dashboard ya está preparado.");
-    });
-  }
-
-  async function saveExistingPreferences(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!profile) return;
-    const form = new FormData(event.currentTarget);
-    const payload = buildPreferencesPayload(form, preferences);
-
-    await run(async () => {
-      const saved = await request<Preferences>(`/api/v1/profiles/${profile.id}/preferences`, {
-        method: "PUT",
-        body: JSON.stringify(payload),
-      });
-      setPreferences(saved);
-      let matchesRecalculated = false;
-      if (dashboardJobs.length > 0) {
-        try {
-          await request(`/api/v1/profiles/${profile.id}/matches/refresh`, { method: "POST" });
-          matchesRecalculated = true;
-        } catch {
-          /* Matching refresh failure should not block saving preferences. */
-        }
-      }
-      await loadProfileData(profile.id);
-      setNotice(
-        matchesRecalculated
-          ? "Preferencias guardadas y coincidencias recalculadas. JOBN revisará la vigencia de las candidaturas que dependan de estos datos."
-          : "Preferencias guardadas. JOBN las usará al calcular nuevas coincidencias.",
-      );
-    });
-  }
-
-  async function saveExistingProfile(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!profile) return;
-    const form = new FormData(event.currentTarget);
-    await run(async () => {
-      const updated = await request<Profile>(`/api/v1/profiles/${profile.id}`, {
-        method: "PATCH",
-        body: JSON.stringify({
-          name: String(form.get("name") ?? ""),
-          email: String(form.get("email") ?? ""),
-          phone: String(form.get("phone") ?? "") || null,
-          location: String(form.get("location") ?? "") || null,
-          headline: String(form.get("headline") ?? "") || null,
-          summary: String(form.get("summary") ?? "") || null,
-          technical_skills: splitLines(String(form.get("technical_skills") ?? "")),
-          nontechnical_skills: splitLines(String(form.get("nontechnical_skills") ?? "")),
-          professional_links: splitLinks(String(form.get("professional_links") ?? "")),
-        }),
-      });
-      setProfile(updated);
-      await loadProfileData(updated.id);
-      setNotice("Perfil actualizado. JOBN revisará la vigencia de lo que dependa de estos datos.");
-    });
-  }
-
-  async function importAdditionalResume(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!profile) return;
-    const form = new FormData(event.currentTarget);
-    const file = form.get("document");
-    if (!(file instanceof File) || file.size === 0) {
-      setError("Selecciona un PDF o DOCX válido.");
-      return;
-    }
-    await run(async () => {
-      const body = new FormData();
-      body.set("document", file);
-      await request<Resume>(`/api/v1/profiles/${profile.id}/resumes/import`, {
-        method: "POST",
-        body,
-      });
-      await loadProfileData(profile.id);
-      event.currentTarget.reset();
-      setNotice("Currículum guardado cifrado localmente.");
-    });
-  }
-
-  async function exportProfile() {
-    if (!profile) return;
-    await run(async () => {
-      const data = await request<Record<string, unknown>>(`/api/v1/profiles/${profile.id}/export`);
-      const url = URL.createObjectURL(
-        new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }),
-      );
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = "jobn-profile-export.json";
-      link.click();
-      URL.revokeObjectURL(url);
-      setNotice("Exportación en texto plano descargada. Guárdala con cuidado.");
-    });
-  }
-
-  async function deleteProfile() {
-    if (!profile || !window.confirm("¿Eliminar definitivamente el perfil y todos sus datos?")) return;
-    await run(async () => {
-      await request(`/api/v1/profiles/${profile.id}`, {
-        method: "DELETE",
-        headers: { "X-JOBN-Confirm": "delete-profile" },
-      });
-      setProfile(null);
-      setResumes([]);
-      setPreferences(null);
-      setDraft(null);
-      setPendingResume(null);
-      setSetupActive(true);
-      goTo(0);
-      setNotice("Perfil y datos asociados eliminados.");
+      setNotice(t("onboarding.noticeSetupComplete"));
     });
   }
 
@@ -660,827 +568,534 @@ export default function Home() {
           goTo(0);
         }
       }
-      setNotice(state.unlocked ? "Almacenamiento desbloqueado." : "Almacenamiento bloqueado.");
+      setNotice(state.unlocked ? t("dashboard.noticeUnlocked") : t("dashboard.noticeLocked"));
     });
   }
 
   const evidenceFields = new Set(draft?.evidence.map((item) => item.field) ?? []);
   const storageLocked = system ? !system.storage.unlocked : false;
+  const localAiReady = Boolean(system?.ollama.available && system.ollama.models.length > 0);
+  const ollamaDetectedWithoutModels = Boolean(
+    system?.ollama.available && system.ollama.models.length === 0,
+  );
+  const statusBadgeText = localAiReady
+    ? t("dashboard.statusAiReady")
+    : t("dashboard.statusSafeMode");
 
+  const firstName = profile?.name.trim().split(/\s+/)[0] ?? "";
   const topMatches = [...dashboardMatches]
     .sort((a, b) => b.score - a.score)
     .slice(0, 3);
   const staleDocuments = dashboardDocuments.filter((item) => item.state === "stale");
   const staleApplications = dashboardApplications.filter((item) => item.state === "stale");
-  const activeApplications = dashboardApplications.filter(
-    (item) => item.state !== "submitted" && item.state !== "withdrawn",
-  );
-  const applicationsNeedingInput = activeApplications.filter(
-    (item) => item.state === "draft" || item.state === "needs_input" || item.state === "stale",
-  );
-  const approvedDocuments = dashboardDocuments.filter(
-    (item) => item.state === "approved" && item.is_document_approved,
-  );
-  const topMatch = topMatches[0] ?? null;
-  const approvedResumeForTopMatch = topMatch
-    ? approvedDocuments.some(
-        (item) => item.job_id === topMatch.job_id && item.document_type === "resume",
-      )
-    : false;
 
-  const nextAction = (() => {
-    if (dashboardJobs.length === 0) {
-      return {
-        href: "/jobs",
-        label: "Añadir o sincronizar empleos",
-        description: "Conecta una fuente pública para traer oportunidades reales.",
-      };
-    }
-    if (dashboardMatches.length === 0) {
-      return {
-        href: "/matches",
-        label: "Calcular coincidencias",
-        description: "Analiza tus empleos guardados contra el perfil confirmado.",
-      };
-    }
-    if (!approvedResumeForTopMatch && topMatch) {
-      const query = new URLSearchParams({
-        profile_id: profile?.id ?? "",
-        job_id: topMatch.job_id,
-        match_id: topMatch.id,
-      });
-      return {
-        href: `/documents?${query.toString()}`,
-        label: "Preparar documentos para tu mejor match",
-        description: `${topMatch.title} · ${topMatch.company} · ${topMatch.score.toFixed(1)}/100`,
-      };
-    }
-    if (activeApplications.length === 0 && topMatch) {
-      const query = new URLSearchParams({
-        profile_id: profile?.id ?? "",
-        job_id: topMatch.job_id,
-        match_id: topMatch.id,
-      });
-      return {
-        href: `/applications?${query.toString()}`,
-        label: "Preparar una candidatura",
-        description: "Crea el paquete local y revisa cada respuesta antes de abrir la solicitud oficial.",
-      };
-    }
-    if (applicationsNeedingInput.length > 0) {
-      return {
-        href: "/applications",
-        label: "Continuar candidaturas pendientes",
-        description: `${applicationsNeedingInput.length} candidatura(s) requieren revisión o datos.`,
-      };
-    }
-    return {
-      href: "/matches",
-      label: "Revisar mejores coincidencias",
-      description: "Explora nuevos matches y decide cuál preparar después.",
-    };
-  })();
+  const preparedCount = dashboardApplications.filter(
+    (item) =>
+      item.state === "draft" ||
+      item.state === "needs_input" ||
+      item.state === "ready_for_review" ||
+      item.state === "stale",
+  ).length;
+  const approvedCount = dashboardApplications.filter(
+    (item) => item.state === "approved",
+  ).length;
+  const openedExternalCount = dashboardApplications.filter(
+    (item) => item.state === "opened_external",
+  ).length;
+  const submittedCount = dashboardApplications.filter(
+    (item) => item.state === "submitted",
+  ).length;
+  const totalTrackedApplications =
+    preparedCount + approvedCount + openedExternalCount + submittedCount;
+
+  const staleBannerText =
+    staleDocuments.length > 0 && staleApplications.length > 0
+      ? t("dashboard.staleBothAlert", {
+          docs: staleDocuments.length,
+          apps: staleApplications.length,
+        })
+      : staleDocuments.length > 0
+        ? t("dashboard.staleDocumentsAlert", { count: staleDocuments.length })
+        : t("dashboard.staleApplicationsAlert", { count: staleApplications.length });
 
   return (
-    <div className="shell">
-        <aside className="system-card" aria-labelledby="system-title">
-          <div>
-            <p className="eyebrow">Agente profesional local</p>
-            <h1 id="main-heading" tabIndex={-1}>Tu carrera, bajo tu control.</h1>
-            <p className="lede">
-              JOBN hace el trabajo pesado. Tú revisas los datos y tomas las decisiones.
-            </p>
-          </div>
-          <section>
-            <h2 id="system-title">Estado local</h2>
-            {!system && !error && <progress aria-label="Conectando con el backend local" />}
-            {system && (
-              <>
-                <dl className="status-list">
-                  <div><dt>Motor local</dt><dd data-state="ok">Disponible</dd></div>
-                  <div>
-                    <dt>Datos cifrados</dt>
-                    <dd data-state={system.storage.unlocked ? "ok" : "warn"}>
-                      {system.storage.unlocked ? "Desbloqueados" : "Bloqueados"}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt>IA local</dt>
-                    <dd data-state={system.ollama.available ? "ok" : "warn"}>
-                      {system.ollama.available ? "Disponible" : "Opcional · no disponible"}
-                    </dd>
-                  </div>
-                  {system.data_dir ? (
-                    <div>
-                      <dt>Directorio de datos</dt>
-                      <dd>
-                        <code>{system.data_dir}</code>
-                      </dd>
-                    </div>
-                  ) : null}
-                </dl>
-                {system.storage.unlocked ? (
-                  <button type="button" onClick={() => void toggleStorage()} disabled={busy}>
-                    Bloquear datos locales
+    <div className="workspace">
+      <div className="announcer" role="status" aria-live="polite">{notice}</div>
+      {error && (
+        <div className="error-banner" role="alert">
+          <strong>{t("dashboard.errorPrefix")}</strong> {error}
+        </div>
+      )}
+      {busy && <progress className="busy-progress" aria-label={t("dashboard.busyProgress")} />}
+
+      {!system && !error && (
+        <section className="panel">
+          <p className="step-kicker">{t("dashboard.startingKicker")}</p>
+          <h1 id="main-heading" tabIndex={-1}>{t("dashboard.starting")}</h1>
+          <p>{t("dashboard.startingBody")}</p>
+          <progress aria-label={t("dashboard.starting")} />
+        </section>
+      )}
+
+      {storageLocked && (
+        <>
+          <header className="dashboard-hero">
+            <div className="dashboard-hero-copy">
+              <p className="eyebrow">{t("dashboard.kicker")}</p>
+              <h1 id="main-heading" tabIndex={-1}>{t("dashboard.statusLocked")}</h1>
+              <p className="lede">{t("dashboard.privacyLocalLine")}</p>
+            </div>
+            <span className="status-badge" data-state="locked">
+              {t("dashboard.statusLocked")}
+            </span>
+          </header>
+          <StorageUnlockPanel
+            status={{
+              encrypted: true,
+              unlocked: false,
+              mode: system?.storage.mode ?? "auto_key",
+              passphrase_configured: Boolean(system?.storage.passphrase_configured),
+            }}
+            busy={busy}
+            error={error}
+            onUnlock={async (passphrase) => {
+              await toggleStorage(passphrase);
+            }}
+          />
+        </>
+      )}
+
+      {system && !storageLocked && setupActive && (
+        <>
+          <header className="dashboard-hero">
+            <div className="dashboard-hero-copy">
+              <p className="eyebrow">{t("shell.brandTagline")}</p>
+              <h1 id="main-heading" tabIndex={-1}>{t("onboarding.step1Title")}</h1>
+              <p className="lede">{t("dashboard.privacyLocalLine")}</p>
+            </div>
+            <span className="status-badge" data-state={localAiReady ? "ok" : "warn"}>
+              {statusBadgeText}
+            </span>
+          </header>
+
+          <nav aria-label={t("onboarding.progressAria")}>
+            <ol className="steps" role="list">
+              {onboardingSteps.map((label, index) => (
+                <li
+                  key={label}
+                  className={index === step ? "active" : index < step ? "done" : ""}
+                  aria-current={index === step ? "step" : undefined}
+                >
+                  <button
+                    type="button"
+                    onClick={() => index < step && goTo(index)}
+                    disabled={index > step || (index === 1 && !draft)}
+                  >
+                    <span>{index < step ? "✓" : index + 1}</span>{label}
                   </button>
-                ) : null}
-                {token ? <LocalAiPanel sessionToken={token} /> : null}
+                </li>
+              ))}
+            </ol>
+          </nav>
+          <label className="progress-label" htmlFor="setup-progress">
+            {t("onboarding.progressLabel", { step: step + 1, total: onboardingSteps.length })}
+          </label>
+          <progress id="setup-progress" max={onboardingSteps.length} value={step + 1} />
+
+          <section className="panel" hidden={step !== 0}>
+            <p className="step-kicker">{t("onboarding.step1Kicker")}</p>
+            <h2 ref={step === 0 ? headingRef : undefined} tabIndex={-1}>
+              {t("onboarding.step1Title")}
+            </h2>
+            <p>{t("onboarding.step1Body")}</p>
+            <form
+              action="/api/v1/profile-drafts/from-resume"
+              method="post"
+              encType="multipart/form-data"
+              onSubmit={analyzeResume}
+            >
+              <div className="file-field">
+                <label htmlFor="cv-first-document">{t("onboarding.step1FileLabel")}</label>
+                <input
+                  id="cv-first-document"
+                  name="document"
+                  type="file"
+                  required
+                  accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                />
+              </div>
+              <button className="primary" type="submit" disabled={busy}>
+                {t("onboarding.step1Submit")}
+              </button>
+            </form>
+            <div className="button-row">
+              <button type="button" onClick={startManualProfile} disabled={busy}>
+                {t("onboarding.step1Manual")}
+              </button>
+            </div>
+          </section>
+
+          <section className="panel" hidden={step !== 1 || !draft}>
+            {draft && (
+              <>
+                <p className="step-kicker">{t("onboarding.step2Kicker")}</p>
+                <h2 ref={step === 1 ? headingRef : undefined} tabIndex={-1}>
+                  {t("onboarding.step2Title")}
+                </h2>
+                <p>{t("onboarding.step2Body")}</p>
+                {draft.file_name && (
+                  <p className="meta">{t("onboarding.fileAnalyzed", { file: draft.file_name })}</p>
+                )}
+                {draft.warnings.length > 0 && (
+                  <ul className="item-list">
+                    {draft.warnings.map((warning) => <li key={warning}>{warning}</li>)}
+                  </ul>
+                )}
+
+                <form onSubmit={confirmDraft}>
+                  <div className="field-grid">
+                    <div className="field">
+                      <label htmlFor="draft-name">{t("profile.fieldName")} *</label>
+                      {evidenceFields.has("name") && (
+                        <span className="hint">{t("onboarding.detectedFromCv")}</span>
+                      )}
+                      <input
+                        id="draft-name"
+                        required
+                        value={draft.name}
+                        onChange={(event) => updateDraftField("name", event.target.value)}
+                        autoComplete="name"
+                      />
+                    </div>
+                    <div className="field">
+                      <label htmlFor="draft-email">{t("profile.fieldEmail")} *</label>
+                      {evidenceFields.has("email") && (
+                        <span className="hint">{t("onboarding.detectedFromCv")}</span>
+                      )}
+                      <input
+                        id="draft-email"
+                        type="email"
+                        required
+                        value={draft.email}
+                        onChange={(event) => updateDraftField("email", event.target.value)}
+                        autoComplete="email"
+                      />
+                    </div>
+                    <div className="field">
+                      <label htmlFor="draft-phone">{t("profile.fieldPhone")}</label>
+                      {evidenceFields.has("phone") && (
+                        <span className="hint">{t("onboarding.detectedFromCv")}</span>
+                      )}
+                      <input
+                        id="draft-phone"
+                        value={draft.phone}
+                        onChange={(event) => updateDraftField("phone", event.target.value)}
+                        autoComplete="tel"
+                      />
+                    </div>
+                    <div className="field">
+                      <label htmlFor="draft-location">{t("profile.fieldLocation")}</label>
+                      {evidenceFields.has("location") && (
+                        <span className="hint">{t("onboarding.detectedFromCv")}</span>
+                      )}
+                      <input
+                        id="draft-location"
+                        value={draft.location}
+                        onChange={(event) => updateDraftField("location", event.target.value)}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="field">
+                    <label htmlFor="draft-headline">{t("profile.fieldHeadline")}</label>
+                    {evidenceFields.has("headline") && (
+                      <span className="hint">{t("onboarding.detectedFromCv")}</span>
+                    )}
+                    <input
+                      id="draft-headline"
+                      value={draft.headline}
+                      onChange={(event) => updateDraftField("headline", event.target.value)}
+                    />
+                  </div>
+
+                  <div className="field">
+                    <label htmlFor="draft-summary">{t("profile.fieldSummary")}</label>
+                    {evidenceFields.has("summary") && (
+                      <span className="hint">{t("onboarding.detectedFromCv")}</span>
+                    )}
+                    <textarea
+                      id="draft-summary"
+                      rows={4}
+                      value={draft.summary}
+                      onChange={(event) => updateDraftField("summary", event.target.value)}
+                    />
+                  </div>
+
+                  <div className="field">
+                    <label htmlFor="draft-technical-skills">{t("profile.fieldTechnicalSkills")}</label>
+                    {evidenceFields.has("technical_skills") && (
+                      <span className="hint">{t("onboarding.detectedFromCvSkills")}</span>
+                    )}
+                    <textarea
+                      id="draft-technical-skills"
+                      rows={6}
+                      value={draft.technical_skills.join("\n")}
+                      onChange={(event) =>
+                        setDraft((current) =>
+                          current
+                            ? { ...current, technical_skills: splitLines(event.target.value) }
+                            : current,
+                        )
+                      }
+                    />
+                  </div>
+
+                  <div className="field">
+                    <label htmlFor="draft-nontechnical-skills">{t("profile.fieldNontechnicalSkills")}</label>
+                    <textarea
+                      id="draft-nontechnical-skills"
+                      rows={4}
+                      value={draft.nontechnical_skills.join("\n")}
+                      onChange={(event) =>
+                        setDraft((current) =>
+                          current
+                            ? { ...current, nontechnical_skills: splitLines(event.target.value) }
+                            : current,
+                        )
+                      }
+                    />
+                  </div>
+
+                  <div className="field">
+                    <label htmlFor="draft-professional-links">{t("profile.fieldLinks")}</label>
+                    {evidenceFields.has("professional_links") && (
+                      <span className="hint">{t("onboarding.detectedFromCvLines")}</span>
+                    )}
+                    <textarea
+                      id="draft-professional-links"
+                      rows={3}
+                      value={draft.professional_links.join("\n")}
+                      onChange={(event) =>
+                        setDraft((current) =>
+                          current
+                            ? { ...current, professional_links: splitLinks(event.target.value) }
+                            : current,
+                        )
+                      }
+                    />
+                  </div>
+
+                  <section aria-labelledby="experience-review-title">
+                    <h3 id="experience-review-title">{t("onboarding.experienceHeading")}</h3>
+                    {draft.work_experience.length === 0 ? (
+                      <p className="empty">{t("onboarding.experienceEmpty")}</p>
+                    ) : (
+                      <div className="item-list">
+                        {draft.work_experience.map((item, index) => (
+                          <article className="item" key={`${item.employer}-${item.title}-${index}`}>
+                            <div className="field-grid">
+                              <div className="field">
+                                <label htmlFor={`work-title-${index}`}>{t("onboarding.workRole")}</label>
+                                <input
+                                  id={`work-title-${index}`}
+                                  value={item.title}
+                                  onChange={(event) => updateWork(index, { title: event.target.value })}
+                                />
+                              </div>
+                              <div className="field">
+                                <label htmlFor={`work-employer-${index}`}>{t("onboarding.workEmployer")}</label>
+                                <input
+                                  id={`work-employer-${index}`}
+                                  value={item.employer}
+                                  onChange={(event) => updateWork(index, { employer: event.target.value })}
+                                />
+                              </div>
+                              <div className="field">
+                                <label htmlFor={`work-start-${index}`}>{t("onboarding.workStart")}</label>
+                                <input
+                                  id={`work-start-${index}`}
+                                  value={item.start_date ?? ""}
+                                  onChange={(event) => updateWork(index, { start_date: event.target.value || null })}
+                                />
+                              </div>
+                              <div className="field">
+                                <label htmlFor={`work-end-${index}`}>{t("onboarding.workEnd")}</label>
+                                <input
+                                  id={`work-end-${index}`}
+                                  value={item.end_date ?? ""}
+                                  onChange={(event) => updateWork(index, { end_date: event.target.value || null })}
+                                />
+                              </div>
+                              <div className="field">
+                                <label htmlFor={`work-location-${index}`}>{t("onboarding.workLocation")}</label>
+                                <input
+                                  id={`work-location-${index}`}
+                                  value={item.location ?? ""}
+                                  onChange={(event) => updateWork(index, { location: event.target.value || null })}
+                                />
+                              </div>
+                            </div>
+                            <div className="field">
+                              <label htmlFor={`work-description-${index}`}>{t("onboarding.workDescription")}</label>
+                              <textarea
+                                id={`work-description-${index}`}
+                                rows={4}
+                                value={item.description ?? ""}
+                                onChange={(event) => updateWork(index, { description: event.target.value || null })}
+                              />
+                            </div>
+                          </article>
+                        ))}
+                      </div>
+                    )}
+                  </section>
+
+                  <section aria-labelledby="education-review-title">
+                    <h3 id="education-review-title">{t("onboarding.educationHeading")}</h3>
+                    {draft.education.length === 0 ? (
+                      <p className="empty">{t("onboarding.educationEmpty")}</p>
+                    ) : (
+                      <div className="item-list">
+                        {draft.education.map((item, index) => (
+                          <article className="item" key={`${item.institution}-${index}`}>
+                            <div className="field-grid">
+                              <div className="field">
+                                <label htmlFor={`education-credential-${index}`}>
+                                  {t("onboarding.eduCredential")}
+                                </label>
+                                <input
+                                  id={`education-credential-${index}`}
+                                  value={item.credential ?? ""}
+                                  onChange={(event) =>
+                                    updateEducation(index, { credential: event.target.value || null })
+                                  }
+                                />
+                              </div>
+                              <div className="field">
+                                <label htmlFor={`education-institution-${index}`}>
+                                  {t("onboarding.eduInstitution")}
+                                </label>
+                                <input
+                                  id={`education-institution-${index}`}
+                                  value={item.institution}
+                                  onChange={(event) => updateEducation(index, { institution: event.target.value })}
+                                />
+                              </div>
+                              <div className="field">
+                                <label htmlFor={`education-start-${index}`}>{t("onboarding.workStart")}</label>
+                                <input
+                                  id={`education-start-${index}`}
+                                  value={item.start_date ?? ""}
+                                  onChange={(event) =>
+                                    updateEducation(index, { start_date: event.target.value || null })
+                                  }
+                                />
+                              </div>
+                              <div className="field">
+                                <label htmlFor={`education-end-${index}`}>{t("onboarding.workEnd")}</label>
+                                <input
+                                  id={`education-end-${index}`}
+                                  value={item.end_date ?? ""}
+                                  onChange={(event) =>
+                                    updateEducation(index, { end_date: event.target.value || null })
+                                  }
+                                />
+                              </div>
+                            </div>
+                          </article>
+                        ))}
+                      </div>
+                    )}
+                  </section>
+
+                  <section aria-labelledby="languages-review-title">
+                    <h3 id="languages-review-title">{t("onboarding.languagesHeading")}</h3>
+                    {draft.languages.length === 0 ? (
+                      <p className="empty">{t("onboarding.languagesEmpty")}</p>
+                    ) : (
+                      <div className="item-list">
+                        {draft.languages.map((item, index) => (
+                          <article className="item" key={`${item.name}-${index}`}>
+                            <div className="field-grid">
+                              <div className="field">
+                                <label htmlFor={`language-name-${index}`}>{t("onboarding.langName")}</label>
+                                <input
+                                  id={`language-name-${index}`}
+                                  value={item.name}
+                                  onChange={(event) => updateLanguage(index, { name: event.target.value })}
+                                />
+                              </div>
+                              <div className="field">
+                                <label htmlFor={`language-level-${index}`}>{t("onboarding.langLevel")}</label>
+                                <select
+                                  id={`language-level-${index}`}
+                                  value={item.proficiency}
+                                  onChange={(event) =>
+                                    updateLanguage(index, {
+                                      proficiency: event.target.value as Language["proficiency"],
+                                    })
+                                  }
+                                >
+                                  <option value="basic">{t("onboarding.langBasic")}</option>
+                                  <option value="conversational">{t("onboarding.langConversational")}</option>
+                                  <option value="professional">{t("onboarding.langProfessional")}</option>
+                                  <option value="native">{t("onboarding.langNative")}</option>
+                                </select>
+                              </div>
+                            </div>
+                          </article>
+                        ))}
+                      </div>
+                    )}
+                  </section>
+
+                  <div className="button-row">
+                    <button className="primary" type="submit" disabled={busy}>
+                      {t("onboarding.confirmSave")}
+                    </button>
+                    <button type="button" onClick={() => goTo(0)} disabled={busy}>
+                      {t("onboarding.uploadAnother")}
+                    </button>
+                  </div>
+                </form>
               </>
             )}
           </section>
-          <p className="privacy-note">
-            <strong>Privacidad por diseño.</strong> El CV se analiza en tu equipo antes de que
-            confirmes qué guardar.
-          </p>
-        </aside>
 
-        <div className="workspace">
-          <div className="announcer" role="status" aria-live="polite">{notice}</div>
-          {error && (
-            <div className="error-banner" role="alert">
-              <strong>No se pudo continuar.</strong> {error}
-            </div>
-          )}
-          {busy && <progress className="busy-progress" aria-label="Procesando solicitud local" />}
-
-          {!system && !error && (
-            <section className="panel">
-              <p className="step-kicker">Arranque local</p>
-              <h2>Iniciando JOBN…</h2>
-              <p>Estamos conectando con el motor local y tu espacio cifrado.</p>
-              <progress aria-label="Iniciando JOBN" />
-            </section>
-          )}
-
-          {storageLocked && (
-            <StorageUnlockPanel
-              status={{
-                encrypted: true,
-                unlocked: false,
-                mode: system?.storage.mode ?? "auto_key",
-                passphrase_configured: Boolean(system?.storage.passphrase_configured),
-              }}
-              busy={busy}
-              error={error}
-              onUnlock={async (passphrase) => {
-                await toggleStorage(passphrase);
-              }}
-            />
-          )}
-
-          {system && !storageLocked && setupActive && (
-            <>
-              <nav aria-label="Progreso de configuración">
-                <ol className="steps" role="list">
-                  {onboardingSteps.map((label, index) => (
-                    <li
-                      key={label}
-                      className={index === step ? "active" : index < step ? "done" : ""}
-                      aria-current={index === step ? "step" : undefined}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => index < step && goTo(index)}
-                        disabled={index > step || (index === 1 && !draft)}
-                      >
-                        <span>{index < step ? "✓" : index + 1}</span>{label}
-                      </button>
-                    </li>
-                  ))}
-                </ol>
-              </nav>
-              <label className="progress-label" htmlFor="setup-progress">
-                Configuración: paso {step + 1} de {onboardingSteps.length}
-              </label>
-              <progress id="setup-progress" max={onboardingSteps.length} value={step + 1} />
-
-              <section className="panel" hidden={step !== 0}>
-                <p className="step-kicker">Paso 1 · Empieza con lo que ya tienes</p>
-                <h2 ref={step === 0 ? headingRef : undefined} tabIndex={-1}>
-                  Sube tu CV. JOBN rellena el resto.
+          <section className="panel" hidden={step !== 2 || !profile}>
+            {profile && (
+              <>
+                <p className="step-kicker">{t("onboarding.step3Kicker")}</p>
+                <h2 ref={step === 2 ? headingRef : undefined} tabIndex={-1}>
+                  {t("onboarding.step3Title")}
                 </h2>
-                <p>
-                  PDF o DOCX, máximo 10 MB. Primero lo analizamos localmente; no creamos ningún
-                  perfil hasta que revises el borrador.
-                </p>
-                <form
-                  action="/api/v1/profile-drafts/from-resume"
-                  method="post"
-                  encType="multipart/form-data"
-                  onSubmit={analyzeResume}
-                >
-                  <div className="file-field">
-                    <label htmlFor="cv-first-document">Tu currículum</label>
+                <p>{t("onboarding.step3Body")}</p>
+                <form key={preferences ? JSON.stringify(preferences) : "step3-prefs"} onSubmit={savePreferences}>
+                  <div className="field">
+                    <label htmlFor="desired-roles">{t("profile.prefRoles")}</label>
                     <input
-                      id="cv-first-document"
-                      name="document"
-                      type="file"
-                      required
-                      accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-                    />
-                  </div>
-                  <button className="primary" type="submit" disabled={busy}>
-                    Analizar mi CV
-                  </button>
-                </form>
-                <div className="button-row">
-                  <button type="button" onClick={startManualProfile} disabled={busy}>
-                    No tengo CV · Rellenar manualmente
-                  </button>
-                </div>
-              </section>
-
-              <section className="panel" hidden={step !== 1 || !draft}>
-                {draft && (
-                  <>
-                    <p className="step-kicker">Paso 2 · Revisión humana</p>
-                    <h2 ref={step === 1 ? headingRef : undefined} tabIndex={-1}>
-                      Esto es lo que JOBN entendió de tu perfil
-                    </h2>
-                    <p>
-                      Corrige cualquier dato antes de guardarlo. Los campos marcados como
-                      “Detectado del CV” tienen evidencia directa en el archivo.
-                    </p>
-                    {draft.file_name && <p className="meta">Archivo analizado: {draft.file_name}</p>}
-                    {draft.warnings.length > 0 && (
-                      <ul className="item-list">
-                        {draft.warnings.map((warning) => <li key={warning}>{warning}</li>)}
-                      </ul>
-                    )}
-
-                    <form onSubmit={confirmDraft}>
-                      <div className="field-grid">
-                        <div className="field">
-                          <label htmlFor="draft-name">Nombre completo *</label>
-                          {evidenceFields.has("name") && <span className="hint">Detectado del CV</span>}
-                          <input
-                            id="draft-name"
-                            required
-                            value={draft.name}
-                            onChange={(event) => updateDraftField("name", event.target.value)}
-                            autoComplete="name"
-                          />
-                        </div>
-                        <div className="field">
-                          <label htmlFor="draft-email">Correo profesional *</label>
-                          {evidenceFields.has("email") && <span className="hint">Detectado del CV</span>}
-                          <input
-                            id="draft-email"
-                            type="email"
-                            required
-                            value={draft.email}
-                            onChange={(event) => updateDraftField("email", event.target.value)}
-                            autoComplete="email"
-                          />
-                        </div>
-                        <div className="field">
-                          <label htmlFor="draft-phone">Teléfono</label>
-                          {evidenceFields.has("phone") && <span className="hint">Detectado del CV</span>}
-                          <input
-                            id="draft-phone"
-                            value={draft.phone}
-                            onChange={(event) => updateDraftField("phone", event.target.value)}
-                            autoComplete="tel"
-                          />
-                        </div>
-                        <div className="field">
-                          <label htmlFor="draft-location">Ubicación</label>
-                          {evidenceFields.has("location") && <span className="hint">Detectado del CV</span>}
-                          <input
-                            id="draft-location"
-                            value={draft.location}
-                            onChange={(event) => updateDraftField("location", event.target.value)}
-                          />
-                        </div>
-                      </div>
-
-                      <div className="field">
-                        <label htmlFor="draft-headline">Titular profesional</label>
-                        {evidenceFields.has("headline") && <span className="hint">Detectado del CV</span>}
-                        <input
-                          id="draft-headline"
-                          value={draft.headline}
-                          onChange={(event) => updateDraftField("headline", event.target.value)}
-                        />
-                      </div>
-
-                      <div className="field">
-                        <label htmlFor="draft-summary">Resumen</label>
-                        {evidenceFields.has("summary") && <span className="hint">Detectado del CV</span>}
-                        <textarea
-                          id="draft-summary"
-                          rows={4}
-                          value={draft.summary}
-                          onChange={(event) => updateDraftField("summary", event.target.value)}
-                        />
-                      </div>
-
-                      <div className="field">
-                        <label htmlFor="draft-technical-skills">Habilidades técnicas</label>
-                        {evidenceFields.has("technical_skills") && (
-                          <span className="hint">Detectadas del CV · una por línea</span>
-                        )}
-                        <textarea
-                          id="draft-technical-skills"
-                          rows={6}
-                          value={draft.technical_skills.join("\n")}
-                          onChange={(event) =>
-                            setDraft((current) =>
-                              current
-                                ? { ...current, technical_skills: splitLines(event.target.value) }
-                                : current,
-                            )
-                          }
-                        />
-                      </div>
-
-                      <div className="field">
-                        <label htmlFor="draft-nontechnical-skills">Otras habilidades</label>
-                        <textarea
-                          id="draft-nontechnical-skills"
-                          rows={4}
-                          value={draft.nontechnical_skills.join("\n")}
-                          onChange={(event) =>
-                            setDraft((current) =>
-                              current
-                                ? { ...current, nontechnical_skills: splitLines(event.target.value) }
-                                : current,
-                            )
-                          }
-                        />
-                      </div>
-
-                      <div className="field">
-                        <label htmlFor="draft-professional-links">Enlaces profesionales</label>
-                        {evidenceFields.has("professional_links") && (
-                          <span className="hint">Detectados del CV · uno por línea</span>
-                        )}
-                        <textarea
-                          id="draft-professional-links"
-                          rows={3}
-                          value={draft.professional_links.join("\n")}
-                          onChange={(event) =>
-                            setDraft((current) =>
-                              current
-                                ? { ...current, professional_links: splitLinks(event.target.value) }
-                                : current,
-                            )
-                          }
-                        />
-                      </div>
-
-                      <section aria-labelledby="experience-review-title">
-                        <h3 id="experience-review-title">Experiencia detectada</h3>
-                        {draft.work_experience.length === 0 ? (
-                          <p className="empty">No se detectó experiencia estructurada. Puedes continuar y completarla más adelante.</p>
-                        ) : (
-                          <div className="item-list">
-                            {draft.work_experience.map((item, index) => (
-                              <article className="item" key={`${item.employer}-${item.title}-${index}`}>
-                                <div className="field-grid">
-                                  <div className="field">
-                                    <label htmlFor={`work-title-${index}`}>Cargo</label>
-                                    <input
-                                      id={`work-title-${index}`}
-                                      value={item.title}
-                                      onChange={(event) => updateWork(index, { title: event.target.value })}
-                                    />
-                                  </div>
-                                  <div className="field">
-                                    <label htmlFor={`work-employer-${index}`}>Empresa</label>
-                                    <input
-                                      id={`work-employer-${index}`}
-                                      value={item.employer}
-                                      onChange={(event) => updateWork(index, { employer: event.target.value })}
-                                    />
-                                  </div>
-                                  <div className="field">
-                                    <label htmlFor={`work-start-${index}`}>Desde</label>
-                                    <input
-                                      id={`work-start-${index}`}
-                                      value={item.start_date ?? ""}
-                                      onChange={(event) => updateWork(index, { start_date: event.target.value || null })}
-                                    />
-                                  </div>
-                                  <div className="field">
-                                    <label htmlFor={`work-end-${index}`}>Hasta</label>
-                                    <input
-                                      id={`work-end-${index}`}
-                                      value={item.end_date ?? ""}
-                                      onChange={(event) => updateWork(index, { end_date: event.target.value || null })}
-                                    />
-                                  </div>
-                                  <div className="field">
-                                    <label htmlFor={`work-location-${index}`}>Ubicación del puesto</label>
-                                    <input
-                                      id={`work-location-${index}`}
-                                      value={item.location ?? ""}
-                                      onChange={(event) => updateWork(index, { location: event.target.value || null })}
-                                    />
-                                  </div>
-                                </div>
-                                <div className="field">
-                                  <label htmlFor={`work-description-${index}`}>Descripción detectada</label>
-                                  <textarea
-                                    id={`work-description-${index}`}
-                                    rows={4}
-                                    value={item.description ?? ""}
-                                    onChange={(event) => updateWork(index, { description: event.target.value || null })}
-                                  />
-                                </div>
-                              </article>
-                            ))}
-                          </div>
-                        )}
-                      </section>
-
-                      <section aria-labelledby="education-review-title">
-                        <h3 id="education-review-title">Formación detectada</h3>
-                        {draft.education.length === 0 ? (
-                          <p className="empty">No se detectó formación estructurada.</p>
-                        ) : (
-                          <div className="item-list">
-                            {draft.education.map((item, index) => (
-                              <article className="item" key={`${item.institution}-${index}`}>
-                                <div className="field-grid">
-                                  <div className="field">
-                                    <label htmlFor={`education-credential-${index}`}>Titulación</label>
-                                    <input
-                                      id={`education-credential-${index}`}
-                                      value={item.credential ?? ""}
-                                      onChange={(event) => updateEducation(index, { credential: event.target.value || null })}
-                                    />
-                                  </div>
-                                  <div className="field">
-                                    <label htmlFor={`education-institution-${index}`}>Institución</label>
-                                    <input
-                                      id={`education-institution-${index}`}
-                                      value={item.institution}
-                                      onChange={(event) => updateEducation(index, { institution: event.target.value })}
-                                    />
-                                  </div>
-                                  <div className="field">
-                                    <label htmlFor={`education-start-${index}`}>Desde</label>
-                                    <input
-                                      id={`education-start-${index}`}
-                                      value={item.start_date ?? ""}
-                                      onChange={(event) => updateEducation(index, { start_date: event.target.value || null })}
-                                    />
-                                  </div>
-                                  <div className="field">
-                                    <label htmlFor={`education-end-${index}`}>Hasta</label>
-                                    <input
-                                      id={`education-end-${index}`}
-                                      value={item.end_date ?? ""}
-                                      onChange={(event) => updateEducation(index, { end_date: event.target.value || null })}
-                                    />
-                                  </div>
-                                </div>
-                              </article>
-                            ))}
-                          </div>
-                        )}
-                      </section>
-
-                      <section aria-labelledby="languages-review-title">
-                        <h3 id="languages-review-title">Idiomas detectados</h3>
-                        {draft.languages.length === 0 ? (
-                          <p className="empty">No se detectaron idiomas estructurados.</p>
-                        ) : (
-                          <div className="item-list">
-                            {draft.languages.map((item, index) => (
-                              <article className="item" key={`${item.name}-${index}`}>
-                                <div className="field-grid">
-                                  <div className="field">
-                                    <label htmlFor={`language-name-${index}`}>Idioma</label>
-                                    <input
-                                      id={`language-name-${index}`}
-                                      value={item.name}
-                                      onChange={(event) => updateLanguage(index, { name: event.target.value })}
-                                    />
-                                  </div>
-                                  <div className="field">
-                                    <label htmlFor={`language-level-${index}`}>Nivel</label>
-                                    <select
-                                      id={`language-level-${index}`}
-                                      value={item.proficiency}
-                                      onChange={(event) =>
-                                        updateLanguage(index, {
-                                          proficiency: event.target.value as Language["proficiency"],
-                                        })
-                                      }
-                                    >
-                                      <option value="basic">Básico</option>
-                                      <option value="conversational">Conversacional</option>
-                                      <option value="professional">Profesional</option>
-                                      <option value="native">Nativo</option>
-                                    </select>
-                                  </div>
-                                </div>
-                              </article>
-                            ))}
-                          </div>
-                        )}
-                      </section>
-
-                      <div className="button-row">
-                        <button className="primary" type="submit" disabled={busy}>
-                          Confirmar y guardar perfil
-                        </button>
-                        <button type="button" onClick={() => goTo(0)} disabled={busy}>
-                          Subir otro CV
-                        </button>
-                      </div>
-                    </form>
-                  </>
-                )}
-              </section>
-
-              <section className="panel" hidden={step !== 2 || !profile}>
-                {profile && (
-                  <>
-                    <p className="step-kicker">Paso 3 · Solo lo que el CV no sabe</p>
-                    <h2 ref={step === 2 ? headingRef : undefined} tabIndex={-1}>¿Qué estás buscando?</h2>
-                    <p>
-                      Estas preferencias vienen de ti, no del CV. Puedes cambiarlas más adelante.
-                    </p>
-                    <form key={preferences ? JSON.stringify(preferences) : "step3-prefs"} onSubmit={savePreferences}>
-                      <div className="field">
-                        <label htmlFor="desired-roles">Roles objetivo</label>
-                        <input
-                          id="desired-roles"
-                          name="desired_roles"
-                          defaultValue={preferences?.desired_roles.join(", ") || profile.headline || ""}
-                        />
-                      </div>
-                      <div className="field-grid">
-                        <div className="field">
-                          <label htmlFor="countries">Países</label>
-                          <input id="countries" name="countries" defaultValue={preferences?.countries.join(", ") ?? ""} />
-                        </div>
-                        <div className="field">
-                          <label htmlFor="cities">Ciudades</label>
-                          <input
-                            id="cities"
-                            name="cities"
-                            defaultValue={preferences?.cities.join(", ") || profile.location || ""}
-                          />
-                        </div>
-                        <div className="field">
-                          <label htmlFor="minimum-salary">Salario mínimo opcional</label>
-                          <input
-                            id="minimum-salary"
-                            name="minimum_salary"
-                            type="number"
-                            min="0"
-                            defaultValue={preferences?.minimum_salary ?? ""}
-                          />
-                        </div>
-                        <div className="field">
-                          <label htmlFor="currency">Moneda</label>
-                          <input
-                            id="currency"
-                            name="currency"
-                            maxLength={3}
-                            placeholder="EUR"
-                            defaultValue={preferences?.currency ?? ""}
-                          />
-                        </div>
-                      </div>
-                      <fieldset>
-                        <legend>Modalidad</legend>
-                        <div className="checks">
-                          <label>
-                            <input
-                              type="checkbox"
-                              name="workplace_modes"
-                              value="remote"
-                              defaultChecked={preferences?.workplace_modes.includes("remote") ?? false}
-                            />{" "}
-                            Remoto
-                          </label>
-                          <label>
-                            <input
-                              type="checkbox"
-                              name="workplace_modes"
-                              value="hybrid"
-                              defaultChecked={preferences?.workplace_modes.includes("hybrid") ?? false}
-                            />{" "}
-                            Híbrido
-                          </label>
-                          <label>
-                            <input
-                              type="checkbox"
-                              name="workplace_modes"
-                              value="onsite"
-                              defaultChecked={preferences?.workplace_modes.includes("onsite") ?? false}
-                            />{" "}
-                            Presencial
-                          </label>
-                        </div>
-                      </fieldset>
-                      <div className="field">
-                        <label htmlFor="excluded-employers">Empresas que no quieres ver</label>
-                        <input
-                          id="excluded-employers"
-                          name="excluded_employers"
-                          defaultValue={preferences?.excluded_employers.join(", ") ?? ""}
-                        />
-                      </div>
-                      <button className="primary" type="submit" disabled={busy}>Terminar configuración</button>
-                    </form>
-                  </>
-                )}
-              </section>
-            </>
-          )}
-
-          {system && !storageLocked && !setupActive && profile && (
-            <>
-              <section className="panel" aria-labelledby="dashboard-title">
-                <p className="step-kicker">Dashboard</p>
-                <h2 id="dashboard-title">Hola, {profile.name.split(" ")[0]}. ¿Qué sigue?</h2>
-                <p>
-                  JOBN reúne aquí lo importante para que avances sin volver a recorrer el onboarding.
-                </p>
-
-                <div className="item-list">
-                  <article className="item">
-                    <h3>Empleos abiertos</h3>
-                    <p><strong>{dashboardJobs.length}</strong> guardados y verificados localmente.</p>
-                  </article>
-                  <article className="item">
-                    <h3>Coincidencias</h3>
-                    <p><strong>{dashboardMatches.length}</strong> análisis disponibles.</p>
-                  </article>
-                  <article className="item">
-                    <h3>Documentos aprobados</h3>
-                    <p><strong>{approvedDocuments.length}</strong> listos para una candidatura.</p>
-                  </article>
-                  <article className="item">
-                    <h3>Candidaturas activas</h3>
-                    <p><strong>{activeApplications.length}</strong> en preparación o revisión.</p>
-                  </article>
-                </div>
-
-                {(staleDocuments.length > 0 || staleApplications.length > 0) && (
-                  <div className="error-banner" role="status">
-                    <strong>Hay elementos que necesitan revisión.</strong>{" "}
-                    {staleDocuments.length} documento(s) y {staleApplications.length} candidatura(s)
-                    quedaron desactualizados por cambios en sus fuentes.
-                  </div>
-                )}
-
-                <article className="item">
-                  <p className="step-kicker">Siguiente mejor acción</p>
-                  <h3>{nextAction.label}</h3>
-                  <p>{nextAction.description}</p>
-                  <Link className="primary" href={nextAction.href}>Continuar</Link>
-                </article>
-
-                <h3>Mejores coincidencias</h3>
-                {topMatches.length === 0 ? (
-                  <p className="empty">Aún no hay coincidencias calculadas.</p>
-                ) : (
-                  <div className="item-list">
-                    {topMatches.map((match) => (
-                      <article className="item" key={match.id}>
-                        <h4>{match.title}</h4>
-                        <p>{match.company}</p>
-                        <p>
-                          <strong>{match.score.toFixed(1)} / 100</strong> · evidencia{" "}
-                          {match.evidence_coverage.toFixed(0)}% ·{" "}
-                          {match.eligibility_state === "eligible"
-                            ? "Elegible"
-                            : match.eligibility_state === "blocked"
-                              ? "No elegible por una restricción"
-                              : "Requiere revisión"}
-                        </p>
-                        <div className="button-row">
-                          <Link href="/matches">Ver análisis</Link>
-                          <Link
-                            href={`/documents?profile_id=${encodeURIComponent(profile.id)}&job_id=${encodeURIComponent(match.job_id)}&match_id=${encodeURIComponent(match.id)}`}
-                          >
-                            Preparar documentos
-                          </Link>
-                        </div>
-                      </article>
-                    ))}
-                  </div>
-                )}
-
-                <div className="button-row">
-                  <Link href="/jobs">Empleos</Link>
-                  <Link href="/matches">Coincidencias</Link>
-                  <Link href="/documents">Documentos</Link>
-                  <Link href="/applications">Candidaturas</Link>
-                </div>
-              </section>
-
-              <details className="panel" id="profile">
-                <summary><strong>Perfil, datos personales y preferencias</strong></summary>
-                <p className="step-kicker">Perfil local listo</p>
-                <h2>Tu información profesional</h2>
-                <p>
-                  JOBN usa este perfil confirmado para matching y documentos. Puedes corregirlo cuando lo necesites.
-                </p>
-
-                <form key={profile.updated_at ?? profile.id} onSubmit={saveExistingProfile}>
-                <div className="field-grid">
-                  <div className="field">
-                    <label htmlFor="profile-name">Nombre</label>
-                    <input id="profile-name" name="name" required defaultValue={profile.name} />
-                  </div>
-                  <div className="field">
-                    <label htmlFor="profile-email">Correo</label>
-                    <input id="profile-email" name="email" type="email" required defaultValue={profile.email} />
-                  </div>
-                  <div className="field">
-                    <label htmlFor="profile-phone">Teléfono</label>
-                    <input id="profile-phone" name="phone" defaultValue={profile.phone ?? ""} />
-                  </div>
-                  <div className="field">
-                    <label htmlFor="profile-location">Ubicación</label>
-                    <input id="profile-location" name="location" defaultValue={profile.location ?? ""} />
-                  </div>
-                </div>
-                <div className="field">
-                  <label htmlFor="profile-headline">Titular profesional</label>
-                  <input id="profile-headline" name="headline" defaultValue={profile.headline ?? ""} />
-                </div>
-                <div className="field">
-                  <label htmlFor="profile-summary">Resumen</label>
-                  <textarea id="profile-summary" name="summary" rows={4} defaultValue={profile.summary ?? ""} />
-                </div>
-                <div className="field">
-                  <label htmlFor="profile-technical-skills">Habilidades técnicas · una por línea</label>
-                  <textarea
-                    id="profile-technical-skills"
-                    name="technical_skills"
-                    rows={6}
-                    defaultValue={profile.technical_skills.join("\n")}
-                  />
-                </div>
-                <div className="field">
-                  <label htmlFor="profile-nontechnical-skills">Otras habilidades · una por línea</label>
-                  <textarea
-                    id="profile-nontechnical-skills"
-                    name="nontechnical_skills"
-                    rows={4}
-                    defaultValue={profile.nontechnical_skills.join("\n")}
-                  />
-                </div>
-                <div className="field">
-                  <label htmlFor="profile-professional-links">Enlaces profesionales</label>
-                  <textarea
-                    id="profile-professional-links"
-                    name="professional_links"
-                    rows={3}
-                    defaultValue={profile.professional_links.join("\n")}
-                  />
-                </div>
-                <button className="primary" type="submit" disabled={busy}>Guardar cambios</button>
-              </form>
-
-              <section aria-labelledby="profile-preferences-heading">
-                <h3 id="profile-preferences-heading">Preferencias laborales</h3>
-                <p>
-                  Ajusta los roles, ubicación, modalidad o salario mínimo que buscas. Al guardar, JOBN recalculará
-                  tus coincidencias y revisará la vigencia de tus candidaturas.
-                </p>
-                <form
-                  key={preferences ? JSON.stringify(preferences) : "profile-prefs-loading"}
-                  onSubmit={saveExistingPreferences}
-                >
-                  <div className="field">
-                    <label htmlFor="pref-desired-roles">Roles objetivo</label>
-                    <input
-                      id="pref-desired-roles"
+                      id="desired-roles"
                       name="desired_roles"
-                      defaultValue={preferences?.desired_roles.join(", ") ?? ""}
+                      defaultValue={preferences?.desired_roles.join(", ") || profile.headline || ""}
                     />
                   </div>
                   <div className="field-grid">
                     <div className="field">
-                      <label htmlFor="pref-countries">Países</label>
-                      <input
-                        id="pref-countries"
-                        name="countries"
-                        defaultValue={preferences?.countries.join(", ") ?? ""}
-                      />
+                      <label htmlFor="countries">{t("profile.prefCountries")}</label>
+                      <input id="countries" name="countries" defaultValue={preferences?.countries.join(", ") ?? ""} />
                     </div>
                     <div className="field">
-                      <label htmlFor="pref-cities">Ciudades</label>
+                      <label htmlFor="cities">{t("profile.prefCities")}</label>
                       <input
-                        id="pref-cities"
+                        id="cities"
                         name="cities"
-                        defaultValue={preferences?.cities.join(", ") ?? ""}
+                        defaultValue={preferences?.cities.join(", ") || profile.location || ""}
                       />
                     </div>
                     <div className="field">
-                      <label htmlFor="pref-minimum-salary">Salario mínimo opcional</label>
+                      <label htmlFor="minimum-salary">{t("profile.prefMinSalary")}</label>
                       <input
-                        id="pref-minimum-salary"
+                        id="minimum-salary"
                         name="minimum_salary"
                         type="number"
                         min="0"
@@ -1488,9 +1103,9 @@ export default function Home() {
                       />
                     </div>
                     <div className="field">
-                      <label htmlFor="pref-currency">Moneda</label>
+                      <label htmlFor="currency">{t("profile.prefCurrency")}</label>
                       <input
-                        id="pref-currency"
+                        id="currency"
                         name="currency"
                         maxLength={3}
                         placeholder="EUR"
@@ -1499,7 +1114,7 @@ export default function Home() {
                     </div>
                   </div>
                   <fieldset>
-                    <legend>Modalidad</legend>
+                    <legend>{t("profile.prefWorkplaceLegend")}</legend>
                     <div className="checks">
                       <label>
                         <input
@@ -1508,7 +1123,7 @@ export default function Home() {
                           value="remote"
                           defaultChecked={preferences?.workplace_modes.includes("remote") ?? false}
                         />{" "}
-                        Remoto
+                        {t("profile.modeRemote")}
                       </label>
                       <label>
                         <input
@@ -1517,7 +1132,7 @@ export default function Home() {
                           value="hybrid"
                           defaultChecked={preferences?.workplace_modes.includes("hybrid") ?? false}
                         />{" "}
-                        Híbrido
+                        {t("profile.modeHybrid")}
                       </label>
                       <label>
                         <input
@@ -1526,57 +1141,204 @@ export default function Home() {
                           value="onsite"
                           defaultChecked={preferences?.workplace_modes.includes("onsite") ?? false}
                         />{" "}
-                        Presencial
+                        {t("profile.modeOnsite")}
                       </label>
                     </div>
                   </fieldset>
                   <div className="field">
-                    <label htmlFor="pref-excluded-employers">Empresas que no quieres ver</label>
+                    <label htmlFor="excluded-employers">{t("profile.prefExcludedEmployers")}</label>
                     <input
-                      id="pref-excluded-employers"
+                      id="excluded-employers"
                       name="excluded_employers"
                       defaultValue={preferences?.excluded_employers.join(", ") ?? ""}
                     />
                   </div>
-                  <button className="primary" type="submit" disabled={busy}>Guardar preferencias</button>
+                  <button className="primary" type="submit" disabled={busy}>
+                    {t("onboarding.finishSetup")}
+                  </button>
                 </form>
-              </section>
+              </>
+            )}
+          </section>
+        </>
+      )}
 
-              <div className="item-list">
-                <article className="item">
-                  <h3>Experiencia guardada</h3>
-                  <p>{profile.work_experience.length} puesto(s) estructurado(s) disponibles para matching y documentos.</p>
-                </article>
-                <article className="item">
-                  <h3>Currículums</h3>
-                  <p>{resumes.length} archivo(s) cifrado(s) guardados.</p>
-                </article>
+      {system && !storageLocked && !setupActive && profile && (
+        <>
+          <header className="dashboard-hero">
+            <div className="dashboard-hero-copy">
+              <p className="eyebrow">{t("dashboard.kicker")}</p>
+              <h1 id="dashboard-title" tabIndex={-1}>
+                {firstName
+                  ? t("dashboard.greeting", { name: firstName })
+                  : t("dashboard.greetingFallback")}
+              </h1>
+              <p className="lede">{t("dashboard.subtitle")}</p>
+            </div>
+            <span className="status-badge" data-state={localAiReady ? "ok" : "warn"}>
+              {statusBadgeText}
+            </span>
+          </header>
+
+          {(staleDocuments.length > 0 || staleApplications.length > 0) && (
+            <div className="dashboard-stale-banner" role="status">
+              <p>
+                <strong>{t("dashboard.staleTitle")}.</strong> {staleBannerText}
+              </p>
+              <div className="actions">
+                {staleDocuments.length > 0 && (
+                  <Link className="button-link" href="/documents">
+                    {t("dashboard.reviewDocuments")}
+                  </Link>
+                )}
+                {staleApplications.length > 0 && (
+                  <Link className="button-link" href="/applications">
+                    {t("dashboard.reviewApplications")}
+                  </Link>
+                )}
+              </div>
+            </div>
+          )}
+
+          <section className="work-grid three" aria-label={t("dashboard.cardsAriaLabel")}>
+            <article className="work-card" aria-labelledby="card-matches-title">
+              <div className="dashboard-card-head">
+                <h2 id="card-matches-title">{t("dashboard.bestMatches")}</h2>
+                <p>{t("dashboard.bestMatchesSubtitle")}</p>
               </div>
 
-              <form onSubmit={importAdditionalResume}>
-                <div className="file-field">
-                  <label htmlFor="additional-resume">Añadir otro CV</label>
-                  <input
-                    id="additional-resume"
-                    name="document"
-                    type="file"
-                    required
-                    accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-                  />
-                </div>
-                <button type="submit" disabled={busy}>Guardar CV adicional</button>
-              </form>
+              {topMatches.length > 0 ? (
+                <ul className="dashboard-match-list" role="list">
+                  {topMatches.map((match) => (
+                    <li key={match.id} className="dashboard-match-item">
+                      <div className="dashboard-match-meta">
+                        <strong>{match.title}</strong>
+                        <span>{match.company}</span>
+                      </div>
+                      <span
+                        className={
+                          match.eligibility_state === "eligible"
+                            ? "badge confirmed"
+                            : match.eligibility_state === "blocked"
+                              ? "badge rejected"
+                              : "badge"
+                        }
+                      >
+                        {t("dashboard.matchScore", { score: Math.round(match.score) })}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="empty">
+                  {resumes.length === 0
+                    ? t("dashboard.matchesEmptyNoCv")
+                    : dashboardJobs.length === 0
+                      ? t("dashboard.matchesEmptyNoJobs")
+                      : t("dashboard.matchesEmptyNotRun")}
+                </p>
+              )}
 
-              <div className="button-row">
-                <button type="button" onClick={() => void exportProfile()} disabled={busy}>Exportar mis datos</button>
-                <button className="danger-subtle" type="button" onClick={() => void deleteProfile()} disabled={busy}>
-                  Eliminar perfil
+              <div className="dashboard-card-footer">
+                {topMatches.length > 0 ? (
+                  <Link className="primary" href="/matches">
+                    {t("dashboard.viewMatches")}
+                  </Link>
+                ) : resumes.length === 0 ? (
+                  <>
+                    <Link className="primary" href="/profile">
+                      {t("dashboard.ctaUploadCv")}
+                    </Link>
+                    <Link className="button-link" href="/jobs">
+                      {t("dashboard.ctaDiscover")}
+                    </Link>
+                  </>
+                ) : dashboardJobs.length === 0 ? (
+                  <Link className="primary" href="/jobs">
+                    {t("dashboard.ctaDiscover")}
+                  </Link>
+                ) : (
+                  <Link className="primary" href="/matches">
+                    {t("dashboard.ctaRunMatching")}
+                  </Link>
+                )}
+              </div>
+            </article>
+
+            <article className="work-card" aria-labelledby="card-applications-title">
+              <div className="dashboard-card-head">
+                <h2 id="card-applications-title">{t("dashboard.applications")}</h2>
+                <p>{t("dashboard.applicationsSubtitle")}</p>
+              </div>
+
+              <dl className="dashboard-counters">
+                <div className="dashboard-counter">
+                  <dt>{t("dashboard.prepared")}</dt>
+                  <dd>{preparedCount}</dd>
+                </div>
+                <div className="dashboard-counter">
+                  <dt>{t("dashboard.approved")}</dt>
+                  <dd>{approvedCount}</dd>
+                </div>
+                <div className="dashboard-counter">
+                  <dt>{t("dashboard.openedExternally")}</dt>
+                  <dd>{openedExternalCount}</dd>
+                </div>
+                <div className="dashboard-counter">
+                  <dt>{t("dashboard.submitted")}</dt>
+                  <dd>{submittedCount}</dd>
+                </div>
+              </dl>
+
+              {totalTrackedApplications === 0 && (
+                <p className="hint">{t("dashboard.applicationsEmpty")}</p>
+              )}
+
+              <div className="dashboard-card-footer">
+                <Link className="primary" href="/applications">
+                  {t("dashboard.openApplications")}
+                </Link>
+              </div>
+            </article>
+
+            <article className="work-card" aria-labelledby="card-local-ai-title">
+              <div className="dashboard-card-head">
+                <h2 id="card-local-ai-title">{t("dashboard.localAi")}</h2>
+              </div>
+
+              <div className="dashboard-ai-body">
+                <div>
+                  <span className="status-badge" data-state={localAiReady ? "ok" : "warn"}>
+                    {statusBadgeText}
+                  </span>
+                </div>
+                <p>
+                  {localAiReady
+                    ? t("dashboard.localAiReadyDesc")
+                    : t("dashboard.localAiSafeModeDesc")}
+                </p>
+                {ollamaDetectedWithoutModels && (
+                  <p className="hint">{t("dashboard.localAiNoModelsHint")}</p>
+                )}
+                <p>{t("dashboard.privacyLocalLine")}</p>
+                <p className="hint">{t("dashboard.humanControlLine")}</p>
+              </div>
+
+              <div className="dashboard-card-footer">
+                <Link className="primary" href="/agent">
+                  {t("dashboard.aiEngine")}
+                </Link>
+                <Link className="button-link" href="/settings">
+                  {t("dashboard.settings")}
+                </Link>
+                <button type="button" onClick={() => void toggleStorage()} disabled={busy}>
+                  {t("dashboard.lockData")}
                 </button>
               </div>
-              </details>
-            </>
-          )}
-        </div>
+            </article>
+          </section>
+        </>
+      )}
     </div>
   );
 }

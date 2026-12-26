@@ -41,10 +41,14 @@ test("settings pairing never persists or logs the session token", () => {
   assert.equal(settingsPage.includes("disabled={busy || !token || !tokenRevealed}"), true);
 });
 
-test("dashboard system status can show the resolved data directory", () => {
-  assert.equal(dashboardPage.includes("Directorio de datos"), true);
-  assert.equal(dashboardPage.includes("system.data_dir"), true);
+test("dashboard hides raw data directory and settings wraps it in closed-by-default diagnostics", () => {
+  assert.equal(dashboardPage.includes("Directorio de datos"), false);
+  assert.equal(dashboardPage.includes("system.data_dir"), false);
   assert.equal(dashboardPage.includes("dangerouslySetInnerHTML"), false);
+  assert.equal(dashboardPage.includes('href="/settings"'), true);
+  assert.equal(settingsPage.includes('<details className="diagnostics-accordion">'), true);
+  assert.equal(/<details[^>]*\bopen\b/.test(settingsPage), false);
+  assert.equal(settingsPage.includes("settings.diagnosticsTitle"), true);
 });
 
 test("local API helper exposes the active loopback base URL", () => {

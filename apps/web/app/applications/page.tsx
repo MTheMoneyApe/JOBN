@@ -332,9 +332,9 @@ function answerBadgeClass(answer?: ApplicationAnswer | null): string {
 function generationModeLabel(mode: AnswerGenerationMode): string {
   switch (mode) {
     case "assisted":
-      return "Asistido localmente (Qwen 3)";
+      return "Redactado con IA local";
     case "deterministic":
-      return "Determinista";
+      return "Basado en tu perfil";
     case "manual":
       return "Manual (usuario)";
   }
@@ -722,7 +722,7 @@ export default function ApplicationsPage() {
           });
         }
       } catch (reason) {
-        setError(reason instanceof Error ? reason.message : "Backend local no disponible.");
+        setError(reason instanceof Error ? reason.message : "Servicio local no disponible.");
       } finally {
         setBusy(false);
       }
@@ -986,10 +986,10 @@ export default function ApplicationsPage() {
       });
       setNotice(
         res.assisted_status === "assisted_success"
-          ? `Sugerencias generadas con asistencia local Qwen 3 (${res.assisted_count} asistida(s), ${res.suggested_count} propuesta(s) totales).`
+          ? `Sugerencias preparadas con IA local (${res.assisted_count} asistida(s), ${res.suggested_count} propuesta(s) totales).`
           : res.assisted_status === "deterministic_fallback"
-            ? `Modo determinista aplicado (${res.suggested_count} propuesta(s), ${res.needs_input_count} pendiente(s), ${res.manual_only_count} respuesta(s) manual(es)).`
-            : `Sugerencias deterministas actualizadas (${res.suggested_count} propuesta(s), ${res.needs_input_count} pendiente(s), ${res.manual_only_count} respuesta(s) manual(es)).`,
+            ? `Sugerencias preparadas en modo seguro (${res.suggested_count} propuesta(s), ${res.needs_input_count} pendiente(s), ${res.manual_only_count} respuesta(s) manual(es)).`
+            : `Sugerencias actualizadas en modo seguro (${res.suggested_count} propuesta(s), ${res.needs_input_count} pendiente(s), ${res.manual_only_count} respuesta(s) manual(es)).`,
       );
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "No se pudieron sugerir respuestas.");
@@ -1229,7 +1229,7 @@ export default function ApplicationsPage() {
         focusApplicationId: selectedApp.id,
         preferredJobId: selectedJobId,
       });
-      setNotice("Candidatura retirada. El historial local permanece guardado en SQLCipher.");
+      setNotice("Candidatura retirada. El historial local permanece cifrado en tu equipo.");
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "No se pudo retirar la candidatura.");
     } finally {
@@ -1552,7 +1552,7 @@ export default function ApplicationsPage() {
             <h2 id="applications-list-heading">Candidaturas ({visibleApplications.length})</h2>
             <p className="privacy-note">
               <strong>JOBN prepara. Tú decides y envías.</strong> Todas las candidaturas permanecen
-              cifradas en SQLCipher local y nunca se envían automáticamente.
+              cifradas en tu equipo y nunca se envían automáticamente.
             </p>
             {trackingOverview && (
               <p className="meta">
@@ -1823,7 +1823,7 @@ export default function ApplicationsPage() {
                   <h3>La candidatura necesita revisión</h3>
                   <p>
                     Se detectaron cambios en tus fuentes o documentos. No se puede aprobar ni marcar
-                    como enviada hasta actualizar los documentos en /documents y crear un paquete
+                    como enviada hasta actualizar los documentos en Documentos y crear un paquete
                     vigente.
                   </p>
                   {staleness && staleness.reasons.length > 0 && (
@@ -1916,7 +1916,7 @@ export default function ApplicationsPage() {
                     <h3 id="confirm-withdraw-heading">Confirmar retirada de candidatura</h3>
                     <p id="confirm-withdraw-desc">
                       La candidatura pasará al estado Retirada. El historial local permanecerá
-                      conservado en SQLCipher y no se eliminará.
+                      conservado cifrado en tu equipo y no se eliminará.
                     </p>
                     <div className="field">
                       <label htmlFor="withdraw-reason-input">Motivo opcional</label>
@@ -2042,7 +2042,7 @@ export default function ApplicationsPage() {
                   <div className="privacy-note">
                     <h3>Lista para revisión</h3>
                     <p>
-                      El backend confirmó que documentos, preguntas obligatorias, respuestas
+                      JOBN comprobó que documentos, preguntas obligatorias, respuestas
                       sensibles y fuentes cumplen los requisitos locales.
                     </p>
                     <p>
@@ -2179,7 +2179,7 @@ export default function ApplicationsPage() {
                         onChange={(event) => setSuggestUseAi(event.target.checked)}
                         disabled={busy}
                       />
-                      Usar Qwen local (qwen3:1.7b) de forma opcional para preguntas elegibles
+                      Usar IA local para redactar sugerencias (opcional) para preguntas elegibles
                     </label>
                   </div>
                   <p className="hint">
@@ -2212,31 +2212,31 @@ export default function ApplicationsPage() {
                   {activeSuggestBanner.assisted_status === "assisted_success" ? (
                     <>
                       <p>
-                        <strong>Asistido localmente · Qwen 3</strong>
+                        <strong>IA local</strong>
                       </p>
                       <p>Basado únicamente en evidencia verificada.</p>
                     </>
                   ) : activeSuggestBanner.assisted_status === "deterministic_fallback" ? (
                     <>
                       <p>
-                        <strong>Modo determinista</strong>
+                        <strong>Modo seguro sin IA</strong>
                       </p>
                       <p>
-                        Qwen local no estaba disponible o la propuesta no superó la validación de
-                        evidencia. JOBN utilizó el flujo determinista.
+                        La IA local no estaba disponible o la propuesta no superó la validación de
+                        evidencia. JOBN utilizó el modo seguro basado en tu perfil.
                       </p>
                     </>
                   ) : (
                     <>
                       <p>
-                        <strong>Modo determinista</strong>
+                        <strong>Modo seguro sin IA</strong>
                       </p>
                       <p>Basado en evidencia verificada.</p>
                     </>
                   )}
                   <p className="meta">
-                    Propuestas: {activeSuggestBanner.suggested_count} · Asistidas:{" "}
-                    {activeSuggestBanner.assisted_count} · Respaldo determinista:{" "}
+                    Propuestas: {activeSuggestBanner.suggested_count} · IA local:{" "}
+                    {activeSuggestBanner.assisted_count} · Modo seguro:{" "}
                     {activeSuggestBanner.fallback_count} · Faltan datos:{" "}
                     {activeSuggestBanner.needs_input_count} · Respuestas manuales:{" "}
                     {activeSuggestBanner.manual_only_count} · Confirmadas preservadas:{" "}

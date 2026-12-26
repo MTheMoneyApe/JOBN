@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { FormEvent, useEffect, useState } from "react";
 
+import { useI18n } from "../_components/app-preferences-provider";
 import { VoiceBriefingPanel } from "../_components/voice-briefing-panel";
 import {
   StorageUnlockPanel,
@@ -164,6 +165,7 @@ function unknownComponentLabel(key: string): string {
 }
 
 export default function MatchesPage() {
+  const { locale, t } = useI18n();
   const [token, setToken] = useState("");
   const [profile, setProfile] = useState<Profile | null>(null);
   const [status, setStatus] = useState<MatchingStatus | null>(null);
@@ -232,7 +234,7 @@ export default function MatchesPage() {
           await loadMatches(profiles[0].id, sessionToken, "", 0);
         }
       } catch (reason) {
-        setError(reason instanceof Error ? reason.message : "Backend local no disponible.");
+        setError(reason instanceof Error ? reason.message : "Servicio local no disponible.");
       } finally {
         setBusy(false);
       }
@@ -335,8 +337,39 @@ export default function MatchesPage() {
       <>
       <section className="source-grid" aria-labelledby="matching-state-title">
         <h2 id="matching-state-title">Estado del análisis</h2>
-        {!profile && !busy ? <p className="empty">Crea primero un perfil profesional para calcular coincidencias.</p> : <dl className="status-list"><div><dt>Perfil</dt><dd>{profile?.name ?? "Cargando"}</dd></div><div><dt>Modo</dt><dd>{status?.semantic_available ? `Embeddings locales${status.model ? ` · ${status.model}` : ""}` : "Determinista"}</dd></div><div><dt>Privacidad</dt><dd>SQLCipher local</dd></div><div><dt>Obsoletas</dt><dd>{overview?.stale_count ?? 0}</dd></div><div><dt>Nuevas sin calcular</dt><dd>{overview?.new_count ?? 0}</dd></div><div><dt>Actuales</dt><dd>{overview?.current_count ?? 0}</dd></div></dl>}
-        {status && !status.semantic_available && <p className="privacy-note"><strong>Modo reducido activo.</strong> Ollama no está disponible; skills, experiencia, preferencias y restricciones siguen calculándose de forma determinista. La relevancia semántica permanece como evidencia desconocida.</p>}
+        {!profile && !busy ? (
+          <p className="empty">Crea primero un perfil profesional para calcular coincidencias.</p>
+        ) : (
+          <dl className="status-list">
+            <div><dt>Perfil</dt><dd>{profile?.name ?? "Cargando"}</dd></div>
+            <div>
+              <dt>Modo</dt>
+              <dd>
+                {status?.semantic_available
+                  ? locale === "en"
+                    ? "Local AI (semantic search)"
+                    : "IA local (búsqueda semántica)"
+                  : locale === "en"
+                    ? "Safe mode without AI"
+                    : "Modo seguro sin IA"}
+              </dd>
+            </div>
+            <div><dt>Privacidad</dt><dd>{t("shell.encryptedLocalNote")}</dd></div>
+            <div><dt>Obsoletas</dt><dd>{overview?.stale_count ?? 0}</dd></div>
+            <div><dt>Nuevas sin calcular</dt><dd>{overview?.new_count ?? 0}</dd></div>
+            <div><dt>Actuales</dt><dd>{overview?.current_count ?? 0}</dd></div>
+          </dl>
+        )}
+        {status && !status.semantic_available && (
+          <p className="privacy-note">
+            <strong>
+              {locale === "en" ? "Safe mode without AI active." : "Modo seguro sin IA activo."}
+            </strong>{" "}
+            {locale === "en"
+              ? "Your skills, experience, preferences, and requirements are evaluated locally without needing AI. Semantic similarity stays marked as unknown evidence."
+              : "Tus habilidades, experiencia, preferencias y requisitos se evalúan localmente sin necesidad de IA. La relevancia semántica permanece como evidencia desconocida."}
+          </p>
+        )}
         {overview && <p className="privacy-note"><strong>{overview.disclaimer}</strong> {overview.honesty}</p>}
       </section>
 
@@ -390,7 +423,11 @@ export default function MatchesPage() {
         })}</ul>}
         <div className="button-row" role="navigation" aria-label="Paginación de coincidencias">
           <button type="button" onClick={() => changePage(Math.max(0, offset - PAGE_SIZE))} disabled={busy || offset === 0}>Anterior</button>
-          <p className="hint">Mostrando {matches.length} de {total} · desplazamiento {offset}</p>
+          <p className="hint">
+            {locale === "en"
+              ? `Showing ${matches.length ? offset + 1 : 0}–${offset + matches.length} of ${total}`
+              : `Mostrando ${matches.length ? offset + 1 : 0}–${offset + matches.length} de ${total}`}
+          </p>
           <button type="button" onClick={() => changePage(offset + PAGE_SIZE)} disabled={busy || !hasMore}>Siguiente</button>
         </div>
       </section>

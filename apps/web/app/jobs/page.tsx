@@ -2,6 +2,7 @@
 
 import { FormEvent, useEffect, useState } from "react";
 
+import { useI18n } from "../_components/app-preferences-provider";
 import {
   StorageUnlockPanel,
   type StorageSecurityStatus,
@@ -117,6 +118,7 @@ function sourceIdentifier(sourceType: string, value: string): string {
 }
 
 export default function JobsPage() {
+  const { locale } = useI18n();
   const [token, setToken] = useState("");
   const [jobs, setJobs] = useState<Job[]>([]);
   const [sources, setSources] = useState<Source[]>([]);
@@ -176,7 +178,7 @@ export default function JobsPage() {
         setStorageStatus(nextStatus);
         if (!nextStatus.unlocked) return;
         await load(sessionToken);
-      } catch (reason) { setError(reason instanceof Error ? reason.message : "Backend local no disponible."); }
+      } catch (reason) { setError(reason instanceof Error ? reason.message : "Servicio local no disponible."); }
     })();
     // Initial local session bootstrap only.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -512,10 +514,16 @@ export default function JobsPage() {
             : "No hay credencial local configurada. Puedes añadir la fuente, pero la sincronización informará que no está disponible."}
         </p>
         <p className="privacy-note">
-          <strong>RSS/Atom:</strong> JOBN descarga el feed público, sanitiza títulos y descripciones, y rechaza XML con DTD/entidades y URLs privadas.
+          <strong>RSS/Atom:</strong>{" "}
+          {locale === "en"
+            ? "JOBN safely reads public feeds, cleans formatting, and blocks unsafe links."
+            : "JOBN lee el feed público de forma segura, limpia el formato y bloquea enlaces inseguros."}
         </p>
         <p className="privacy-note">
-          <strong>Sync periódica:</strong> desactivada por defecto. Solo corre si la activas por fuente y el almacenamiento SQLCipher está desbloqueado.
+          <strong>Sync periódica:</strong>{" "}
+          {locale === "en"
+            ? "Off by default. Runs only if you enable it per source and your local encrypted workspace is unlocked."
+            : "Desactivada por defecto. Solo corre si la activas por fuente y tu espacio cifrado local está desbloqueado."}
         </p>
       </section>
 
@@ -527,7 +535,11 @@ export default function JobsPage() {
       <section aria-labelledby="results-title"><h2 id="results-title">Resultados ({total})</h2>{jobs.length === 0 ? <p className="empty">No hay empleos para estos filtros. Los fallos se muestran arriba.</p> : <ul className="job-grid" role="list">{jobs.map((job) => <li key={job.id}><article className="job-card"><header><span className="badge">{provenanceStateLabel(job.provenance_state)}</span><h3>{job.title}</h3><p>{job.company}</p></header><dl><div><dt>Ubicación</dt><dd>{[job.location, job.country].filter(Boolean).join(", ") || "No indicada"}</dd></div><div><dt>Modalidad</dt><dd>{workplaceTypeLabel(job.workplace_type)}</dd></div><div><dt>Verificado</dt><dd>{new Date(job.last_verified).toLocaleString()}</dd></div></dl><button type="button" onClick={() => setSelected(job)}>Inspeccionar <span className="visually-hidden">{job.title} en {job.company}</span></button></article></li>)}</ul>}
         <div className="button-row" role="navigation" aria-label="Paginación de empleos">
           <button type="button" onClick={() => changePage(Math.max(0, offset - PAGE_SIZE))} disabled={busy || offset === 0}>Anterior</button>
-          <p className="hint">Mostrando {jobs.length} de {total} · desplazamiento {offset}</p>
+          <p className="hint">
+            {locale === "en"
+              ? `Showing ${jobs.length ? offset + 1 : 0}–${offset + jobs.length} of ${total}`
+              : `Mostrando ${jobs.length ? offset + 1 : 0}–${offset + jobs.length} de ${total}`}
+          </p>
           <button type="button" onClick={() => changePage(offset + PAGE_SIZE)} disabled={busy || !hasMore}>Siguiente</button>
         </div>
       </section>
