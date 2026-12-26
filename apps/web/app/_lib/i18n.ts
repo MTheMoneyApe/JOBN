@@ -1051,6 +1051,11 @@ const ES_MESSAGES = {
   "apps.addSingleQuestion": "Añadir pregunta individual",
   "apps.importPastedQuestions": "Importar preguntas pegadas",
   "apps.historyHeading": "Historial y marcas de tiempo",
+  "apps.humanBoundaryNotice":
+    "Paquete local de candidatura manual. JOBN prepara; tú decides y envías fuera de JOBN.",
+  "apps.voiceOptionalTitle": "Resumen de voz y llamada (opcional)",
+  "apps.voiceOptionalHint":
+    "Requiere configurar proveedores externos opcionales. No es necesario para preparar ni abrir tu candidatura.",
   "apps.stateDraft": "Borrador",
   "apps.stateNeedsInput": "Requiere tu respuesta",
   "apps.stateReadyForReview": "Lista para revisión",
@@ -2124,6 +2129,11 @@ const EN_MESSAGES: Record<MessageKey, string> = {
   "apps.addSingleQuestion": "Add single question",
   "apps.importPastedQuestions": "Import pasted questions",
   "apps.historyHeading": "History and timestamps",
+  "apps.humanBoundaryNotice":
+    "Local manual-only application packet. JOBN prepares; you decide and submit outside JOBN.",
+  "apps.voiceOptionalTitle": "Voice briefing & phone call (optional)",
+  "apps.voiceOptionalHint":
+    "Requires optional external voice providers. Not needed to prepare or open your application.",
   "apps.stateDraft": "Draft",
   "apps.stateNeedsInput": "Needs your input",
   "apps.stateReadyForReview": "Ready for review",

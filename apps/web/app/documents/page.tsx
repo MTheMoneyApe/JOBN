@@ -8,6 +8,7 @@ import {
   StorageUnlockPanel,
   type StorageSecurityStatus,
 } from "../_components/storage-unlock-panel";
+import { formatLocalDateTime } from "../_lib/date-format";
 import { formatDisplayName, formatDisplayRole } from "../_lib/display-format";
 import { bootstrapLocalSession, localFetch } from "../_lib/local-api";
 import { fetchStorageStatus, unlockStorage } from "../_lib/storage-security";
@@ -337,7 +338,7 @@ function buildOriginalReference(
 }
 
 export default function DocumentsPage() {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
   const [token, setToken] = useState("");
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [jobs, setJobs] = useState<Job[]>([]);
@@ -1096,7 +1097,9 @@ export default function DocumentsPage() {
                     <dd data-state={selectedDoc.is_document_approved ? "ok" : "warn"}>
                       {selectedDoc.is_document_approved
                         ? t("docs.approvalApproved", {
-                            date: selectedDoc.approved_at ?? t("docs.approvalActive"),
+                            date: selectedDoc.approved_at
+                              ? formatLocalDateTime(selectedDoc.approved_at, locale)
+                              : t("docs.approvalActive"),
                           })
                         : t("docs.approvalPending")}
                     </dd>
@@ -1355,7 +1358,7 @@ export default function DocumentsPage() {
                             mode: generationModeLabel(doc.generation_mode, t),
                             exports: doc.exports.length,
                           })}{" "}
-                          · {doc.created_at}
+                          · {formatLocalDateTime(doc.created_at, locale)}
                         </p>
                       </div>
                       <div className="button-row">

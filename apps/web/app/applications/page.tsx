@@ -14,6 +14,7 @@ import {
   StorageUnlockPanel,
   type StorageSecurityStatus,
 } from "../_components/storage-unlock-panel";
+import { formatLocalDateTime } from "../_lib/date-format";
 import { formatDisplayName, formatDisplayRole } from "../_lib/display-format";
 import { bootstrapLocalSession, localFetch } from "../_lib/local-api";
 import { fetchStorageStatus, unlockStorage } from "../_lib/storage-security";
@@ -1664,7 +1665,8 @@ export default function ApplicationsPage() {
                             : ""}
                         </p>
                         <p className="meta">
-                          {locale === "en" ? "Updated" : "Actualizado"}: {item.updated_at} · CV:{" "}
+                          {locale === "en" ? "Updated" : "Actualizado"}:{" "}
+                          {formatLocalDateTime(item.updated_at, locale)} · CV:{" "}
                           {resumeDoc
                             ? `${resumeDoc.title} (${resumeDoc.state})`
                             : locale === "en"
@@ -1744,7 +1746,7 @@ export default function ApplicationsPage() {
                   {appStateLabel(selectedApp.state, locale)}
                 </strong>{" "}
                 —{" "}
-                {appStateDescription(selectedApp.state)}. ({selectedApp.human_boundary_notice})
+                {appStateDescription(selectedApp.state)}. {t("apps.humanBoundaryNotice")}
               </p>
 
               {selectedApp.state === "approved" && (
@@ -1773,7 +1775,8 @@ export default function ApplicationsPage() {
                 <div className="privacy-note" role="status">
                   <h3>Marcado por ti como enviado</h3>
                   <p>
-                    Registro local introducido manualmente por ti ({selectedApp.submitted_at}). JOBN
+                    Registro local introducido manualmente por ti (
+                    {formatLocalDateTime(selectedApp.submitted_at, locale)}). JOBN
                     no envió la candidatura ni verifica la recepción por parte del empleador.
                   </p>
                 </div>
@@ -1828,7 +1831,8 @@ export default function ApplicationsPage() {
                 <div>
                   <dt>Creada / Actualizada</dt>
                   <dd>
-                    {selectedApp.created_at} / {selectedApp.updated_at}
+                    {formatLocalDateTime(selectedApp.created_at, locale)} /{" "}
+                    {formatLocalDateTime(selectedApp.updated_at, locale)}
                   </dd>
                 </div>
                 <div>
@@ -2029,20 +2033,6 @@ export default function ApplicationsPage() {
                 </section>
               )}
             </section>
-
-            <VoiceBriefingPanel
-              target={{
-                kind: "application",
-                profileId: selectedApp.profile_id,
-                applicationId: selectedApp.id,
-              }}
-              sessionToken={token}
-              contextLabel={
-                selectedAppJob
-                  ? `${formatDisplayRole(selectedAppJob.title)} · ${selectedAppJob.company}`
-                  : undefined
-              }
-            />
 
             {readiness && (
               <section className="panel" aria-labelledby="readiness-heading">
@@ -2492,6 +2482,28 @@ export default function ApplicationsPage() {
               )}
             </section>
 
+            <details className="settings-advanced" data-optional-voice="true">
+              <summary>
+                <span>{t("apps.voiceOptionalTitle")}</span>
+                <span className="hint">{t("apps.voiceOptionalHint")}</span>
+              </summary>
+              <div className="settings-advanced-body">
+                <VoiceBriefingPanel
+                  target={{
+                    kind: "application",
+                    profileId: selectedApp.profile_id,
+                    applicationId: selectedApp.id,
+                  }}
+                  sessionToken={token}
+                  contextLabel={
+                    selectedAppJob
+                      ? `${formatDisplayRole(selectedAppJob.title)} · ${selectedAppJob.company}`
+                      : undefined
+                  }
+                />
+              </div>
+            </details>
+
             <section className="panel" aria-labelledby="history-heading">
               <h2 id="history-heading">{t("apps.historyHeading")}</h2>
               <dl className="status-list">
@@ -2505,24 +2517,42 @@ export default function ApplicationsPage() {
                 </div>
                 <div>
                   <dt>Creado</dt>
-                  <dd>{selectedApp.created_at}</dd>
+                  <dd>{formatLocalDateTime(selectedApp.created_at, locale)}</dd>
                 </div>
                 <div>
                   <dt>Aprobado localmente</dt>
-                  <dd>{selectedApp.approved_at ?? "Pendiente"}</dd>
+                  <dd>
+                    {selectedApp.approved_at
+                      ? formatLocalDateTime(selectedApp.approved_at, locale)
+                      : locale === "en"
+                        ? "Pending"
+                        : "Pendiente"}
+                  </dd>
                 </div>
                 <div>
                   <dt>Solicitud oficial abierta</dt>
-                  <dd>{selectedApp.opened_external_at ?? "No abierta"}</dd>
+                  <dd>
+                    {selectedApp.opened_external_at
+                      ? formatLocalDateTime(selectedApp.opened_external_at, locale)
+                      : locale === "en"
+                        ? "Not opened"
+                        : "No abierta"}
+                  </dd>
                 </div>
                 <div>
                   <dt>Marcado manualmente como enviado</dt>
-                  <dd>{selectedApp.submitted_at ?? "No marcado como enviado"}</dd>
+                  <dd>
+                    {selectedApp.submitted_at
+                      ? formatLocalDateTime(selectedApp.submitted_at, locale)
+                      : locale === "en"
+                        ? "Not marked as submitted"
+                        : "No marcado como enviado"}
+                  </dd>
                 </div>
                 {selectedApp.withdrawn_at && (
                   <div>
                     <dt>Retirada</dt>
-                    <dd>{selectedApp.withdrawn_at}</dd>
+                    <dd>{formatLocalDateTime(selectedApp.withdrawn_at, locale)}</dd>
                   </div>
                 )}
               </dl>
@@ -2540,7 +2570,7 @@ export default function ApplicationsPage() {
                           </p>
                         ) : null}
                       </div>
-                      <p className="meta">{ev.created_at}</p>
+                      <p className="meta">{formatLocalDateTime(ev.created_at, locale)}</p>
                     </article>
                   ))}
                 </div>

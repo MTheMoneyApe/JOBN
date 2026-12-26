@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 
+import { useI18n } from "./app-preferences-provider";
 import { localFetch } from "../_lib/local-api";
 
 export type VoiceBriefingLanguage = "en" | "es" | "zh";
@@ -178,7 +179,12 @@ export function VoiceBriefingPanel({
   const phoneHintId = `${baseId}-phone-hint`;
   const phoneConsentId = `${baseId}-phone-consent`;
 
-  const [language, setLanguage] = useState<VoiceBriefingLanguage>("es");
+  const { locale, t } = useI18n();
+  const [language, setLanguage] = useState<VoiceBriefingLanguage>(locale === "en" ? "en" : "es");
+
+  useEffect(() => {
+    setLanguage(locale === "en" ? "en" : "es");
+  }, [locale]);
   const [briefing, setBriefing] = useState<PreparedVoiceBriefing | null>(null);
   const [consentChecked, setConsentChecked] = useState(false);
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
@@ -844,7 +850,7 @@ export function VoiceBriefingPanel({
 
           <p className="privacy-note">
             <strong>JOBN prepara. Tú decides y envías.</strong> El audio nunca autoriza ni ejecuta
-            acciones de candidatura. ({briefing.human_boundary_notice})
+            acciones de candidatura. {t("apps.humanBoundaryNotice")}
           </p>
 
           {!briefing.external_tts_available ? (
