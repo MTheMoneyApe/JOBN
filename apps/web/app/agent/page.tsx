@@ -3,12 +3,14 @@
 import Link from "next/link";
 import { FormEvent, useEffect, useMemo, useState } from "react";
 
-import { MainNav } from "../_components/main-nav";
+import { useI18n } from "../_components/app-preferences-provider";
+import { LocalAiPanel } from "../_components/local-ai-panel";
 import {
   StorageUnlockPanel,
   type StorageSecurityStatus,
 } from "../_components/storage-unlock-panel";
 import { bootstrapLocalSession, localFetch } from "../_lib/local-api";
+import { formatDisplayName } from "../_lib/display-format";
 import { fetchStorageStatus, unlockStorage } from "../_lib/storage-security";
 
 type Profile = { id: string; name: string };
@@ -53,7 +55,6 @@ type AgentStatus = {
   ollama_reachable: boolean;
   ollama_model_available: boolean;
   model_name: string;
-  auto_pull: boolean;
   privacy_notice: string;
   human_boundary_notice: string;
 };
@@ -91,10 +92,8 @@ function messageFrom(value: unknown): string {
   return "La operación no pudo completarse.";
 }
 
-function runtimeLabel(mode?: string | null, fallback?: string | null): string {
-  if (mode === "assisted") return "Local Ollama";
-  if (fallback) return "Local Deterministic";
-  return "Local Deterministic";
+function isAssistedMode(mode?: string | null): boolean {
+  return mode === "assisted";
 }
 
 function sourceHref(source: GroundedSource): string | null {
@@ -104,6 +103,7 @@ function sourceHref(source: GroundedSource): string | null {
 }
 
 export default function AgentPage() {
+  const { t } = useI18n();
   const [token, setToken] = useState("");
   const [status, setStatus] = useState<StorageSecurityStatus | null>(null);
   const [profiles, setProfiles] = useState<Profile[]>([]);
@@ -123,7 +123,7 @@ export default function AgentPage() {
   const [memoryKey, setMemoryKey] = useState("");
   const [memoryValue, setMemoryValue] = useState("");
   const [editingMemoryId, setEditingMemoryId] = useState("");
-  const [lastRuntime, setLastRuntime] = useState("Local Deterministic");
+  const [lastRuntimeAssisted, setLastRuntimeAssisted] = useState(false);
 
   const selectedThread = useMemo(
     () => threads.find((item) => item.id === threadId) ?? null,
@@ -185,10 +185,10 @@ export default function AgentPage() {
       );
       setMessages(nextMessages);
       const lastAssistant = [...nextMessages].reverse().find((item) => item.role === "assistant");
-      setLastRuntime(runtimeLabel(lastAssistant?.generation_mode, lastAssistant?.generation_mode));
+      setLastRuntimeAssisted(isAssistedMode(lastAssistant?.generation_mode));
     } else {
       setMessages([]);
-      setLastRuntime("Local Deterministic");
+      setLastRuntimeAssisted(false);
     }
   }
 
@@ -205,7 +205,7 @@ export default function AgentPage() {
         setProfileId(first);
         if (first) await loadWorkspace(first, sessionToken);
       } catch (reason) {
-        setError(reason instanceof Error ? reason.message : "Backend local no disponible.");
+        setError(reason instanceof Error ? reason.message : t("dashboard.backendUnavailable"));
       }
     })();
     // Initial local session bootstrap only.
@@ -272,7 +272,7 @@ export default function AgentPage() {
       );
       setMessages(nextMessages);
       const lastAssistant = [...nextMessages].reverse().find((item) => item.role === "assistant");
-      setLastRuntime(runtimeLabel(lastAssistant?.generation_mode));
+      setLastRuntimeAssisted(isAssistedMode(lastAssistant?.generation_mode));
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "No se pudieron cargar los mensajes.");
     } finally {
@@ -324,11 +324,9 @@ export default function AgentPage() {
         body: JSON.stringify({ content: text, use_ai: useAi }),
       });
       setDraft("");
-      setLastRuntime(result.runtime_label);
+      setLastRuntimeAssisted(isAssistedMode(result.assistant_message?.generation_mode));
       if (result.fallback_reason) {
-        setNotice(
-          `Ollama local no estuvo disponible (${result.fallback_reason}). Se usó el modo determinista.`,
-        );
+        setNotice(t("agent.fallbackNotice"));
       } else {
         setNotice("");
       }
@@ -365,7 +363,7 @@ export default function AgentPage() {
             value: memoryValue,
           }),
         });
-        setNotice("Memoria actualizada en SQLCipher.");
+        setNotice(t("agent.memoryUpdated"));
       } else {
         await request<Memory>(`/api/v1/profiles/${profileId}/career-agent/memories`, {
           method: "POST",
@@ -376,7 +374,7 @@ export default function AgentPage() {
             source: "user",
           }),
         });
-        setNotice("Memoria guardada en SQLCipher local.");
+        setNotice(t("agent.memorySaved"));
       }
       setEditingMemoryId("");
       setMemoryKey("");
@@ -429,33 +427,16 @@ export default function AgentPage() {
   const locked = Boolean(status && !status.unlocked);
 
   return (
-    <>
-      <a className="skip-link" href="#agent-heading">
-        Saltar al agente
-      </a>
-      <header className="site-header">
-        <Link className="brand" href="/">
-          <span className="brand-mark" aria-hidden="true">
-            J
-          </span>{" "}
-          JOBN
-        </Link>
-        <MainNav current="agent" />
-        <div className="privacy-pill">
-          <span aria-hidden="true">●</span> SQLCipher local
-        </div>
-      </header>
-
-      <main className="jobs-shell">
+    <div className="jobs-shell">
         <header className="jobs-intro">
-          <p className="eyebrow">Agente de carrera personal</p>
+          <p className="eyebrow">{t("agent.engineSectionKicker")}</p>
           <h1 id="agent-heading" tabIndex={-1}>
             Pregunta con evidencia local. Tú decides.
           </h1>
           <p className="lede">
-            El agente conversa solo con registros confirmados en SQLCipher. El modo
-            predeterminado es determinista y funciona sin Ollama. JOBN nunca inventa
-            skills ni envía candidaturas.
+            El agente conversa solo con tus datos confirmados y cifrados en este equipo.
+            Funciona por defecto en modo seguro sin IA y nunca inventa habilidades ni envía
+            candidaturas.
           </p>
         </header>
 
@@ -491,22 +472,21 @@ export default function AgentPage() {
                 <option value="">Selecciona un perfil</option>
                 {profiles.map((profile) => (
                   <option key={profile.id} value={profile.id}>
-                    {profile.name}
+                    {formatDisplayName(profile.name)}
                   </option>
                 ))}
               </select>
             </div>
 
-            <p className="privacy-note">
-              {agentStatus?.privacy_notice ??
-                "Hilos, mensajes y memoria viven cifrados en SQLCipher en 127.0.0.1."}
-            </p>
+            <p className="privacy-note">{t("agent.privacyNotice")}</p>
             <p className="agent-runtime">
-              <span className="badge confirmed">{lastRuntime}</span>
+              <span className="badge confirmed">
+                {lastRuntimeAssisted ? t("agent.runtimeAi") : t("agent.runtimeSafe")}
+              </span>
               {agentStatus?.ollama_model_available ? (
-                <span className="hint">Ollama local detectado; el uso es opcional y nunca auto-descarga modelos.</span>
+                <span className="hint">{t("agent.statusReadyHint")}</span>
               ) : (
-                <span className="hint">Ollama no está disponible; el fallback determinista permanece activo.</span>
+                <span className="hint">{t("agent.statusSafeHint")}</span>
               )}
             </p>
 
@@ -548,10 +528,7 @@ export default function AgentPage() {
 
               <section className="agent-panel" aria-labelledby="chat-heading">
                 <h2 id="chat-heading">{selectedThread?.title ?? "Conversación"}</h2>
-                <p className="hint">
-                  {agentStatus?.human_boundary_notice ??
-                    "JOBN solo usa evidencia local confirmada y nunca envía candidaturas."}
-                </p>
+                <p className="hint">{t("agent.humanBoundary")}</p>
                 <div className="agent-chips" aria-label="Acciones rápidas">
                   {QUICK_ACTIONS.map((action) => (
                     <button
@@ -578,7 +555,9 @@ export default function AgentPage() {
                         <strong>{message.role === "user" ? "Tú" : "JOBN"}</strong>
                         {message.generation_mode ? (
                           <span className="badge">
-                            {runtimeLabel(message.generation_mode)}
+                            {isAssistedMode(message.generation_mode)
+                              ? t("agent.runtimeAi")
+                              : t("agent.runtimeSafe")}
                           </span>
                         ) : null}
                         <p>{message.content}</p>
@@ -619,7 +598,7 @@ export default function AgentPage() {
                       checked={useAi}
                       onChange={(event) => setUseAi(event.target.checked)}
                     />
-                    Usar Ollama local si está disponible
+                    {t("agent.useLocalAiLabel")}
                   </label>
                   <button className="primary" type="submit" disabled={busy || !profileId}>
                     Enviar
@@ -629,10 +608,7 @@ export default function AgentPage() {
 
               <section className="agent-panel" aria-labelledby="memory-heading">
                 <h2 id="memory-heading">Memoria de carrera cifrada</h2>
-                <p className="hint">
-                  Indicador de privacidad: estos recuerdos se guardan solo en SQLCipher
-                  local. Puedes editarlos o borrarlos cuando quieras.
-                </p>
+                <p className="hint">{t("agent.memoryPrivacyHint")}</p>
                 <form onSubmit={(event) => void handleSaveMemory(event)}>
                   <div className="field">
                     <label htmlFor="memory-category">Categoría</label>
@@ -736,7 +712,14 @@ export default function AgentPage() {
             </div>
           </>
         ) : null}
-      </main>
-    </>
+
+        {token ? (
+          <section className="panel" aria-labelledby="local-ai-engine-heading">
+            <h2 id="local-ai-engine-heading">{t("localAi.title")}</h2>
+            <p>{t("agent.engineSectionIntro")}</p>
+            <LocalAiPanel sessionToken={token} />
+          </section>
+        ) : null}
+    </div>
   );
 }

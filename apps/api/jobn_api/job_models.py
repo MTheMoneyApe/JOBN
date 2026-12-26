@@ -67,6 +67,9 @@ class NormalizedJob(BaseModel):
     payload_hash: str
 
 
+JobCategory = Literal["traditional", "freelance", "web3"]
+
+
 class JobResponse(BaseModel):
     id: str
     title: str
@@ -90,6 +93,60 @@ class JobResponse(BaseModel):
     last_verified: datetime
     status: str
     provenance_state: str
+    category: JobCategory = "traditional"
+    match_score: float | None = None
+    match_id: str | None = None
+    match_eligibility_state: str | None = None
+
+
+class CuratedJobSourceResponse(BaseModel):
+    pack_id: str
+    source_type: SourceType
+    source_identifier: str
+    label: str
+    category: JobCategory
+    description_es: str
+    description_en: str
+    activated: bool
+    source_id: str | None = None
+    enabled: bool = False
+    last_sync_at: datetime | None = None
+    last_success_at: datetime | None = None
+    last_error: str | None = None
+
+
+class StarterPackSyncRequest(BaseModel):
+    categories: list[JobCategory] | None = None
+    sync: bool = True
+
+
+class StarterPackSourceResult(BaseModel):
+    source_id: str
+    label: str
+    source_type: SourceType
+    category: JobCategory
+    created: bool
+    status: Literal["success", "failed", "skipped"]
+    fetched: int = 0
+    inserted: int = 0
+    updated: int = 0
+    deduplicated: int = 0
+    error: str | None = None
+
+
+class StarterPackSyncResponse(BaseModel):
+    pack_id: str
+    categories: list[JobCategory]
+    total_sources: int
+    created_sources: int
+    existing_sources: int
+    succeeded_sources: int
+    failed_sources: int
+    total_fetched: int
+    total_inserted: int
+    total_updated: int
+    total_deduplicated: int
+    results: list[StarterPackSourceResult]
 
 
 class FirecrawlDiscoverRequest(BaseModel):

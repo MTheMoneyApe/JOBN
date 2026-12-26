@@ -4,12 +4,15 @@ from datetime import UTC, datetime, timedelta
 
 from .job_adapters import canonical_url
 from .job_capture import JobCaptureRequest, build_captured_job
+from .job_catalog import classify_job_category
 from .job_models import (
+    JobCategory,
     JobResponse,
     JobSourceCreate,
     JobSourceResponse,
     JobSourceUpdate,
     NormalizedJob,
+    SourceType,
     SyncRunResponse,
 )
 from .repository import NotFoundError
@@ -63,6 +66,30 @@ class JobRepository:
         if row is None:
             raise NotFoundError("Job source not found")
         return self._source(row)
+
+    def find_source_by_identity(
+        self, source_type: SourceType, source_identifier: str
+    ) -> JobSourceResponse | None:
+        with self.storage.transaction() as connection:
+            row = connection.execute(
+                "SELECT * FROM job_sources WHERE source_type=? AND source_identifier=?",
+                (str(source_type), source_identifier),
+            ).fetchone()
+        return self._source(row) if row is not None else None
+
+    def ensure_source(self, data: JobSourceCreate) -> tuple[JobSourceResponse, bool]:
+        """Idempotently create or re-enable a job source without duplicating it."""
+        existing = self.find_source_by_identity(data.source_type, data.source_identifier)
+        if existing is None:
+            return self.create_source(data), True
+        merged_config = {**existing.configuration, **data.configuration}
+        if not existing.enabled or merged_config != existing.configuration:
+            updated = self.update_source(
+                existing.id,
+                JobSourceUpdate(enabled=True, configuration=merged_config),
+            )
+            return updated, False
+        return existing, False
 
     def update_source(self, source_id: str, update: JobSourceUpdate) -> JobSourceResponse:
         current = self.get_source(source_id)
@@ -309,14 +336,18 @@ class JobRepository:
     ) -> tuple[str, list]:
         clauses = ["1=1"]
         params: list = []
+        if text:
+            clauses.append(
+                "(j.title LIKE ? OR j.description LIKE ? OR j.company LIKE ? OR j.location LIKE ? OR j.department LIKE ?)"
+            )
+            params.extend([f"%{text}%"] * 5)
         for value, fields in (
-            (text, "(j.title LIKE ? OR j.description LIKE ? OR j.company LIKE ?)"),
             (company, "j.company LIKE ?"),
             (location, "j.location LIKE ?"),
         ):
             if value:
                 clauses.append(fields)
-                params.extend([f"%{value}%"] * (3 if fields.startswith("(") else 1))
+                params.append(f"%{value}%")
         if workplace_type:
             clauses.append("j.workplace_type=?")
             params.append(workplace_type)
@@ -342,6 +373,32 @@ class JobRepository:
             params.append((datetime.now(UTC) - timedelta(days=freshness_days)).isoformat())
         return " AND ".join(clauses), params
 
+    @staticmethod
+    def _enriched_job_select(*, include_match: bool) -> str:
+        match_cols = (
+            ", jm.score AS match_score, jm.id AS match_id, jm.eligibility_state AS match_eligibility_state"
+            if include_match
+            else ", NULL AS match_score, NULL AS match_id, NULL AS match_eligibility_state"
+        )
+        match_join = (
+            " LEFT JOIN job_matches jm ON jm.id = ("
+            "SELECT m2.id FROM job_matches m2 WHERE m2.job_id = j.id AND m2.profile_id = ? "
+            "ORDER BY m2.computed_at DESC LIMIT 1)"
+            if include_match
+            else ""
+        )
+        return (
+            "SELECT j.*, js.source_type AS primary_source_type, "
+            "js.configuration_json AS primary_source_config_json"
+            + match_cols
+            + " FROM jobs j"
+            " LEFT JOIN job_source_refs jsr ON jsr.id = ("
+            "SELECT r2.id FROM job_source_refs r2 WHERE r2.job_id = j.id "
+            "ORDER BY r2.is_active DESC, r2.last_observed DESC LIMIT 1)"
+            " LEFT JOIN job_sources js ON js.id = jsr.source_id"
+            + match_join
+        )
+
     def list_jobs(
         self,
         text=None,
@@ -354,6 +411,8 @@ class JobRepository:
         status=None,
         source=None,
         freshness_days=None,
+        category: JobCategory | None = None,
+        profile_id: str | None = None,
         limit=None,
         offset=None,
     ) -> list[JobResponse]:
@@ -369,16 +428,27 @@ class JobRepository:
             source=source,
             freshness_days=freshness_days,
         )
-        sql = "SELECT j.* FROM jobs j WHERE " + where + " ORDER BY j.last_verified DESC"
-        query_params = list(params)
-        if limit is None and offset is None:
-            sql += " LIMIT 500"
-        else:
-            sql += " LIMIT ? OFFSET ?"
-            query_params.extend([int(limit if limit is not None else 50), int(offset or 0)])
+        include_match = bool(profile_id)
+        sql = self._enriched_job_select(include_match=include_match) + " WHERE " + where + " ORDER BY j.last_verified DESC"
+        query_params: list = ([profile_id] if include_match else []) + list(params)
+        if category is None:
+            if limit is None and offset is None:
+                sql += " LIMIT 500"
+            else:
+                sql += " LIMIT ? OFFSET ?"
+                query_params.extend([int(limit if limit is not None else 50), int(offset or 0)])
+            with self.storage.transaction() as connection:
+                rows = connection.execute(sql, query_params).fetchall()
+            return [self._job(row) for row in rows]
+
         with self.storage.transaction() as connection:
             rows = connection.execute(sql, query_params).fetchall()
-        return [self._job(row) for row in rows]
+        matched = [job for job in (self._job(row) for row in rows) if job.category == category]
+        if limit is None and offset is None:
+            return matched[:500]
+        start = int(offset or 0)
+        end = start + int(limit if limit is not None else 50)
+        return matched[start:end]
 
     def count_jobs(
         self,
@@ -392,6 +462,7 @@ class JobRepository:
         status=None,
         source=None,
         freshness_days=None,
+        category: JobCategory | None = None,
     ) -> int:
         where, params = self._job_filters(
             text=text,
@@ -405,11 +476,17 @@ class JobRepository:
             source=source,
             freshness_days=freshness_days,
         )
+        if category is None:
+            with self.storage.transaction() as connection:
+                row = connection.execute(
+                    "SELECT COUNT(*) FROM jobs j WHERE " + where, params
+                ).fetchone()
+            return int(row[0])
+
+        sql = self._enriched_job_select(include_match=False) + " WHERE " + where
         with self.storage.transaction() as connection:
-            row = connection.execute(
-                "SELECT COUNT(*) FROM jobs j WHERE " + where, params
-            ).fetchone()
-        return int(row[0])
+            rows = connection.execute(sql, params).fetchall()
+        return sum(1 for row in rows if self._job(row).category == category)
 
     def record_scheduled_sync(
         self, source_id: str, *, status: str, error_message: str | None = None
@@ -429,9 +506,12 @@ class JobRepository:
             if result.rowcount != 1:
                 raise NotFoundError("Job source not found")
 
-    def get_job(self, job_id: str) -> JobResponse:
+    def get_job(self, job_id: str, *, profile_id: str | None = None) -> JobResponse:
+        include_match = bool(profile_id)
+        sql = self._enriched_job_select(include_match=include_match) + " WHERE j.id=?"
+        query_params = [profile_id, job_id] if include_match else [job_id]
         with self.storage.transaction() as connection:
-            row = connection.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone()
+            row = connection.execute(sql, query_params).fetchone()
         if row is None:
             raise NotFoundError("Job not found")
         return self._job(row)
@@ -525,4 +605,59 @@ class JobRepository:
 
     @staticmethod
     def _job(row):
-        return JobResponse(**{key: row[key] for key in JobResponse.model_fields})
+        keys = set(row.keys())
+        raw_config = row["primary_source_config_json"] if "primary_source_config_json" in keys else None
+        source_config: dict | None = None
+        if isinstance(raw_config, str) and raw_config:
+            try:
+                parsed = json.loads(raw_config)
+                if isinstance(parsed, dict):
+                    source_config = parsed
+            except ValueError:
+                source_config = None
+        source_type = row["primary_source_type"] if "primary_source_type" in keys else None
+        category = classify_job_category(
+            title=row["title"],
+            company=row["company"],
+            description=row["description"],
+            employment_type=row["employment_type"],
+            department=row["department"],
+            source_type=source_type,
+            source_config=source_config,
+        )
+        base_fields = (
+            "id",
+            "title",
+            "company",
+            "description",
+            "location",
+            "country",
+            "workplace_type",
+            "employment_type",
+            "department",
+            "compensation_min",
+            "compensation_max",
+            "currency",
+            "compensation_text",
+            "public_job_url",
+            "application_url",
+            "published_at",
+            "deadline",
+            "first_seen",
+            "last_seen",
+            "last_verified",
+            "status",
+            "provenance_state",
+        )
+        payload = {key: row[key] for key in base_fields}
+        payload["category"] = category
+        payload["match_score"] = (
+            float(row["match_score"])
+            if "match_score" in keys and row["match_score"] is not None
+            else None
+        )
+        payload["match_id"] = row["match_id"] if "match_id" in keys else None
+        payload["match_eligibility_state"] = (
+            row["match_eligibility_state"] if "match_eligibility_state" in keys else None
+        )
+        return JobResponse(**payload)

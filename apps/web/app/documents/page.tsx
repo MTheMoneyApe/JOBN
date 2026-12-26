@@ -3,11 +3,12 @@
 import Link from "next/link";
 import { FormEvent, useEffect, useState } from "react";
 
-import { MainNav } from "../_components/main-nav";
+import { useI18n } from "../_components/app-preferences-provider";
 import {
   StorageUnlockPanel,
   type StorageSecurityStatus,
 } from "../_components/storage-unlock-panel";
+import { formatDisplayName, formatDisplayRole } from "../_lib/display-format";
 import { bootstrapLocalSession, localFetch } from "../_lib/local-api";
 import { fetchStorageStatus, unlockStorage } from "../_lib/storage-security";
 
@@ -197,6 +198,7 @@ function extractFilenameFromHeader(disposition: string | null, fallback: string)
 }
 
 export default function DocumentsPage() {
+  const { locale } = useI18n();
   const [token, setToken] = useState("");
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [jobs, setJobs] = useState<Job[]>([]);
@@ -332,7 +334,7 @@ export default function DocumentsPage() {
           await loadProfileDocuments(initialProfile.id, sessionToken);
         }
       } catch (reason) {
-        setError(reason instanceof Error ? reason.message : "Backend local no disponible.");
+        setError(reason instanceof Error ? reason.message : "Servicio local no disponible.");
       } finally {
         setBusy(false);
       }
@@ -681,24 +683,7 @@ export default function DocumentsPage() {
   })();
 
   return (
-    <>
-      <a className="skip-link" href="#documents-heading">
-        Saltar a documentos ATS
-      </a>
-      <header className="site-header">
-        <Link className="brand" href="/">
-          <span className="brand-mark" aria-hidden="true">
-            J
-          </span>{" "}
-          JOBN
-        </Link>
-        <MainNav current="documents" />
-        <div className="privacy-pill">
-          <span aria-hidden="true">●</span> Documentos locales cifrados
-        </div>
-      </header>
-
-      <main className="jobs-shell">
+    <div className="jobs-shell">
         <header className="jobs-intro">
           <p className="eyebrow">Documentos ATS con evidencia</p>
           <h1 id="documents-heading" tabIndex={-1}>
@@ -746,8 +731,9 @@ export default function DocumentsPage() {
           <form onSubmit={handleSubmit}>
             <h2 id="generate-doc-heading">Generar borrador</h2>
             <p className="hint">
-              Los hechos pendientes o rechazados nunca se usan. El modo determinista siempre es el
-              respaldo seguro.
+              {locale === "en"
+                ? "Pending or rejected facts are never used. If local AI is inactive, JOBN uses safe mode based strictly on your confirmed profile."
+                : "Los hechos pendientes o rechazados nunca se usan. Si la IA local no está activa, JOBN usa el modo seguro basado únicamente en tu perfil confirmado."}
             </p>
 
             <div className="field">
@@ -763,7 +749,7 @@ export default function DocumentsPage() {
                 ) : (
                   profiles.map((item) => (
                     <option key={item.id} value={item.id}>
-                      {item.name}
+                      {formatDisplayName(item.name)}
                     </option>
                   ))
                 )}
@@ -783,7 +769,7 @@ export default function DocumentsPage() {
                 ) : (
                   jobs.map((job) => (
                     <option key={job.id} value={job.id}>
-                      {job.title} — {job.company}
+                      {formatDisplayRole(job.title)} — {job.company}
                     </option>
                   ))
                 )}
@@ -791,7 +777,11 @@ export default function DocumentsPage() {
               {contextMatchId &&
                 contextProfileId === selectedProfileId &&
                 contextJobId === selectedJobId && (
-                <span className="hint">Asociado automáticamente a la coincidencia seleccionada en /matches.</span>
+                <span className="hint">
+                  {locale === "en"
+                    ? "Automatically linked to the match selected in Matches."
+                    : "Asociado automáticamente a la coincidencia seleccionada en Coincidencias."}
+                </span>
               )}
             </div>
 
@@ -819,13 +809,15 @@ export default function DocumentsPage() {
                     onChange={(event) => setUseAi(event.target.checked)}
                     disabled={busy}
                   />
-                  Usar asistencia local Qwen (qwen3:1.7b)
+                  {locale === "en"
+                    ? "Use local AI to refine wording (optional)"
+                    : "Usar IA local para mejorar la redacción (opcional)"}
                 </label>
               </div>
               <p className="hint">
-                Si Ollama local o Qwen no están disponibles, o si la propuesta no supera la
-                validación estricta de evidencia, JOBN volverá automáticamente al modo seguro
-                basado únicamente en evidencia confirmada.
+                {locale === "en"
+                  ? "If local AI is unavailable or a draft does not pass strict evidence verification, JOBN automatically uses safe mode based strictly on confirmed evidence."
+                  : "Si la IA local no está disponible, o si la propuesta no supera la validación estricta de evidencia, JOBN volverá automáticamente al modo seguro basado únicamente en evidencia confirmada."}
               </p>
             </fieldset>
 
@@ -852,9 +844,10 @@ export default function DocumentsPage() {
           <section className="panel" aria-labelledby="doc-status-heading">
             <h2 id="doc-status-heading">Modo y trazabilidad</h2>
             <p className="privacy-note">
-              <strong>Privacidad local:</strong> el contenido generado y sus metadatos de
-              exportación permanecen cifrados en SQLCipher local. La exportación solo renderiza
-              bytes en memoria tras aprobación explícita.
+              <strong>Privacidad local:</strong>{" "}
+              {locale === "en"
+                ? "All your documents remain encrypted on this device and are only exported after your approval."
+                : "Todos tus documentos permanecen cifrados en este equipo y solo se descargan tras tu aprobación explícita."}
             </p>
             {activeOutcome && (
               <p className="external-warning" role="status">
@@ -1009,7 +1002,11 @@ export default function DocumentsPage() {
 
             {selectedFindings.length > 0 && (
               <div className="external-warning" role="status">
-                <strong>Hallazgos de validación (evidencia / EXPERIENCE_INFLATION):</strong>
+                <strong>
+                  {locale === "en"
+                    ? "Evidence verification warnings:"
+                    : "Avisos de verificación de evidencia:"}
+                </strong>
                 <ul>
                   {selectedFindings.map((finding) => (
                     <li key={finding}>{finding}</li>
@@ -1147,7 +1144,6 @@ export default function DocumentsPage() {
         </section>
         </>
         )}
-      </main>
-    </>
+    </div>
   );
 }

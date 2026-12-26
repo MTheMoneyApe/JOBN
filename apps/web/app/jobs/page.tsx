@@ -1,25 +1,50 @@
 "use client";
 
-import { FormEvent, useEffect, useState } from "react";
 import Link from "next/link";
+import { FormEvent, useCallback, useEffect, useState } from "react";
 
-import { MainNav } from "../_components/main-nav";
+import { useI18n } from "../_components/app-preferences-provider";
 import {
   StorageUnlockPanel,
   type StorageSecurityStatus,
 } from "../_components/storage-unlock-panel";
+import { formatDisplayRole } from "../_lib/display-format";
 import { formatJobDescription } from "../_lib/job-description";
 import { bootstrapLocalSession, localFetch } from "../_lib/local-api";
 import { fetchStorageStatus, unlockStorage } from "../_lib/storage-security";
 
-type Job = {
-  id: string; title: string; company: string; description?: string | null;
-  location?: string | null; country?: string | null; workplace_type: string;
-  employment_type?: string | null; compensation_min?: number | null;
-  compensation_max?: number | null; currency?: string | null; compensation_text?: string | null;
-  public_job_url?: string | null; application_url?: string | null; last_verified: string;
-  status: string; provenance_state: string;
+type JobCategory = "traditional" | "freelance" | "web3";
+type CategoryFilter = "all" | JobCategory;
+
+type ProfileSummary = {
+  id: string;
+  name: string;
 };
+
+type Job = {
+  id: string;
+  title: string;
+  company: string;
+  description?: string | null;
+  location?: string | null;
+  country?: string | null;
+  workplace_type: string;
+  employment_type?: string | null;
+  compensation_min?: number | null;
+  compensation_max?: number | null;
+  currency?: string | null;
+  compensation_text?: string | null;
+  public_job_url?: string | null;
+  application_url?: string | null;
+  last_verified: string;
+  status: string;
+  provenance_state: string;
+  category?: JobCategory;
+  match_score?: number | null;
+  match_id?: string | null;
+  match_eligibility_state?: string | null;
+};
+
 type Source = {
   id: string;
   label: string;
@@ -34,6 +59,42 @@ type Source = {
   last_scheduled_status?: string | null;
   last_scheduled_error?: string | null;
 };
+
+type CuratedSource = {
+  pack_id: string;
+  source_type: string;
+  source_identifier: string;
+  label: string;
+  category: JobCategory;
+  description_es: string;
+  description_en: string;
+  activated: boolean;
+  source_id?: string | null;
+  enabled: boolean;
+};
+
+type StarterPackSyncResponse = {
+  pack_id: string;
+  categories: JobCategory[];
+  total_sources: number;
+  created_sources: number;
+  existing_sources: number;
+  succeeded_sources: number;
+  failed_sources: number;
+  total_fetched: number;
+  total_inserted: number;
+  total_updated: number;
+  total_deduplicated: number;
+  results: Array<{
+    source_id: string;
+    label: string;
+    category: JobCategory;
+    status: "success" | "failed" | "skipped";
+    fetched: number;
+    error?: string | null;
+  }>;
+};
+
 type JobPage = {
   items: Job[];
   total: number;
@@ -41,6 +102,7 @@ type JobPage = {
   offset: number;
   has_more: boolean;
 };
+
 type Providers = {
   superteam_configured: boolean;
   superteam_opt_in: boolean;
@@ -49,49 +111,16 @@ type Providers = {
   scheduled_sync_opt_in: boolean;
   scheduled_sync_default_minutes: number;
 };
+
 const PAGE_SIZE = 20;
 
-function errorMessage(value: unknown) {
+function errorMessage(value: unknown, fallback: string) {
   if (typeof value === "object" && value) {
     const payload = value as { detail?: unknown; error?: { message?: unknown } };
     if (typeof payload.error?.message === "string") return payload.error.message;
     if (typeof payload.detail === "string") return payload.detail;
   }
-  return "La operación no pudo completarse.";
-}
-
-function provenanceStateLabel(state: string): string {
-  switch (state) {
-    case "direct_ats_verified":
-      return "ATS directo verificado";
-    case "superteam_agent_verified":
-      return "Superteam verificado";
-    case "firecrawl_web_discovered":
-      return "Descubierta en la web";
-    case "browser_user_captured":
-      return "Capturada en el navegador";
-    case "rss_feed_sanitized":
-      return "Feed RSS sanitizado";
-    case "atom_feed_sanitized":
-      return "Feed Atom sanitizado";
-    default:
-      return state.replaceAll("_", " ");
-  }
-}
-
-function workplaceTypeLabel(workplaceType: string): string {
-  switch (workplaceType) {
-    case "remote":
-      return "Remoto";
-    case "hybrid":
-      return "Híbrido";
-    case "onsite":
-      return "Presencial";
-    case "unknown":
-      return "No especificada";
-    default:
-      return workplaceType;
-  }
+  return fallback;
 }
 
 function sourceIdentifier(sourceType: string, value: string): string {
@@ -118,12 +147,28 @@ function sourceIdentifier(sourceType: string, value: string): string {
   return identifier;
 }
 
+function categoryBadgeClass(category: JobCategory | undefined): string {
+  switch (category) {
+    case "web3":
+      return "badge category-web3";
+    case "freelance":
+      return "badge category-freelance";
+    default:
+      return "badge category-traditional";
+  }
+}
+
 export default function JobsPage() {
+  const { locale, t } = useI18n();
   const [token, setToken] = useState("");
+  const [activeProfileId, setActiveProfileId] = useState<string | null>(null);
   const [jobs, setJobs] = useState<Job[]>([]);
   const [sources, setSources] = useState<Source[]>([]);
+  const [curatedSources, setCuratedSources] = useState<CuratedSource[]>([]);
   const [selected, setSelected] = useState<Job | null>(null);
   const [busy, setBusy] = useState(false);
+  const [starterBusy, setStarterBusy] = useState(false);
+  const [matchingBusy, setMatchingBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [storageStatus, setStorageStatus] = useState<StorageSecurityStatus | null>(null);
@@ -132,42 +177,81 @@ export default function JobsPage() {
   const [total, setTotal] = useState(0);
   const [offset, setOffset] = useState(0);
   const [hasMore, setHasMore] = useState(false);
-  const [filters, setFilters] = useState("");
+  const [searchInput, setSearchInput] = useState("");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>("all");
+  const [remoteOnly, setRemoteOnly] = useState(false);
   const [sourceType, setSourceType] = useState("lever");
 
-  async function request<T>(path: string, init: RequestInit = {}, session = token): Promise<T> {
-    const headers = new Headers(init.headers);
-    if (session) headers.set("X-JOBN-Session", session);
-    if (init.body) headers.set("Content-Type", "application/json");
-    const response = await localFetch(path, { ...init, headers });
-    if (!response.ok) {
-      let payload: unknown;
-      try { payload = await response.json(); } catch { payload = null; }
-      throw new Error(`${errorMessage(payload)} (HTTP ${response.status})`);
-    }
-    if (response.status === 204) return undefined as T;
-    return response.json() as Promise<T>;
-  }
+  const request = useCallback(
+    async <T,>(path: string, init: RequestInit = {}, sessionOverride?: string): Promise<T> => {
+      const activeSession = sessionOverride ?? token;
+      const headers = new Headers(init.headers);
+      if (activeSession) headers.set("X-JOBN-Session", activeSession);
+      if (init.body) headers.set("Content-Type", "application/json");
+      const response = await localFetch(path, { ...init, headers });
+      if (!response.ok) {
+        let payload: unknown;
+        try {
+          payload = await response.json();
+        } catch {
+          payload = null;
+        }
+        throw new Error(`${errorMessage(payload, t("discover.unexpectedError"))} (HTTP ${response.status})`);
+      }
+      if (response.status === 204) return undefined as T;
+      return response.json() as Promise<T>;
+    },
+    [token, t],
+  );
 
-  async function load(session = token, query = filters, pageOffset = offset) {
-    const params = new URLSearchParams(query.startsWith("?") ? query.slice(1) : query);
-    params.set("limit", String(PAGE_SIZE));
-    params.set("offset", String(pageOffset));
-    const [loadedJobs, loadedSources, loadedProviders] = await Promise.all([
-      request<JobPage>(`/api/v1/jobs?${params}`, {}, session),
-      request<Source[]>("/api/v1/job-sources", {}, session),
-      request<Providers>("/api/v1/job-providers", {}, session),
-    ]);
-    setJobs(loadedJobs.items);
-    setTotal(loadedJobs.total);
-    setHasMore(loadedJobs.has_more);
-    setOffset(loadedJobs.offset);
-    setSources(loadedSources);
-    setProviders(loadedProviders);
-    setSelected((current) =>
-      current && loadedJobs.items.some((job) => job.id === current.id) ? current : null,
-    );
-  }
+  const load = useCallback(
+    async (
+      options: {
+        session?: string;
+        profileId?: string | null;
+        text?: string;
+        category?: CategoryFilter;
+        remote?: boolean;
+        pageOffset?: number;
+      } = {},
+    ) => {
+      const session = options.session ?? token;
+      const profileId = options.profileId !== undefined ? options.profileId : activeProfileId;
+      const text = options.text !== undefined ? options.text : searchQuery;
+      const category = options.category !== undefined ? options.category : categoryFilter;
+      const remote = options.remote !== undefined ? options.remote : remoteOnly;
+      const pageOffset = options.pageOffset !== undefined ? options.pageOffset : offset;
+
+      const params = new URLSearchParams();
+      params.set("status", "open");
+      params.set("limit", String(PAGE_SIZE));
+      params.set("offset", String(pageOffset));
+      if (text.trim()) params.set("text", text.trim());
+      if (category !== "all") params.set("category", category);
+      if (remote) params.set("workplace_type", "remote");
+      if (profileId) params.set("profile_id", profileId);
+
+      const [loadedJobs, loadedSources, loadedProviders, loadedCurated] = await Promise.all([
+        request<JobPage>(`/api/v1/jobs?${params}`, {}, session),
+        request<Source[]>("/api/v1/job-sources", {}, session),
+        request<Providers>("/api/v1/job-providers", {}, session),
+        request<CuratedSource[]>("/api/v1/job-sources/curated", {}, session).catch(() => []),
+      ]);
+      setJobs(loadedJobs.items);
+      setTotal(loadedJobs.total);
+      setHasMore(loadedJobs.has_more);
+      setOffset(loadedJobs.offset);
+      setSources(loadedSources);
+      setProviders(loadedProviders);
+      setCuratedSources(loadedCurated);
+      setSelected((current) => {
+        if (!current) return null;
+        return loadedJobs.items.find((job) => job.id === current.id) ?? null;
+      });
+    },
+    [token, activeProfileId, searchQuery, categoryFilter, remoteOnly, offset, request],
+  );
 
   useEffect(() => {
     void (async () => {
@@ -177,17 +261,178 @@ export default function JobsPage() {
         const nextStatus = await fetchStorageStatus(sessionToken);
         setStorageStatus(nextStatus);
         if (!nextStatus.unlocked) return;
-        await load(sessionToken);
-      } catch (reason) { setError(reason instanceof Error ? reason.message : "Backend local no disponible."); }
+        const profiles = await request<ProfileSummary[]>("/api/v1/profiles", {}, sessionToken).catch(
+          () => [],
+        );
+        const firstProfileId = profiles[0]?.id ?? null;
+        setActiveProfileId(firstProfileId);
+        await load({ session: sessionToken, profileId: firstProfileId, pageOffset: 0 });
+      } catch (reason) {
+        setError(reason instanceof Error ? reason.message : t("discover.serviceUnavailable"));
+      }
     })();
     // Initial local session bootstrap only.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   async function run(action: () => Promise<void>) {
-    setBusy(true); setError(""); setNotice("");
-    try { await action(); } catch (reason) { setError(reason instanceof Error ? reason.message : "Error inesperado."); }
-    finally { setBusy(false); }
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      await action();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : t("discover.unexpectedError"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function categoryLabel(category: JobCategory | undefined): string {
+    switch (category) {
+      case "web3":
+        return t("discover.categoryWeb3");
+      case "freelance":
+        return t("discover.categoryFreelance");
+      default:
+        return t("discover.categoryTraditional");
+    }
+  }
+
+  function workplaceLabel(workplaceType: string): string {
+    switch (workplaceType) {
+      case "remote":
+        return t("discover.workplaceRemote");
+      case "hybrid":
+        return t("discover.workplaceHybrid");
+      case "onsite":
+        return t("discover.workplaceOnsite");
+      default:
+        return t("discover.workplaceUnknown");
+    }
+  }
+
+  async function activateStarterPack() {
+    setStarterBusy(true);
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const result = await request<StarterPackSyncResponse>("/api/v1/job-sources/starter-pack", {
+        method: "POST",
+        body: JSON.stringify({ sync: true }),
+      });
+      setSearchInput("");
+      setSearchQuery("");
+      setCategoryFilter("all");
+      setRemoteOnly(false);
+      setOffset(0);
+      await load({ text: "", category: "all", remote: false, pageOffset: 0 });
+      if (result.succeeded_sources === 0) {
+        setError(t("discover.starterAllFailed"));
+      } else if (result.failed_sources > 0) {
+        setNotice(
+          t("discover.starterPartial", {
+            fetched: result.total_fetched,
+            succeeded: result.succeeded_sources,
+            total: result.total_sources,
+            failed: result.failed_sources,
+          }),
+        );
+      } else {
+        setNotice(
+          t("discover.starterSuccess", {
+            fetched: result.total_fetched,
+            succeeded: result.succeeded_sources,
+          }),
+        );
+      }
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : t("discover.starterAllFailed"));
+    } finally {
+      setStarterBusy(false);
+      setBusy(false);
+    }
+  }
+
+  async function calculateMatches() {
+    if (!activeProfileId) return;
+    setMatchingBusy(true);
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      await request(`/api/v1/profiles/${activeProfileId}/matches/recalculate`, {
+        method: "POST",
+      });
+      await load();
+      setNotice(t("discover.matchesUpdatedNotice"));
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : t("discover.unexpectedError"));
+    } finally {
+      setMatchingBusy(false);
+      setBusy(false);
+    }
+  }
+
+  function handleSearchSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const nextText = searchInput.trim();
+    setSearchQuery(nextText);
+    setOffset(0);
+    void run(async () => {
+      await load({ text: nextText, pageOffset: 0 });
+    });
+  }
+
+  function handleCategorySelect(nextCategory: CategoryFilter) {
+    setCategoryFilter(nextCategory);
+    setOffset(0);
+    void run(async () => {
+      await load({ category: nextCategory, pageOffset: 0 });
+    });
+  }
+
+  function handleRemoteToggle() {
+    const nextRemote = !remoteOnly;
+    setRemoteOnly(nextRemote);
+    setOffset(0);
+    void run(async () => {
+      await load({ remote: nextRemote, pageOffset: 0 });
+    });
+  }
+
+  function handleClearFilters() {
+    setSearchInput("");
+    setSearchQuery("");
+    setCategoryFilter("all");
+    setRemoteOnly(false);
+    setOffset(0);
+    void run(async () => {
+      await load({ text: "", category: "all", remote: false, pageOffset: 0 });
+    });
+  }
+
+  function changePage(nextOffset: number) {
+    setOffset(nextOffset);
+    void run(async () => {
+      await load({ pageOffset: nextOffset });
+    });
+  }
+
+  function refreshSources() {
+    void run(async () => {
+      const result = await request<{ sources: Array<{ status: string }> }>("/api/v1/jobs/discover", {
+        method: "POST",
+      });
+      await load();
+      const failures = result.sources.filter((item) => item.status === "failed").length;
+      setNotice(
+        failures
+          ? t("discover.refreshPartial", { failed: failures })
+          : t("discover.refreshDone"),
+      );
+    });
   }
 
   async function syncCreatedSource(source: Source) {
@@ -224,21 +469,23 @@ export default function JobsPage() {
           enabled: true,
         }),
       });
-
       form.reset();
-
       try {
         const synced = await syncCreatedSource(created);
         await load();
         if (synced.status === "success") {
           setNotice(
-            `${created.label} añadida · ${synced.fetched ?? 0} empleo(s) verificado(s).`,
+            locale === "en"
+              ? `${created.label} added · ${synced.fetched ?? 0} verified listing(s).`
+              : `${created.label} añadida · ${synced.fetched ?? 0} oferta(s) verificada(s).`,
           );
         } else {
           setError(
             synced.error
-              ? `${created.label} añadida, pero falló la sincronización: ${synced.error}`
-              : `${created.label} añadida, pero la fuente respondió con un fallo. Puedes reintentarlo con Sincronizar.`,
+              ? `${created.label}: ${synced.error}`
+              : locale === "en"
+                ? `${created.label} added, but initial sync failed. Retry with Sync.`
+                : `${created.label} añadida, pero falló la sincronización inicial. Reintenta con Sincronizar.`,
           );
         }
       } catch (reason) {
@@ -246,14 +493,14 @@ export default function JobsPage() {
           await load();
         } catch {
           setSources((current) =>
-            current.some((source) => source.id === created.id)
-              ? current
-              : [...current, created],
+            current.some((source) => source.id === created.id) ? current : [...current, created],
           );
         }
         const detail = reason instanceof Error ? ` (${reason.message})` : "";
         setError(
-          `${created.label} añadida, pero no se pudo completar la primera sincronización${detail}. Pulsa Sincronizar para reintentarlo.`,
+          locale === "en"
+            ? `${created.label} added, but initial sync did not finish${detail}.`
+            : `${created.label} añadida, pero no se pudo completar la primera sincronización${detail}.`,
         );
       }
     });
@@ -267,12 +514,18 @@ export default function JobsPage() {
       );
       await load();
       if (result.status === "success") {
-        setNotice(`${source.label}: ${result.fetched ?? 0} empleo(s) verificado(s).`);
+        setNotice(
+          locale === "en"
+            ? `${source.label}: ${result.fetched ?? 0} verified listing(s).`
+            : `${source.label}: ${result.fetched ?? 0} oferta(s) verificada(s).`,
+        );
       } else {
         setError(
           result.error
-            ? `${source.label}: falló la sincronización (${result.error}).`
-            : `${source.label}: la sincronización falló; revisa el estado de la fuente.`,
+            ? `${source.label}: ${result.error}`
+            : locale === "en"
+              ? `${source.label}: sync failed.`
+              : `${source.label}: falló la sincronización.`,
         );
       }
     });
@@ -285,39 +538,33 @@ export default function JobsPage() {
         body: JSON.stringify({ enabled: !source.enabled }),
       });
       await load();
-      setNotice(`${source.label} ${source.enabled ? "deshabilitada" : "habilitada"}.`);
+      setNotice(
+        locale === "en"
+          ? `${source.label} ${source.enabled ? "disabled" : "enabled"}.`
+          : `${source.label} ${source.enabled ? "deshabilitada" : "habilitada"}.`,
+      );
     });
   }
 
   function deleteSource(source: Source) {
-    if (!window.confirm(`¿Eliminar la fuente "${source.label}"? Los empleos que no pertenezcan a ninguna otra fuente también se eliminarán.`)) return;
+    const confirmMsg =
+      locale === "en"
+        ? `Delete source "${source.label}"? Listings only belonging to this source will also be removed.`
+        : `¿Eliminar la fuente "${source.label}"? Las ofertas que solo pertenezcan a esta fuente también se eliminarán.`;
+    if (!window.confirm(confirmMsg)) return;
     void run(async () => {
       await request<void>(`/api/v1/job-sources/${source.id}`, { method: "DELETE" });
       await load();
-      setNotice(`${source.label} eliminada.`);
+      setNotice(locale === "en" ? `${source.label} deleted.` : `${source.label} eliminada.`);
     });
   }
 
-  function filter(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const data = new FormData(event.currentTarget);
-    const params = new URLSearchParams();
-    for (const name of ["text", "company", "location", "country", "workplace_type", "source", "status"]) {
-      const value = String(data.get(name) ?? "").trim();
-      if (value) params.set(name, value);
-    }
-    const query = params.toString();
-    setFilters(query);
-    setOffset(0);
-    void run(async () => { await load(token, query, 0); setNotice("Filtros locales aplicados."); });
-  }
-
-  function changePage(nextOffset: number) {
-    void run(async () => { await load(token, filters, nextOffset); });
-  }
-
   function updateSchedule(source: Source, minutes: number) {
-    if (minutes > 0 && !window.confirm(`¿Activar la sincronización periódica de "${source.label}" cada ${minutes} minutos? JOBN consultará esta fuente solo mientras el almacenamiento esté desbloqueado.`)) return;
+    const confirmMsg =
+      locale === "en"
+        ? `Enable scheduled sync for "${source.label}" every ${minutes} minutes? JOBN checks this source only while your local workspace is unlocked.`
+        : `¿Activar la sincronización periódica de "${source.label}" cada ${minutes} minutos? JOBN consultará esta fuente solo mientras tu espacio local esté desbloqueado.`;
+    if (minutes > 0 && !window.confirm(confirmMsg)) return;
     void run(async () => {
       await request<Source>(`/api/v1/job-sources/${source.id}`, {
         method: "PATCH",
@@ -325,16 +572,15 @@ export default function JobsPage() {
         body: JSON.stringify({ sync_interval_minutes: minutes }),
       });
       await load();
-      setNotice(minutes > 0 ? `${source.label}: sincronización periódica cada ${minutes} min.` : `${source.label}: sincronización periódica desactivada.`);
-    });
-  }
-
-  function refreshSources() {
-    void run(async () => {
-      const result = await request<{ sources: Array<{ status: string }> }>("/api/v1/jobs/discover", { method: "POST" });
-      await load();
-      const failures = result.sources.filter((item) => item.status === "failed").length;
-      setNotice(failures ? `Sincronización terminada con ${failures} fuente(s) fallida(s).` : "Fuentes sincronizadas.");
+      setNotice(
+        minutes > 0
+          ? locale === "en"
+            ? `${source.label}: scheduled every ${minutes} min.`
+            : `${source.label}: sincronización periódica cada ${minutes} min.`
+          : locale === "en"
+            ? `${source.label}: scheduled sync off.`
+            : `${source.label}: sincronización periódica desactivada.`,
+      );
     });
   }
 
@@ -346,26 +592,74 @@ export default function JobsPage() {
         method: "POST",
         headers: { "X-JOBN-Confirm": "external-search" },
         body: JSON.stringify({
-          query: String(data.get("query")), location: String(data.get("location") ?? "") || null,
+          query: String(data.get("query")),
+          location: String(data.get("location") ?? "") || null,
           remote: data.get("remote") === "any" ? null : data.get("remote") === "true",
           limit: 10,
         }),
       });
-      await load(); setNotice("Búsqueda web externa terminada y resultados guardados cifrados.");
+      await load();
+      setNotice(
+        locale === "en"
+          ? "External web search completed and results saved locally."
+          : "Búsqueda web externa terminada y resultados guardados localmente.",
+      );
     });
   }
 
   const directSources = sources.filter((source) => source.source_type !== "firecrawl");
+  const enabledDirectSources = directSources.filter((source) => source.enabled);
   const externalSearchConfigured = sources.some((source) => source.source_type === "firecrawl");
+  const hasActiveFilters = Boolean(searchQuery || categoryFilter !== "all" || remoteOnly);
+  const showEmptyStarter = !busy && total === 0 && !hasActiveFilters;
 
-  return <>
-    <a className="skip-link" href="#jobs-heading">Saltar a empleos</a>
-    <header className="site-header"><Link className="brand" href="/"><span className="brand-mark" aria-hidden="true">J</span> JOBN</Link><MainNav current="jobs" /><div className="privacy-pill"><span aria-hidden="true">●</span> SQLCipher local</div></header>
-    <main className="jobs-shell">
-      <header className="jobs-intro"><p className="eyebrow">Descubrimiento verificable</p><h1 id="jobs-heading" tabIndex={-1}>Encuentra empleos sin salir de JOBN.</h1><p className="lede">Añade fuentes públicas directas, sincronízalas y conserva cada resultado en tu almacenamiento cifrado local.</p><button className="primary" type="button" onClick={refreshSources} disabled={busy || Boolean(storageStatus && !storageStatus.unlocked) || directSources.filter((source) => source.enabled).length === 0}>Actualizar fuentes habilitadas</button></header>
-      <div className="announcer" role="status" aria-live="polite">{notice}</div>
-      {error && <div className="error-banner" role="alert"><strong>Error de fuente.</strong> {error}</div>}
-      {busy && <progress aria-label="Consultando fuentes" />}
+  const curatedTraditionalCount = curatedSources.filter((s) => s.category === "traditional").length;
+  const curatedFreelanceCount = curatedSources.filter((s) => s.category === "freelance").length;
+  const curatedWeb3Count = curatedSources.filter((s) => s.category === "web3").length;
+
+  return (
+    <div className="jobs-shell">
+      <header className="discover-hero">
+        <div className="discover-hero-copy">
+          <p className="eyebrow">{t("discover.kicker")}</p>
+          <h1 id="jobs-heading" tabIndex={-1}>
+            {t("discover.title")}
+          </h1>
+          <p className="lede">{t("discover.subtitle")}</p>
+        </div>
+
+        {storageStatus?.unlocked && (
+          <div className="actions">
+            {activeProfileId && total > 0 && (
+              <button
+                type="button"
+                onClick={() => void calculateMatches()}
+                disabled={busy}
+              >
+                {matchingBusy ? t("discover.calculatingMatches") : t("discover.calculateMatchesBtn")}
+              </button>
+            )}
+            {enabledDirectSources.length > 0 && (
+              <button type="button" onClick={refreshSources} disabled={busy}>
+                {busy && !starterBusy && !matchingBusy
+                  ? t("discover.refreshing")
+                  : t("discover.refreshBtn")}
+              </button>
+            )}
+          </div>
+        )}
+      </header>
+
+      <div className="announcer" role="status" aria-live="polite">
+        {notice}
+      </div>
+      {error && (
+        <div className="error-banner" role="alert">
+          <strong>{t("discover.errorBannerPrefix")}</strong> {error}
+        </div>
+      )}
+      {busy && <progress aria-label={t("discover.refreshing")} />}
+
       {storageStatus && !storageStatus.unlocked ? (
         <StorageUnlockPanel
           status={storageStatus}
@@ -378,183 +672,534 @@ export default function JobsPage() {
               await unlockStorage(token, passphrase);
               window.location.reload();
             } catch (reason) {
-              setUnlockError(reason instanceof Error ? reason.message : "No se pudo desbloquear.");
+              setUnlockError(
+                reason instanceof Error ? reason.message : t("discover.unexpectedError"),
+              );
               setBusy(false);
             }
           }}
         />
       ) : (
-      <>
-      <section className="source-grid" aria-labelledby="sources-title">
-        <h2 id="sources-title">Fuentes directas</h2>
-        <p>
-          Conecta portales públicos de empresas. JOBN consulta directamente el ATS elegido;
-          no envía tu CV, perfil ni preferencias.
-        </p>
-
-        <form aria-labelledby="add-source-title" onSubmit={addSource}>
-          <h3 id="add-source-title">Añadir una fuente</h3>
-          <div className="field-grid">
-            <div className="field">
-              <label htmlFor="source-type">Proveedor</label>
-              <select id="source-type" name="source_type" value={sourceType} required onChange={(event) => setSourceType(event.target.value)}>
-                <option value="lever">Lever</option>
-                <option value="greenhouse">Greenhouse</option>
-                <option value="ashby">Ashby</option>
-                <option value="rss">RSS</option>
-                <option value="atom">Atom</option>
-                <option value="superteam">Superteam (Web3, opt-in)</option>
-              </select>
-            </div>
-            <div className="field">
-              <label htmlFor="source-label">{sourceType === "rss" || sourceType === "atom" || sourceType === "superteam" ? "Nombre de la fuente" : "Empresa"}</label>
+        <>
+          <section className="discover-toolbar" aria-label={t("discover.searchLabel")}>
+            <form className="discover-search-form" role="search" onSubmit={handleSearchSubmit}>
+              <label className="visually-hidden" htmlFor="discover-search-input">
+                {t("discover.searchLabel")}
+              </label>
               <input
-                id="source-label"
-                name="label"
-                required
-                minLength={1}
-                maxLength={200}
-                placeholder="Ej. BTSE"
-              />
-            </div>
-            <div className="field">
-              <label htmlFor="source-identifier">{sourceType === "rss" || sourceType === "atom" ? "URL pública del feed" : sourceType === "superteam" ? "Identificador Superteam" : "URL pública del portal o identificador"}</label>
-              <input
-                id="source-identifier"
-                name="source_identifier"
-                required={sourceType !== "superteam"}
-                minLength={sourceType === "superteam" ? 0 : 1}
-                maxLength={2000}
+                id="discover-search-input"
+                type="search"
+                value={searchInput}
+                onChange={(event) => setSearchInput(event.target.value)}
+                placeholder={t("discover.searchPlaceholder")}
                 autoCorrect="off"
                 spellCheck={false}
-                aria-describedby="source-identifier-help"
-                placeholder={sourceType === "rss" || sourceType === "atom" ? "Ej. https://example.com/jobs.xml" : sourceType === "superteam" ? "live" : "Ej. https://jobs.lever.co/BTSE"}
               />
-              <span className="hint" id="source-identifier-help">
-                {sourceType === "rss" || sourceType === "atom"
-                  ? "Solo se aceptan feeds HTTP/HTTPS públicos. JOBN bloquea destinos locales, privados o de metadatos."
-                  : sourceType === "superteam"
-                    ? "Superteam es opt-in. Si falta la credencial local, la fuente se mostrará como no configurada."
-                    : "Puedes pegar la URL completa. JOBN extrae automáticamente la parte pública necesaria."}
-              </span>
-            </div>
-          </div>
-          <button className="primary" type="submit" disabled={busy}>
-            Añadir y sincronizar
-          </button>
-        </form>
+              <button type="submit" disabled={busy}>
+                {t("discover.searchSubmit")}
+              </button>
+              {hasActiveFilters && (
+                <button type="button" onClick={handleClearFilters} disabled={busy}>
+                  {t("discover.clearFilters")}
+                </button>
+              )}
+            </form>
 
-        {directSources.length === 0 ? (
-          <div className="empty">
-            <strong>Aún no hay fuentes.</strong>
-            <p>Añade una empresa arriba para obtener empleos reales sin usar terminal.</p>
-          </div>
-        ) : (
-          <ul role="list">
-            {directSources.map((source) => (
-              <li key={source.id}>
-                <div>
-                  <strong>{source.label}</strong>{" "}
-                  <span className="badge">{source.source_type}</span>
-                </div>
-                <p>
-                  {source.enabled ? "Habilitada" : "Deshabilitada"} ·{" "}
-                  Último éxito:{" "}
-                  {source.last_success_at
-                    ? new Date(source.last_success_at).toLocaleString()
-                    : "sin verificar"}
-                </p>
-                <p className="hint">Portal: {source.source_identifier}</p>
+            <div className="discover-chips" role="group" aria-label={t("discover.searchLabel")}>
+              {(
+                [
+                  { id: "all", label: t("discover.filterAll") },
+                  { id: "traditional", label: t("discover.filterTraditional") },
+                  { id: "freelance", label: t("discover.filterFreelance") },
+                  { id: "web3", label: t("discover.filterWeb3") },
+                ] as const
+              ).map((chip) => (
+                <button
+                  key={chip.id}
+                  type="button"
+                  className="discover-chip"
+                  aria-pressed={categoryFilter === chip.id}
+                  disabled={busy}
+                  onClick={() => handleCategorySelect(chip.id)}
+                >
+                  {chip.label}
+                </button>
+              ))}
+              <button
+                type="button"
+                className="discover-chip"
+                aria-pressed={remoteOnly}
+                disabled={busy}
+                onClick={handleRemoteToggle}
+              >
+                {t("discover.filterRemoteOnly")}
+              </button>
+            </div>
+          </section>
+
+          {showEmptyStarter ? (
+            <section className="discover-empty-card" aria-labelledby="discover-empty-title">
+              <h2 id="discover-empty-title">{t("discover.emptyTitle")}</h2>
+              <p>{t("discover.emptyBody")}</p>
+              {curatedSources.length > 0 && (
                 <p className="hint">
-                  Sync periódica: {(source.sync_interval_minutes ?? 0) > 0 ? `cada ${source.sync_interval_minutes} min` : "desactivada"}
-                  {source.last_scheduled_sync_at ? ` · Última programada: ${new Date(source.last_scheduled_sync_at).toLocaleString()}` : ""}
-                  {source.last_scheduled_status ? ` · ${source.last_scheduled_status}` : ""}
+                  {t("discover.emptyPackMeta", {
+                    total: curatedSources.length,
+                    traditional: curatedTraditionalCount,
+                    freelance: curatedFreelanceCount,
+                    web3: curatedWeb3Count,
+                  })}
                 </p>
-                {source.last_error && <p className="source-error">Fallo: {source.last_error}</p>}
-                {source.last_scheduled_error && <p className="source-error">Fallo programado: {source.last_scheduled_error}</p>}
-                {source.source_type === "superteam" && providers && !providers.superteam_configured && (
-                  <p className="source-error">Superteam no está configurado. Añade la credencial local en el entorno; JOBN no simula resultados.</p>
-                )}
-                <div className="field">
-                  <label htmlFor={`schedule-${source.id}`}>Intervalo de sync (opt-in)</label>
-                  <select
-                    id={`schedule-${source.id}`}
-                    value={String(source.sync_interval_minutes ?? 0)}
-                    disabled={busy}
-                    onChange={(event) => updateSchedule(source, Number(event.target.value))}
-                  >
-                    <option value="0">Desactivada</option>
-                    <option value="60">Cada hora</option>
-                    <option value="360">Cada 6 horas</option>
-                    <option value="720">Cada 12 horas</option>
-                    <option value="1440">Cada 24 horas</option>
-                  </select>
+              )}
+              <div className="actions">
+                <button
+                  type="button"
+                  className="primary"
+                  onClick={() => void activateStarterPack()}
+                  disabled={busy}
+                >
+                  {starterBusy ? t("discover.emptyLoadingCta") : t("discover.emptyCta")}
+                </button>
+              </div>
+              <p className="privacy-note">{t("discover.emptyPrivacyNote")}</p>
+            </section>
+          ) : (
+            <section aria-labelledby="results-title">
+              <h2 id="results-title">{t("discover.resultsHeading", { count: total })}</h2>
+
+              {jobs.length === 0 ? (
+                <div className="empty">
+                  <strong>{t("discover.filteredEmptyTitle")}</strong>
+                  <p>{t("discover.filteredEmptyBody")}</p>
+                  {hasActiveFilters && (
+                    <div className="actions">
+                      <button type="button" onClick={handleClearFilters} disabled={busy}>
+                        {t("discover.clearFilters")}
+                      </button>
+                    </div>
+                  )}
                 </div>
-                <div className="button-row">
+              ) : (
+                <ul className="job-grid" role="list">
+                  {jobs.map((job) => {
+                    const displayTitle = formatDisplayRole(job.title);
+                    const hasMatchScore = typeof job.match_score === "number";
+                    return (
+                      <li key={job.id}>
+                        <article className="job-card">
+                          <header>
+                            <div className="discover-card-badges">
+                              <span className={categoryBadgeClass(job.category)}>
+                                {categoryLabel(job.category)}
+                              </span>
+                              {hasMatchScore && (
+                                <span className="badge match-badge">
+                                  {t("discover.matchBadge", {
+                                    score: Math.round(job.match_score as number),
+                                  })}
+                                </span>
+                              )}
+                            </div>
+                            <h3>{displayTitle}</h3>
+                            <p>{job.company}</p>
+                          </header>
+                          <dl>
+                            <div>
+                              <dt>{locale === "en" ? "Location" : "Ubicación"}</dt>
+                              <dd>
+                                {[job.location, job.country].filter(Boolean).join(", ") ||
+                                  t("discover.locationUnknown")}
+                              </dd>
+                            </div>
+                            <div>
+                              <dt>{locale === "en" ? "Mode" : "Modalidad"}</dt>
+                              <dd>{workplaceLabel(job.workplace_type)}</dd>
+                            </div>
+                            {job.compensation_text && (
+                              <div>
+                                <dt>{t("discover.compensationLabel")}</dt>
+                                <dd>{job.compensation_text}</dd>
+                              </div>
+                            )}
+                          </dl>
+                          <button type="button" onClick={() => setSelected(job)}>
+                            {t("discover.viewDetails")}{" "}
+                            <span className="visually-hidden">
+                              {displayTitle} — {job.company}
+                            </span>
+                          </button>
+                        </article>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+
+              {total > PAGE_SIZE && (
+                <div
+                  className="button-row"
+                  role="navigation"
+                  aria-label={t("discover.paginationAria")}
+                >
                   <button
                     type="button"
-                    onClick={() => syncSource(source)}
-                    disabled={busy || !source.enabled || source.source_type === "firecrawl"}
+                    onClick={() => changePage(Math.max(0, offset - PAGE_SIZE))}
+                    disabled={busy || offset === 0}
                   >
-                    Sincronizar
+                    {t("discover.prevPage")}
                   </button>
-                  <button type="button" onClick={() => toggleSource(source)} disabled={busy}>
-                    {source.enabled ? "Deshabilitar" : "Habilitar"}
-                  </button>
-                  <button type="button" onClick={() => deleteSource(source)} disabled={busy}>
-                    Eliminar
+                  <p className="hint">
+                    {t("discover.showingRange", {
+                      start: jobs.length ? offset + 1 : 0,
+                      end: offset + jobs.length,
+                      total,
+                    })}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => changePage(offset + PAGE_SIZE)}
+                    disabled={busy || !hasMore}
+                  >
+                    {t("discover.nextPage")}
                   </button>
                 </div>
-              </li>
-            ))}
-          </ul>
-        )}
-        <p className="privacy-note">
-          <strong>Superteam:</strong> fuente Web3 opt-in.{" "}
-          {providers?.superteam_configured
-            ? "La credencial local está configurada. JOBN nunca muestra ni registra la clave."
-            : "No hay credencial local configurada. Puedes añadir la fuente, pero la sincronización informará que no está disponible."}
-        </p>
-        <p className="privacy-note">
-          <strong>RSS/Atom:</strong> JOBN descarga el feed público, sanitiza títulos y descripciones, y rechaza XML con DTD/entidades y URLs privadas.
-        </p>
-        <p className="privacy-note">
-          <strong>Sync periódica:</strong> desactivada por defecto. Solo corre si la activas por fuente y el almacenamiento SQLCipher está desbloqueado.
-        </p>
-      </section>
+              )}
+            </section>
+          )}
 
-      <div className="jobs-tools">
-        <search><form action="/api/v1/jobs" method="get" aria-labelledby="filters-title" onSubmit={filter}><h2 id="filters-title">Filtros locales</h2><div className="field-grid"><div className="field"><label htmlFor="job-text">Texto</label><input id="job-text" name="text" type="search" autoCorrect="off" spellCheck={false} /></div><div className="field"><label htmlFor="job-company">Empresa</label><input id="job-company" name="company" /></div><div className="field"><label htmlFor="job-location">Ubicación</label><input id="job-location" name="location" /></div><div className="field"><label htmlFor="job-country">País</label><input id="job-country" name="country" autoComplete="country-name" /></div><div className="field"><label htmlFor="job-workplace">Modalidad</label><select id="job-workplace" name="workplace_type"><option value="">Todas</option><option value="remote">Remoto</option><option value="hybrid">Híbrido</option><option value="onsite">Presencial</option></select></div><div className="field"><label htmlFor="job-source">Fuente</label><select id="job-source" name="source"><option value="">Todas</option><option value="greenhouse">Greenhouse</option><option value="lever">Lever</option><option value="ashby">Ashby</option><option value="rss">RSS</option><option value="atom">Atom</option><option value="superteam">Superteam</option><option value="firecrawl">Firecrawl</option></select></div><div className="field"><label htmlFor="job-status">Estado</label><select id="job-status" name="status"><option value="open">Abierto</option><option value="closed">Cerrado</option><option value="">Todos</option></select></div></div><button type="submit" disabled={busy}>Aplicar filtros</button></form></search>
-        <form action="/api/v1/jobs/discover/firecrawl" method="post" aria-labelledby="firecrawl-title" onSubmit={firecrawl}><h2 id="firecrawl-title">Búsqueda web opcional</h2>{externalSearchConfigured && <p className="hint">La búsqueda externa ya se ha usado en este espacio local; sus resultados permanecen cifrados.</p>}<p id="firecrawl-warning" className="external-warning"><strong>Firecrawl es externo y opcional.</strong> Solo si confirmas esta búsqueda, los términos, ubicación y preferencia remota saldrán de este dispositivo. JOBN no envía tu perfil, CV, skills ni historial.</p><div className="field"><label htmlFor="external-query">Términos públicos <span aria-hidden="true">*</span></label><input id="external-query" name="query" required minLength={2} maxLength={300} aria-describedby="firecrawl-warning" /></div><div className="field-grid"><div className="field"><label htmlFor="external-location">Ubicación pública</label><input id="external-location" name="location" maxLength={150} /></div><div className="field"><label htmlFor="external-remote">Modalidad</label><select id="external-remote" name="remote"><option value="any">Cualquiera</option><option value="true">Remoto</option><option value="false">Presencial</option></select></div></div><button className="primary" type="submit" disabled={busy}>Confirmar búsqueda externa</button></form>
-      </div>
+          {selected &&
+            (() => {
+              const descriptionParagraphs = formatJobDescription(selected.description);
+              const selectedTitle = formatDisplayRole(selected.title);
+              const hasMatchScore = typeof selected.match_score === "number";
+              const tailorHref = activeProfileId
+                ? `/documents?profile_id=${encodeURIComponent(activeProfileId)}&job_id=${encodeURIComponent(selected.id)}${selected.match_id ? `&match_id=${encodeURIComponent(selected.match_id)}` : ""}`
+                : "/documents";
+              return (
+                <aside className="job-detail" aria-labelledby="job-detail-title">
+                  <button type="button" onClick={() => setSelected(null)}>
+                    {t("discover.closeDetails")}
+                  </button>
+                  <div className="discover-card-badges">
+                    <span className={categoryBadgeClass(selected.category)}>
+                      {categoryLabel(selected.category)}
+                    </span>
+                    {hasMatchScore && (
+                      <span className="badge match-badge">
+                        {t("discover.matchBadge", {
+                          score: Math.round(selected.match_score as number),
+                        })}
+                      </span>
+                    )}
+                  </div>
+                  <h2 id="job-detail-title">{selectedTitle}</h2>
+                  <p className="lede">
+                    {selected.company} ·{" "}
+                    {[selected.location, selected.country].filter(Boolean).join(", ") ||
+                      t("discover.locationUnknown")}
+                  </p>
+                  {descriptionParagraphs.length > 0 ? (
+                    descriptionParagraphs.map((paragraph, index) => <p key={index}>{paragraph}</p>)
+                  ) : (
+                    <p>{t("discover.noDescription")}</p>
+                  )}
+                  {(selected.compensation_text ||
+                    selected.compensation_min ||
+                    selected.compensation_max) && (
+                    <p>
+                      <strong>{t("discover.compensationLabel")}:</strong>{" "}
+                      {selected.compensation_text ||
+                        `${selected.compensation_min ?? "?"}–${selected.compensation_max ?? "?"} ${selected.currency ?? ""}`}
+                    </p>
+                  )}
+                  <div className="button-row">
+                    {activeProfileId && (
+                      <Link className="button-link primary" href={tailorHref}>
+                        {t("discover.tailorCv")}
+                      </Link>
+                    )}
+                    {activeProfileId &&
+                      (hasMatchScore ? (
+                        <Link className="button-link" href="/matches">
+                          {t("discover.viewMatches")}
+                        </Link>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => void calculateMatches()}
+                          disabled={busy}
+                        >
+                          {t("discover.calculateMatchesBtn")}
+                        </button>
+                      ))}
+                    {selected.public_job_url && (
+                      <a
+                        className="button-link"
+                        href={selected.public_job_url}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        {t("discover.openOfficialListing")}
+                      </a>
+                    )}
+                    {selected.application_url &&
+                      selected.application_url !== selected.public_job_url && (
+                        <a
+                          className="button-link"
+                          href={selected.application_url}
+                          target="_blank"
+                          rel="noreferrer"
+                        >
+                          {t("discover.openApplication")}
+                        </a>
+                      )}
+                  </div>
+                </aside>
+              );
+            })()}
 
-      <section aria-labelledby="results-title"><h2 id="results-title">Resultados ({total})</h2>{jobs.length === 0 ? <p className="empty">No hay empleos para estos filtros. Los fallos se muestran arriba.</p> : <ul className="job-grid" role="list">{jobs.map((job) => <li key={job.id}><article className="job-card"><header><span className="badge">{provenanceStateLabel(job.provenance_state)}</span><h3>{job.title}</h3><p>{job.company}</p></header><dl><div><dt>Ubicación</dt><dd>{[job.location, job.country].filter(Boolean).join(", ") || "No indicada"}</dd></div><div><dt>Modalidad</dt><dd>{workplaceTypeLabel(job.workplace_type)}</dd></div><div><dt>Verificado</dt><dd>{new Date(job.last_verified).toLocaleString()}</dd></div></dl><button type="button" onClick={() => setSelected(job)}>Inspeccionar <span className="visually-hidden">{job.title} en {job.company}</span></button></article></li>)}</ul>}
-        <div className="button-row" role="navigation" aria-label="Paginación de empleos">
-          <button type="button" onClick={() => changePage(Math.max(0, offset - PAGE_SIZE))} disabled={busy || offset === 0}>Anterior</button>
-          <p className="hint">Mostrando {jobs.length} de {total} · desplazamiento {offset}</p>
-          <button type="button" onClick={() => changePage(offset + PAGE_SIZE)} disabled={busy || !hasMore}>Siguiente</button>
-        </div>
-      </section>
+          <details className="discover-advanced-accordion">
+            <summary>
+              <span>{t("discover.advancedTitle")}</span>
+              <span className="diagnostics-summary-hint">{t("discover.advancedSummary")}</span>
+            </summary>
 
-      {selected && (() => {
-        const descriptionParagraphs = formatJobDescription(selected.description);
-        return (
-          <aside className="job-detail" aria-labelledby="job-detail-title">
-            <button type="button" onClick={() => setSelected(null)}>Cerrar detalle</button>
-            <h2 id="job-detail-title">{selected.title}</h2>
-            <p className="lede">{selected.company} · {[selected.location, selected.country].filter(Boolean).join(", ") || "Ubicación no indicada"}</p>
-            {descriptionParagraphs.length > 0 ? (
-              descriptionParagraphs.map((paragraph, index) => <p key={index}>{paragraph}</p>)
-            ) : (
-              <p>La fuente no proporcionó descripción.</p>
-            )}
-            {(selected.compensation_text || selected.compensation_min || selected.compensation_max) && <p><strong>Compensación:</strong> {selected.compensation_text || `${selected.compensation_min ?? "?"}–${selected.compensation_max ?? "?"} ${selected.currency ?? ""}`}</p>}
-            <div className="button-row">{selected.public_job_url && <a className="button-link" href={selected.public_job_url} target="_blank" rel="noreferrer">Abrir publicación original</a>}{selected.application_url && <a className="button-link primary" href={selected.application_url} target="_blank" rel="noreferrer">Abrir solicitud</a>}</div>
-          </aside>
-        );
-      })()}
-      </>
+            <div className="discover-advanced-body">
+              <section className="source-grid" aria-labelledby="sources-title">
+                <h2 id="sources-title">
+                  {t("discover.manualSourcesHeading", { count: directSources.length })}
+                </h2>
+
+                {curatedSources.some((item) => !item.activated) && (
+                  <div className="actions">
+                    <button
+                      type="button"
+                      className="primary"
+                      onClick={() => void activateStarterPack()}
+                      disabled={busy}
+                    >
+                      {starterBusy ? t("discover.emptyLoadingCta") : t("discover.emptyCta")}
+                    </button>
+                  </div>
+                )}
+
+                <form aria-labelledby="add-source-title" onSubmit={addSource}>
+                  <h3 id="add-source-title">{t("discover.manualAddHeading")}</h3>
+                  <div className="field-grid">
+                    <div className="field">
+                      <label htmlFor="source-type">{t("discover.manualProviderLabel")}</label>
+                      <select
+                        id="source-type"
+                        name="source_type"
+                        value={sourceType}
+                        required
+                        onChange={(event) => setSourceType(event.target.value)}
+                      >
+                        <option value="lever">Lever</option>
+                        <option value="greenhouse">Greenhouse</option>
+                        <option value="ashby">Ashby</option>
+                        <option value="rss">RSS</option>
+                        <option value="atom">Atom</option>
+                        <option value="superteam">Superteam (Web3)</option>
+                      </select>
+                    </div>
+                    <div className="field">
+                      <label htmlFor="source-label">
+                        {sourceType === "rss" ||
+                        sourceType === "atom" ||
+                        sourceType === "superteam"
+                          ? t("discover.manualSourceNameLabel")
+                          : t("discover.manualCompanyLabel")}
+                      </label>
+                      <input
+                        id="source-label"
+                        name="label"
+                        required
+                        minLength={1}
+                        maxLength={200}
+                        placeholder="Stripe"
+                      />
+                    </div>
+                    <div className="field">
+                      <label htmlFor="source-identifier">
+                        {sourceType === "rss" || sourceType === "atom"
+                          ? t("discover.manualFeedUrlLabel")
+                          : sourceType === "superteam"
+                            ? t("discover.manualSuperteamLabel")
+                            : t("discover.manualIdentifierLabel")}
+                      </label>
+                      <input
+                        id="source-identifier"
+                        name="source_identifier"
+                        required={sourceType !== "superteam"}
+                        minLength={sourceType === "superteam" ? 0 : 1}
+                        maxLength={2000}
+                        autoCorrect="off"
+                        spellCheck={false}
+                        placeholder={
+                          sourceType === "rss" || sourceType === "atom"
+                            ? "https://example.com/jobs.xml"
+                            : sourceType === "superteam"
+                              ? "live"
+                              : "https://jobs.lever.co/example"
+                        }
+                      />
+                    </div>
+                  </div>
+                  <button className="primary" type="submit" disabled={busy}>
+                    {t("discover.manualAddSubmit")}
+                  </button>
+                </form>
+
+                {directSources.length > 0 && (
+                  <ul role="list">
+                    {directSources.map((source) => (
+                      <li key={source.id}>
+                        <div>
+                          <strong>{source.label}</strong>{" "}
+                          <span className="badge">{source.source_type}</span>
+                        </div>
+                        <p>
+                          {source.enabled
+                            ? locale === "en"
+                              ? "Enabled"
+                              : "Habilitada"
+                            : locale === "en"
+                              ? "Disabled"
+                              : "Deshabilitada"}{" "}
+                          ·{" "}
+                          {source.last_success_at
+                            ? new Date(source.last_success_at).toLocaleString()
+                            : locale === "en"
+                              ? "not synced yet"
+                              : "sin sincronizar"}
+                        </p>
+                        <p className="hint path-code">{source.source_identifier}</p>
+                        {source.last_error && (
+                          <p className="source-error">
+                            {locale === "en" ? "Error: " : "Fallo: "}
+                            {source.last_error}
+                          </p>
+                        )}
+                        {source.source_type === "superteam" &&
+                          providers &&
+                          !providers.superteam_configured && (
+                            <p className="source-error">
+                              {locale === "en"
+                                ? "Superteam is not configured locally; JOBN never simulates listings."
+                                : "Superteam no está configurado localmente; JOBN nunca simula ofertas."}
+                            </p>
+                          )}
+                        <div className="field">
+                          <label htmlFor={`schedule-${source.id}`}>
+                            {t("discover.manualScheduleLabel")}
+                          </label>
+                          <select
+                            id={`schedule-${source.id}`}
+                            value={String(source.sync_interval_minutes ?? 0)}
+                            disabled={busy}
+                            onChange={(event) =>
+                              updateSchedule(source, Number(event.target.value))
+                            }
+                          >
+                            <option value="0">{t("discover.scheduleOff")}</option>
+                            <option value="60">{t("discover.schedule1h")}</option>
+                            <option value="360">{t("discover.schedule6h")}</option>
+                            <option value="720">{t("discover.schedule12h")}</option>
+                            <option value="1440">{t("discover.schedule24h")}</option>
+                          </select>
+                        </div>
+                        <div className="button-row">
+                          <button
+                            type="button"
+                            onClick={() => syncSource(source)}
+                            disabled={
+                              busy || !source.enabled || source.source_type === "firecrawl"
+                            }
+                          >
+                            {t("discover.manualSyncBtn")}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => toggleSource(source)}
+                            disabled={busy}
+                          >
+                            {source.enabled
+                              ? t("discover.manualDisableBtn")
+                              : t("discover.manualEnableBtn")}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => deleteSource(source)}
+                            disabled={busy}
+                          >
+                            {t("discover.manualDeleteBtn")}
+                          </button>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+
+              <section className="jobs-tools" aria-labelledby="firecrawl-title">
+                <form
+                  action="/api/v1/jobs/discover/firecrawl"
+                  method="post"
+                  aria-labelledby="firecrawl-title"
+                  onSubmit={firecrawl}
+                >
+                  <h2 id="firecrawl-title">{t("discover.externalSearchHeading")}</h2>
+                  {externalSearchConfigured && (
+                    <p className="hint">
+                      {locale === "en"
+                        ? "External search has already been used in this local workspace; results stay encrypted."
+                        : "La búsqueda externa ya se ha usado en este espacio local; sus resultados permanecen cifrados."}
+                    </p>
+                  )}
+                  <p id="firecrawl-warning" className="external-warning">
+                    {t("discover.externalSearchWarning")}
+                  </p>
+                  <div className="field">
+                    <label htmlFor="external-query">
+                      {t("discover.externalQueryLabel")} <span aria-hidden="true">*</span>
+                    </label>
+                    <input
+                      id="external-query"
+                      name="query"
+                      required
+                      minLength={2}
+                      maxLength={300}
+                      aria-describedby="firecrawl-warning"
+                    />
+                  </div>
+                  <div className="field-grid">
+                    <div className="field">
+                      <label htmlFor="external-location">
+                        {t("discover.externalLocationLabel")}
+                      </label>
+                      <input id="external-location" name="location" maxLength={150} />
+                    </div>
+                    <div className="field">
+                      <label htmlFor="external-remote">
+                        {t("discover.externalRemoteLabel")}
+                      </label>
+                      <select id="external-remote" name="remote">
+                        <option value="any">{t("discover.externalRemoteAny")}</option>
+                        <option value="true">{t("discover.workplaceRemote")}</option>
+                        <option value="false">{t("discover.workplaceOnsite")}</option>
+                      </select>
+                    </div>
+                  </div>
+                  <button className="primary" type="submit" disabled={busy}>
+                    {t("discover.externalSubmit")}
+                  </button>
+                </form>
+              </section>
+            </div>
+          </details>
+        </>
       )}
-    </main>
-  </>;
+    </div>
+  );
 }

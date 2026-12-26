@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { FormEvent, useEffect, useState } from "react";
 
-import { MainNav } from "../_components/main-nav";
+import { useI18n } from "../_components/app-preferences-provider";
 import {
   StorageUnlockPanel,
   type StorageSecurityStatus,
@@ -91,6 +91,7 @@ function configLabel(value: RailStatus): string {
 }
 
 export default function LicensingPage() {
+  const { locale } = useI18n();
   const [token, setToken] = useState("");
   const [status, setStatus] = useState<StorageSecurityStatus | null>(null);
   const [license, setLicense] = useState<LicenseStatus | null>(null);
@@ -108,6 +109,18 @@ export default function LicensingPage() {
   const [receiptToken, setReceiptToken] = useState("");
 
   const locked = Boolean(status && !status.unlocked);
+
+  function formatCheckoutNotice(result: CheckoutResult): string {
+    const methodName = railLabel(result.intent.rail);
+    if (result.intent.configuration_status === "not_configured") {
+      return locale === "en"
+        ? `Payment method ${methodName} is not configured. JOBN remains usable in Free Local without a wallet.`
+        : `El método de pago ${methodName} no está configurado. JOBN sigue usable en Free Local sin necesidad de wallet.`;
+    }
+    return locale === "en"
+      ? `Payment intent created for ${methodName}.`
+      : `Intento de pago creado para ${methodName}.`;
+  }
 
   async function request<T>(path: string, init: RequestInit = {}, session = token): Promise<T> {
     const headers = new Headers(init.headers);
@@ -152,7 +165,7 @@ export default function LicensingPage() {
         if (!storageStatus.unlocked) return;
         await loadLicensing(sessionToken);
       } catch (reason) {
-        setError(reason instanceof Error ? reason.message : "Backend local no disponible.");
+        setError(reason instanceof Error ? reason.message : "Servicio local no disponible.");
       }
     })();
     // Initial bootstrap only.
@@ -188,7 +201,11 @@ export default function LicensingPage() {
         body: JSON.stringify({ license_token: submitted }),
       });
       setLicense(next);
-      setNotice("Licencia verificada offline y guardada cifrada en SQLCipher.");
+      setNotice(
+        locale === "en"
+          ? "License verified offline and stored encrypted on this device."
+          : "Licencia verificada sin conexión y guardada cifrada en este equipo.",
+      );
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "No se pudo activar la licencia.");
     } finally {
@@ -230,7 +247,7 @@ export default function LicensingPage() {
       setLastCheckout(result);
       if (result.intent.rail.startsWith("solana_")) setIntentId(result.intent.id);
       await loadLicensing();
-      setNotice(result.notice);
+      setNotice(formatCheckoutNotice(result));
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "No se pudo crear el intento de pago.");
     } finally {
@@ -272,33 +289,18 @@ export default function LicensingPage() {
   }
 
   return (
-    <>
-      <a className="skip-link" href="#licensing-heading">
-        Saltar a licencia
-      </a>
-      <header className="site-header">
-        <Link className="brand" href="/">
-          <span className="brand-mark" aria-hidden="true">
-            J
-          </span>{" "}
-          JOBN
-        </Link>
-        <MainNav current="licensing" />
-        <div className="privacy-pill">
-          <span aria-hidden="true">●</span> SQLCipher local
-        </div>
-      </header>
-
-      <main className="jobs-shell">
+    <div className="jobs-shell">
         <header className="jobs-intro">
-          <p className="eyebrow">Pago único · verificación offline</p>
+          <p className="eyebrow">
+            {locale === "en" ? "One-time payment · offline verification" : "Pago único · verificación sin conexión"}
+          </p>
           <h1 id="licensing-heading" tabIndex={-1}>
             Licencia JOBN Personal 1.x
           </h1>
           <p className="lede">
-            El uso básico es gratuito y no requiere wallet. La licencia perpetua 1.x es un
-            pago único, no una suscripción. Los servicios cloud opcionales siguen siendo
-            BYOK o créditos prepago, separados de esta licencia.
+            {locale === "en"
+              ? "Basic usage is free in Free Local mode and never requires a wallet. Personal 1.x is a one-time license, not a subscription. Optional cloud services use your own keys or prepaid credits, separate from this license."
+              : "El uso básico es gratuito en modo Free Local y no requiere wallet. La licencia perpetua 1.x es un pago único, no una suscripción. Los servicios cloud opcionales funcionan con tus propias claves o créditos prepago, separados de esta licencia."}
           </p>
         </header>
 
@@ -325,7 +327,11 @@ export default function LicensingPage() {
           <>
             <section className="panel" aria-labelledby="license-status-title">
               <h2 id="license-status-title">Estado de la licencia</h2>
-              <p className="privacy-note">{license.storage_badge}</p>
+              <p className="privacy-note">
+                {locale === "en"
+                  ? "License stored encrypted on this device."
+                  : "Licencia guardada y cifrada en este equipo."}
+              </p>
               <dl className="status-list">
                 <div>
                   <dt>Plan</dt>
@@ -342,7 +348,7 @@ export default function LicensingPage() {
                   <dd>{license.license_key_masked ?? "Sin licencia activada"}</dd>
                 </div>
                 <div>
-                  <dt>Riel</dt>
+                  <dt>{locale === "en" ? "Payment method" : "Método de pago"}</dt>
                   <dd>{license.payment_rail === "none" ? "Ninguno" : railLabel(license.payment_rail)}</dd>
                 </div>
                 <div>
@@ -354,10 +360,26 @@ export default function LicensingPage() {
                   <dd>{license.activated_at ?? "No activada"}</dd>
                 </div>
               </dl>
-              <p>{license.free_local_notice}</p>
-              <p>{license.perpetual_notice}</p>
-              <p>{license.cloud_services_note}</p>
-              <p>{license.wallet_optional_notice}</p>
+              <p>
+                {locale === "en"
+                  ? "Basic JOBN usage is free in Free Local mode: no wallet, payment, cloud login, or blockchain knowledge required."
+                  : "El uso básico de JOBN es gratuito en modo Free Local: no requiere wallet, pago, cuenta cloud ni conocimientos de blockchain."}
+              </p>
+              <p>
+                {locale === "en"
+                  ? "JOBN Personal 1.x Perpetual is a one-time license for the 1.x line, not a recurring subscription. Once activated, your license is verified 100% offline and stored encrypted on this device."
+                  : "JOBN Personal 1.x Perpetual es una licencia de pago único para la línea 1.x, no una suscripción recurrente. Tras activarla, se verifica 100% sin conexión y se guarda cifrada en este equipo."}
+              </p>
+              <p>
+                {locale === "en"
+                  ? "Optional cloud services (using your own keys or prepaid credits) are independent from the 1.x license and are not bundled as unlimited cloud usage."
+                  : "Los servicios cloud opcionales (con tus propias claves o créditos prepago) son independientes de la licencia 1.x y no incluyen uso cloud ilimitado."}
+              </p>
+              <p>
+                {locale === "en"
+                  ? "Paying with Solana USDC/SOL is completely optional. JOBN never requires connecting a wallet for local usage or for activating a license bought with another payment method."
+                  : "Pagar con Solana USDC/SOL es totalmente opcional. JOBN nunca exige conectar una wallet para el uso local ni para activar una licencia adquirida con otro método de pago."}
+              </p>
               <p>
                 También puedes revisar el cifrado y el bloqueo en{" "}
                 <Link href="/settings">Ajustes</Link>.
@@ -365,10 +387,11 @@ export default function LicensingPage() {
             </section>
 
             <section className="panel" aria-labelledby="activate-title">
-              <h2 id="activate-title">Activar licencia offline</h2>
+              <h2 id="activate-title">Activar licencia sin conexión</h2>
               <p>
-                Pega el token firmado. JOBN verifica la firma Ed25519 en este equipo y no
-                muestra la clave completa.
+                {locale === "en"
+                  ? "Paste your signed license token. JOBN verifies your license offline on this device and never displays the full key."
+                  : "Pega el token firmado. JOBN verifica tu licencia sin conexión en este equipo y no muestra la clave completa."}
               </p>
               <form onSubmit={handleActivate}>
                 <div className="field">
@@ -416,9 +439,19 @@ export default function LicensingPage() {
             <section className="panel" aria-labelledby="checkout-title">
               <h2 id="checkout-title">Checkout de pago único</h2>
               <p>
-                Fiat (Lemon Squeezy / Paddle) y Solana USDC/SOL son opcionales. Si faltan
-                credenciales de comercio, tesorería o RPC, JOBN informa{" "}
-                <strong>No configurado</strong> y el modo Free Local sigue usable.
+                {locale === "en" ? (
+                  <>
+                    Fiat (Lemon Squeezy / Paddle) and Solana USDC/SOL are optional. If payment
+                    credentials are not configured, JOBN clearly shows <strong>Not configured</strong>{" "}
+                    and Free Local stays fully usable.
+                  </>
+                ) : (
+                  <>
+                    Fiat (Lemon Squeezy / Paddle) y Solana USDC/SOL son opcionales. Si faltan
+                    credenciales de pago, JOBN informa <strong>No configurado</strong> y el modo
+                    Free Local sigue usable.
+                  </>
+                )}
               </p>
               <dl className="status-list">
                 <div>
@@ -440,7 +473,9 @@ export default function LicensingPage() {
               </dl>
               <form onSubmit={handleCheckout}>
                 <div className="field">
-                  <label htmlFor="payment-rail">Riel de pago</label>
+                  <label htmlFor="payment-rail">
+                    {locale === "en" ? "Payment method" : "Método de pago"}
+                  </label>
                   <select
                     id="payment-rail"
                     value={rail}
@@ -461,7 +496,7 @@ export default function LicensingPage() {
               </form>
               {lastCheckout ? (
                 <div>
-                  <p>{lastCheckout.notice}</p>
+                  <p>{formatCheckoutNotice(lastCheckout)}</p>
                   <dl className="status-list">
                     <div>
                       <dt>Estado</dt>
@@ -509,8 +544,9 @@ export default function LicensingPage() {
             <section className="panel" aria-labelledby="solana-verify-title">
               <h2 id="solana-verify-title">Verificar recibo Solana</h2>
               <p>
-                Pega la firma de la transacción. JOBN no conecta una wallet. Si el RPC no
-                está configurado, el resultado es honesto y Free Local no se bloquea.
+                {locale === "en"
+                  ? "Paste the transaction signature. JOBN never connects a wallet. If network verification is not configured, the status is shown honestly and Free Local stays unlocked."
+                  : "Pega la firma de la transacción. JOBN no conecta una wallet. Si la verificación de red no está configurada, el resultado es honesto y Free Local no se bloquea."}
               </p>
               <form onSubmit={handleVerifyReceipt}>
                 <div className="field">
@@ -567,7 +603,6 @@ export default function LicensingPage() {
             </section>
           </>
         ) : null}
-      </main>
-    </>
+    </div>
   );
 }

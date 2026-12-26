@@ -231,4 +231,4 @@ def test_main_app_registers_system_update_routes():
     assert "/api/v1/system/pre-upgrade-backup" in paths
     assert set(paths["/api/v1/system/update-readiness"]) == {"get"}
     assert set(paths["/api/v1/system/pre-upgrade-backup"]) == {"post"}
-    assert len(paths) == 119
+    assert len(paths) == 121

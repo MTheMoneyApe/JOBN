@@ -355,6 +355,119 @@ async def test_concurrent_extraction_requests_execute_sequentially(tmp_path):
     assert client.maximum_active == 1
 
 
+def test_multipage_cv_extracts_all_intermediate_entries_and_separates_unpiped_initiative_block():
+    cv_text = """[Page 1]
+MARCO EXAMPLE
+CUSTOMER SUPPORT SPECIALIST | DEFI & WEB3 USER ONBOARDING
+(+34) 600111222 | marco.example@example.com
+
+ABOUT ME
+Web3 support and community operations specialist focused on onboarding and user education.
+
+WORK EXPERIENCE
+Ambassador, Cofounder & Community Support Lead | CryptoConnect
+Acted as frontline point of contact for Web3 users and wallet troubleshooting.
+Official Ambassador & User Onboarding Specialist | Cultura C3
+Supported users across South America, Latin America, and Europe.
+Europe Community Manager & Contributor | Logos Network
+Provided user support and educational documentation for regional communities.
+Content Creator & Educational Guide Writer | CoinMarketCap
+Created accessible educational articles on DeFi safety.
+Marco Example — Customer Support Specialist | Page 1 of 2
+[Page 2]
+MARCO EXAMPLE
+CUSTOMER SUPPORT SPECIALIST | DEFI & WEB3 USER ONBOARDING
+Ecosystem Contributor & Onboarding Guide Creator | Monad
+Built onboarding guides and assisted early ecosystem participants across Discord and X.
+Customer Service & High-Volume Operations | Llaollao, GoodNews & Amazon (Barcelona)
+Delivered direct, empathetic customer assistance in high-volume operations.
+Industry Events, Creator Network & Web3 Initiatives
+Coordinated community panels and creator meetups across Barcelona and Madrid.
+Hosted live onboarding workshops and Q&A sessions for newcomers.
+
+EDUCATION
+Universidad Ejemplo
+Grado en Ingeniería | 2018 – 2022
+Page 2 of 2
+"""
+    draft = build_profile_draft(
+        cv_text,
+        file_name="marco_multipage.pdf",
+        media_type="application/pdf",
+        sha256="multipage-unpiped-block",
+    )
+
+    assert len(draft.work_experience) == 7
+    assert [item.employer for item in draft.work_experience] == [
+        "CryptoConnect",
+        "Cultura C3",
+        "Logos Network",
+        "CoinMarketCap",
+        "Monad",
+        "Llaollao, GoodNews & Amazon",
+        "Industry Events, Creator Network & Web3 Initiatives",
+    ]
+    prev_entry = draft.work_experience[5]
+    initiative_entry = draft.work_experience[6]
+    assert prev_entry.location == "Barcelona"
+    assert "Industry Events" not in (prev_entry.description or "")
+    assert "Coordinated community panels" not in (prev_entry.description or "")
+    assert initiative_entry.title == "Industry Events, Creator Network & Web3 Initiatives"
+    assert "Coordinated community panels" in (initiative_entry.description or "")
+    assert "Hosted live onboarding workshops" in (initiative_entry.description or "")
+
+    for item in draft.work_experience:
+        assert item.start_date is None
+        assert item.end_date is None
+        desc = item.description or ""
+        assert "Page 1 of 2" not in desc
+        assert "Page 2 of 2" not in desc
+        assert "MARCO EXAMPLE" not in desc
+
+
+def test_normal_multiline_description_sentences_are_not_split_as_false_headings():
+    cv_text = """Alex Rivera
+alex@example.com
+
+WORK EXPERIENCE
+Senior Backend Engineer | Northstar Systems | 2021 - 2025
+Designed and maintained high-throughput FastAPI microservices backed by PostgreSQL and Docker.
+Built automated integration pipelines for Python and TypeScript services.
+Collaborated with Product and Design teams across Madrid and London.
+"""
+    draft = build_profile_draft(
+        cv_text,
+        file_name="alex.pdf",
+        media_type="application/pdf",
+        sha256="no-false-splits",
+    )
+    assert len(draft.work_experience) == 1
+    assert draft.work_experience[0].employer == "Northstar Systems"
+    assert draft.work_experience[0].start_date == "2021"
+    assert draft.work_experience[0].end_date == "2025"
+    assert "Collaborated with Product and Design" in (draft.work_experience[0].description or "")
+
+
+def test_pipe_entry_with_location_in_third_segment_does_not_fabricate_start_date():
+    cv_text = """Sofia Ruiz
+sofia@example.com
+
+WORK EXPERIENCE
+Product Designer | Acme Studio | Barcelona, Spain
+Led design system and accessibility improvements across web apps.
+"""
+    draft = build_profile_draft(
+        cv_text,
+        file_name="sofia.pdf",
+        media_type="application/pdf",
+        sha256="third-segment-location",
+    )
+    assert len(draft.work_experience) == 1
+    assert draft.work_experience[0].location == "Barcelona, Spain"
+    assert draft.work_experience[0].start_date is None
+    assert draft.work_experience[0].end_date is None
+
+
 @pytest.mark.integration
 @pytest.mark.skipif(os.getenv("RUN_OLLAMA_INTEGRATION") != "1", reason="live Ollama opt-in")
 @pytest.mark.asyncio

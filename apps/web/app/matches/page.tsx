@@ -3,12 +3,13 @@
 import Link from "next/link";
 import { FormEvent, useEffect, useState } from "react";
 
+import { useI18n } from "../_components/app-preferences-provider";
 import { VoiceBriefingPanel } from "../_components/voice-briefing-panel";
-import { MainNav } from "../_components/main-nav";
 import {
   StorageUnlockPanel,
   type StorageSecurityStatus,
 } from "../_components/storage-unlock-panel";
+import { formatDisplayName, formatDisplayRole } from "../_lib/display-format";
 import { bootstrapLocalSession, localFetch } from "../_lib/local-api";
 import { fetchStorageStatus, unlockStorage } from "../_lib/storage-security";
 
@@ -165,6 +166,7 @@ function unknownComponentLabel(key: string): string {
 }
 
 export default function MatchesPage() {
+  const { locale, t } = useI18n();
   const [token, setToken] = useState("");
   const [profile, setProfile] = useState<Profile | null>(null);
   const [status, setStatus] = useState<MatchingStatus | null>(null);
@@ -233,7 +235,7 @@ export default function MatchesPage() {
           await loadMatches(profiles[0].id, sessionToken, "", 0);
         }
       } catch (reason) {
-        setError(reason instanceof Error ? reason.message : "Backend local no disponible.");
+        setError(reason instanceof Error ? reason.message : "Servicio local no disponible.");
       } finally {
         setBusy(false);
       }
@@ -308,10 +310,8 @@ export default function MatchesPage() {
 
   const pendingCount = (overview?.stale_count ?? 0) + (overview?.new_count ?? 0);
 
-  return <>
-    <a className="skip-link" href="#matches-heading">Saltar a coincidencias</a>
-    <header className="site-header"><Link className="brand" href="/"><span className="brand-mark" aria-hidden="true">J</span> JOBN</Link><MainNav current="matches" /><div className="privacy-pill"><span aria-hidden="true">●</span> Análisis local</div></header>
-    <main className="jobs-shell">
+  return (
+    <div className="jobs-shell">
       <header className="jobs-intro"><p className="eyebrow">Matching explicable</p><h1 id="matches-heading" tabIndex={-1}>Compatibilidad con evidencia.</h1><p className="lede">El score mide compatibilidad con tu perfil confirmado. {DISCLAIMER} No es una garantía ni una decisión de solicitud.</p><div className="button-row"><button className="primary" type="button" onClick={() => void refresh("all")} disabled={busy || !profile || Boolean(storageStatus && !storageStatus.unlocked)}>Actualizar análisis local</button><button type="button" onClick={() => void refresh("stale_or_new")} disabled={busy || !profile || pendingCount === 0 || Boolean(storageStatus && !storageStatus.unlocked)}>Recalcular coincidencias obsoletas/nuevas</button></div></header>
 
       <div className="announcer" role="status" aria-live="polite">{notice}</div>
@@ -338,8 +338,39 @@ export default function MatchesPage() {
       <>
       <section className="source-grid" aria-labelledby="matching-state-title">
         <h2 id="matching-state-title">Estado del análisis</h2>
-        {!profile && !busy ? <p className="empty">Crea primero un perfil profesional para calcular coincidencias.</p> : <dl className="status-list"><div><dt>Perfil</dt><dd>{profile?.name ?? "Cargando"}</dd></div><div><dt>Modo</dt><dd>{status?.semantic_available ? `Embeddings locales${status.model ? ` · ${status.model}` : ""}` : "Determinista"}</dd></div><div><dt>Privacidad</dt><dd>SQLCipher local</dd></div><div><dt>Obsoletas</dt><dd>{overview?.stale_count ?? 0}</dd></div><div><dt>Nuevas sin calcular</dt><dd>{overview?.new_count ?? 0}</dd></div><div><dt>Actuales</dt><dd>{overview?.current_count ?? 0}</dd></div></dl>}
-        {status && !status.semantic_available && <p className="privacy-note"><strong>Modo reducido activo.</strong> Ollama no está disponible; skills, experiencia, preferencias y restricciones siguen calculándose de forma determinista. La relevancia semántica permanece como evidencia desconocida.</p>}
+        {!profile && !busy ? (
+          <p className="empty">Crea primero un perfil profesional para calcular coincidencias.</p>
+        ) : (
+          <dl className="status-list">
+            <div><dt>Perfil</dt><dd>{profile ? formatDisplayName(profile.name) : "Cargando"}</dd></div>
+            <div>
+              <dt>Modo</dt>
+              <dd>
+                {status?.semantic_available
+                  ? locale === "en"
+                    ? "Local AI (semantic search)"
+                    : "IA local (búsqueda semántica)"
+                  : locale === "en"
+                    ? "Safe mode without AI"
+                    : "Modo seguro sin IA"}
+              </dd>
+            </div>
+            <div><dt>Privacidad</dt><dd>{t("shell.encryptedLocalNote")}</dd></div>
+            <div><dt>Obsoletas</dt><dd>{overview?.stale_count ?? 0}</dd></div>
+            <div><dt>Nuevas sin calcular</dt><dd>{overview?.new_count ?? 0}</dd></div>
+            <div><dt>Actuales</dt><dd>{overview?.current_count ?? 0}</dd></div>
+          </dl>
+        )}
+        {status && !status.semantic_available && (
+          <p className="privacy-note">
+            <strong>
+              {locale === "en" ? "Safe mode without AI active." : "Modo seguro sin IA activo."}
+            </strong>{" "}
+            {locale === "en"
+              ? "Your skills, experience, preferences, and requirements are evaluated locally without needing AI. Semantic similarity stays marked as unknown evidence."
+              : "Tus habilidades, experiencia, preferencias y requisitos se evalúan localmente sin necesidad de IA. La relevancia semántica permanece como evidencia desconocida."}
+          </p>
+        )}
         {overview && <p className="privacy-note"><strong>{overview.disclaimer}</strong> {overview.honesty}</p>}
       </section>
 
@@ -351,7 +382,7 @@ export default function MatchesPage() {
             {overview.top_opportunities.items.map((item) => (
               <li key={item.job_id}>
                 <article className="job-card">
-                  <h3>{item.title}</h3>
+                  <h3>{formatDisplayRole(item.title)}</h3>
                   <p>{item.company}</p>
                   <p><strong>{item.score.toFixed(1)} / 100</strong> de compatibilidad</p>
                   <p>{item.next_steps[0] ?? "Revisa la evidencia confirmada antes de preparar documentos."}</p>
@@ -389,16 +420,20 @@ export default function MatchesPage() {
           const unknowns = parseList(match.unknowns_json);
           const conflicts = parseConstraints(match.hard_constraints_json).filter(([, item]) => item.state === "FAIL");
           const recommendations = match.recommendations;
-          return <li key={match.id}><article className="job-card"><header><span className="badge">{provenanceStateLabel(match.provenance_state)}</span>{match.stale ? <span className="badge">Obsoleta</span> : null}<h3>{match.title}</h3><p>{match.company}</p></header><div><p><strong>{match.score.toFixed(1)} / 100</strong> de compatibilidad · cobertura de evidencia {match.evidence_coverage.toFixed(0)}%</p><p><strong>Elegibilidad:</strong> {eligibilityStateLabel(match.eligibility_state)}</p>{match.stale ? <p className="privacy-note">Esta coincidencia está obsoleta porque el perfil, las evidencias, las preferencias o la oferta cambiaron. Recalcula antes de usarla.</p> : null}<dl><div><dt>Semántica</dt><dd>{score(match.semantic_score)}</dd></div><div><dt>Skills</dt><dd>{score(match.skills_score)}</dd></div><div><dt>Experiencia</dt><dd>{score(match.experience_score)}</dd></div><div><dt>Preferencias</dt><dd>{score(match.preferences_score)}</dd></div></dl><h4>Skills coincidentes</h4><p>{matchedSkills.length ? matchedSkills.join(", ") : "Ninguna confirmada"}</p><h4>Brechas de skills</h4><p>{skillGaps.length ? skillGaps.join(", ") : "Ninguna explícita"}</p><h4>Conflictos obligatorios</h4><p>{conflicts.length ? conflicts.map(([name, item]) => `${name}: ${item.evidence ?? "conflicto explícito"}`).join("; ") : "Ninguno explícito"}</p><h4>Evidencia desconocida</h4><p>{unknowns.length ? unknowns.map(unknownComponentLabel).join(", ") : "Ninguna"}</p>{recommendations ? <><h4>Recomendaciones honestas</h4><p>{recommendations.disclaimer}</p><p><strong>Fortalezas verificadas:</strong> {recommendations.strengths.join(" ")}</p><p><strong>Brechas no verificadas:</strong> {recommendations.gaps.length ? recommendations.gaps.join(" ") : "Ninguna explícita."}</p><p><strong>Bloqueos:</strong> {recommendations.blockers.length ? recommendations.blockers.join(" ") : "Ninguno explícito."}</p><p><strong>Siguientes pasos:</strong> {recommendations.next_steps.join(" ")}</p><p className="privacy-note">{recommendations.honesty}</p></> : null}</div>{profile && <VoiceBriefingPanel target={{ kind: "match", profileId: profile.id, jobId: match.job_id }} sessionToken={token} contextLabel={`${match.title} · ${match.company}`} />}<footer><div className="button-row">{profile && <Link className="button-link" href={`/documents?profile_id=${encodeURIComponent(profile.id)}&job_id=${encodeURIComponent(match.job_id)}&match_id=${encodeURIComponent(match.id)}`}>Preparar documentos</Link>}{profile && <Link className="button-link" href={`/applications?profile_id=${encodeURIComponent(profile.id)}&job_id=${encodeURIComponent(match.job_id)}&match_id=${encodeURIComponent(match.id)}`}>Preparar candidatura</Link>}{match.public_job_url ? <a className="button-link" href={match.public_job_url} target="_blank" rel="noreferrer">Abrir publicación original de {match.company}</a> : <p>La fuente no proporcionó un enlace público.</p>}</div></footer></article></li>;
+          return <li key={match.id}><article className="job-card"><header><span className="badge">{provenanceStateLabel(match.provenance_state)}</span>{match.stale ? <span className="badge">Obsoleta</span> : null}<h3>{formatDisplayRole(match.title)}</h3><p>{match.company}</p></header><div><p><strong>{match.score.toFixed(1)} / 100</strong> de compatibilidad · cobertura de evidencia {match.evidence_coverage.toFixed(0)}%</p><p><strong>Elegibilidad:</strong> {eligibilityStateLabel(match.eligibility_state)}</p>{match.stale ? <p className="privacy-note">Esta coincidencia está obsoleta porque el perfil, las evidencias, las preferencias o la oferta cambiaron. Recalcula antes de usarla.</p> : null}<dl><div><dt>Semántica</dt><dd>{score(match.semantic_score)}</dd></div><div><dt>Skills</dt><dd>{score(match.skills_score)}</dd></div><div><dt>Experiencia</dt><dd>{score(match.experience_score)}</dd></div><div><dt>Preferencias</dt><dd>{score(match.preferences_score)}</dd></div></dl><h4>Skills coincidentes</h4><p>{matchedSkills.length ? matchedSkills.join(", ") : "Ninguna confirmada"}</p><h4>Brechas de skills</h4><p>{skillGaps.length ? skillGaps.join(", ") : "Ninguna explícita"}</p><h4>Conflictos obligatorios</h4><p>{conflicts.length ? conflicts.map(([name, item]) => `${name}: ${item.evidence ?? "conflicto explícito"}`).join("; ") : "Ninguno explícito"}</p><h4>Evidencia desconocida</h4><p>{unknowns.length ? unknowns.map(unknownComponentLabel).join(", ") : "Ninguna"}</p>{recommendations ? <><h4>Recomendaciones honestas</h4><p>{recommendations.disclaimer}</p><p><strong>Fortalezas verificadas:</strong> {recommendations.strengths.join(" ")}</p><p><strong>Brechas no verificadas:</strong> {recommendations.gaps.length ? recommendations.gaps.join(" ") : "Ninguna explícita."}</p><p><strong>Bloqueos:</strong> {recommendations.blockers.length ? recommendations.blockers.join(" ") : "Ninguno explícito."}</p><p><strong>Siguientes pasos:</strong> {recommendations.next_steps.join(" ")}</p><p className="privacy-note">{recommendations.honesty}</p></> : null}</div>{profile && <VoiceBriefingPanel target={{ kind: "match", profileId: profile.id, jobId: match.job_id }} sessionToken={token} contextLabel={`${formatDisplayRole(match.title)} · ${match.company}`} />}<footer><div className="button-row">{profile && <Link className="button-link" href={`/documents?profile_id=${encodeURIComponent(profile.id)}&job_id=${encodeURIComponent(match.job_id)}&match_id=${encodeURIComponent(match.id)}`}>Preparar documentos</Link>}{profile && <Link className="button-link" href={`/applications?profile_id=${encodeURIComponent(profile.id)}&job_id=${encodeURIComponent(match.job_id)}&match_id=${encodeURIComponent(match.id)}`}>Preparar candidatura</Link>}{match.public_job_url ? <a className="button-link" href={match.public_job_url} target="_blank" rel="noreferrer">Abrir publicación original de {match.company}</a> : <p>La fuente no proporcionó un enlace público.</p>}</div></footer></article></li>;
         })}</ul>}
         <div className="button-row" role="navigation" aria-label="Paginación de coincidencias">
           <button type="button" onClick={() => changePage(Math.max(0, offset - PAGE_SIZE))} disabled={busy || offset === 0}>Anterior</button>
-          <p className="hint">Mostrando {matches.length} de {total} · desplazamiento {offset}</p>
+          <p className="hint">
+            {locale === "en"
+              ? `Showing ${matches.length ? offset + 1 : 0}–${offset + matches.length} of ${total}`
+              : `Mostrando ${matches.length ? offset + 1 : 0}–${offset + matches.length} de ${total}`}
+          </p>
           <button type="button" onClick={() => changePage(offset + PAGE_SIZE)} disabled={busy || !hasMore}>Siguiente</button>
         </div>
       </section>
       </>
       )}
-    </main>
-  </>;
+    </div>
+  );
 }

@@ -168,7 +168,6 @@ type Props = {
 
 export function ApplicationTrackingPanel({
   token,
-  profileId,
   applicationId,
   applicationState,
   overview,
@@ -305,7 +304,7 @@ export function ApplicationTrackingPanel({
     <section className="panel" aria-labelledby="tracking-heading">
       <h2 id="tracking-heading">Seguimiento post-candidatura</h2>
       <p className="privacy-note">
-        Las etapas, recordatorios y notas permanecen cifrados en SQLCipher. JOBN no envía correos
+        Las etapas, recordatorios y notas permanecen cifrados en tu equipo. JOBN no envía correos
         ni mensajes de seguimiento: tú decides cada acción fuera de la aplicación.
       </p>
       {error && (
@@ -675,7 +674,6 @@ export function ApplicationTrackingPanel({
           )}
         </>
       )}
-      <p className="meta">Perfil local: {profileId || "sin seleccionar"}</p>
     </section>
   );
 }

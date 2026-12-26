@@ -3,13 +3,14 @@
 import Link from "next/link";
 import { FormEvent, useEffect, useState } from "react";
 
-import { MainNav } from "../_components/main-nav";
+import { useI18n } from "../_components/app-preferences-provider";
 import {
   StorageUnlockPanel,
   type StorageSecurityStatus,
 } from "../_components/storage-unlock-panel";
 import { formatEmailText } from "../_lib/email-text";
 import { bootstrapLocalSession, localFetch } from "../_lib/local-api";
+import { formatDisplayName } from "../_lib/display-format";
 import { fetchStorageStatus, unlockStorage } from "../_lib/storage-security";
 
 type Profile = { id: string; name: string };
@@ -104,7 +105,7 @@ function statusLabel(value: string): string {
     voice_alert_prep: "Alerta de voz",
     sms_alert_prep: "Alerta SMS",
     offline_text: "Texto offline",
-    provider: "Proveedor BYOK",
+    provider: "Proveedor externo",
   };
   return labels[value] ?? value;
 }
@@ -126,6 +127,7 @@ function messageFrom(value: unknown): string {
 }
 
 export default function CommunicationsPage() {
+  const { locale, t } = useI18n();
   const [token, setToken] = useState("");
   const [status, setStatus] = useState<StorageSecurityStatus | null>(null);
   const [profiles, setProfiles] = useState<Profile[]>([]);
@@ -241,7 +243,7 @@ export default function CommunicationsPage() {
         setProfileId(first);
         if (first) await loadWorkspace(first, sessionToken);
       } catch (reason) {
-        setError(reason instanceof Error ? reason.message : "Backend local no disponible.");
+        setError(reason instanceof Error ? reason.message : "Servicio local no disponible.");
       }
     })();
     // Initial bootstrap only.
@@ -309,7 +311,7 @@ export default function CommunicationsPage() {
       setOauthAccessToken("");
       setOauthRefreshToken("");
       await loadWorkspace(profileId);
-      setNotice("Cuenta guardada en SQLCipher. Los secretos quedan enmascarados.");
+      setNotice("Cuenta guardada de forma cifrada en este equipo. Los secretos quedan enmascarados.");
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "No se pudo guardar la cuenta.");
     } finally {
@@ -481,7 +483,7 @@ export default function CommunicationsPage() {
       });
       setElevenKey("");
       await loadWorkspace(profileId);
-      setNotice("Clave ElevenLabs BYOK guardada y enmascarada.");
+      setNotice("Clave de ElevenLabs guardada y enmascarada en este equipo.");
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "No se pudo guardar ElevenLabs.");
     } finally {
@@ -502,7 +504,7 @@ export default function CommunicationsPage() {
       setVonageKey("");
       setVonageSecret("");
       await loadWorkspace(profileId);
-      setNotice("Claves Vonage BYOK guardadas y enmascaradas.");
+      setNotice("Claves de Vonage guardadas y enmascaradas en este equipo.");
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "No se pudo guardar Vonage.");
     } finally {
@@ -544,7 +546,7 @@ export default function CommunicationsPage() {
       });
       setVoiceAuthorized(false);
       await loadWorkspace(profileId);
-      setNotice("Sesión registrada. Si no hay BYOK, se usó el texto offline.");
+      setNotice("Sesión registrada. Si no hay proveedor de voz configurado, se usó texto local.");
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "No se pudo crear la sesión.");
     } finally {
@@ -553,26 +555,11 @@ export default function CommunicationsPage() {
   }
 
   return (
-    <>
-      <a className="skip-link" href="#communications-heading">
-        Saltar a comunicaciones
-      </a>
-      <header className="site-header">
-        <Link className="brand" href="/">
-          <span className="brand-mark" aria-hidden="true">
-            J
-          </span>{" "}
-          JOBN
-        </Link>
-        <MainNav current="communications" />
-        <div className="privacy-pill">
-          <span aria-hidden="true">●</span> SQLCipher local
-        </div>
-      </header>
-
-      <main className="jobs-shell">
+    <div className="jobs-shell">
         <header className="jobs-intro">
-          <p className="eyebrow">Correo HITL y voz BYOK</p>
+          <p className="eyebrow">
+            {locale === "en" ? "Email and voice under your control" : "Correo y voz bajo tu control"}
+          </p>
           <h1 id="communications-heading" tabIndex={-1}>
             Tú apruebas cada envío.
           </h1>
@@ -620,7 +607,7 @@ export default function CommunicationsPage() {
                 >
                   {profiles.map((profile) => (
                     <option key={profile.id} value={profile.id}>
-                      {profile.name}
+                      {formatDisplayName(profile.name)}
                     </option>
                   ))}
                 </select>
@@ -632,12 +619,18 @@ export default function CommunicationsPage() {
                 <div>
                   <dt>Modo</dt>
                   <dd data-state={workspace.offline_mode ? "warn" : "ok"}>
-                    {workspace.offline_mode ? "Offline determinista" : "Cuentas locales listas"}
+                    {workspace.offline_mode
+                      ? locale === "en"
+                        ? "Local offline mode"
+                        : "Modo local sin conexión"
+                      : locale === "en"
+                        ? "Local accounts ready"
+                        : "Cuentas locales listas"}
                   </dd>
                 </div>
                 <div>
                   <dt>Almacenamiento</dt>
-                  <dd>{workspace.storage_badge}</dd>
+                  <dd>{t("shell.encryptedLocalNote")}</dd>
                 </div>
                 <div>
                   <dt>ElevenLabs</dt>
@@ -650,7 +643,13 @@ export default function CommunicationsPage() {
               </dl>
             ) : null}
             {workspace ? <p className="privacy-note">{workspace.hitl_notice}</p> : null}
-            {workspace ? <p className="hint">{workspace.privacy_notice}</p> : null}
+            {workspace ? (
+              <p className="hint">
+                {locale === "en"
+                  ? "Your email accounts and optional voice keys stay encrypted on this device. JOBN never exposes secrets in plain text and does not include unlimited cloud voice in the license."
+                  : "Tus cuentas de correo y tus claves opcionales de ElevenLabs/Vonage permanecen cifradas en este equipo. JOBN nunca muestra secretos en texto plano y no incluye voz cloud ilimitada en la licencia."}
+              </p>
+            ) : null}
 
             <section className="panel" aria-labelledby="email-accounts-heading">
               <h2 id="email-accounts-heading">Cuentas de correo</h2>
@@ -783,7 +782,7 @@ export default function CommunicationsPage() {
                       </p>
                       <p>
                         Secreto: {account.password_masked || account.oauth_access_token_masked || "—"}{" "}
-                        · {account.storage_badge}
+                        · {t("shell.encryptedLocalNote")}
                       </p>
                     </div>
                     <div className="button-row">
@@ -850,7 +849,11 @@ export default function CommunicationsPage() {
             </section>
 
             <section className="panel" aria-labelledby="outbox-heading">
-              <h2 id="outbox-heading">Borradores HITL</h2>
+              <h2 id="outbox-heading">
+                {locale === "en"
+                  ? "Drafts pending your approval"
+                  : "Borradores pendientes de aprobación"}
+              </h2>
               <p>Crear, editar, cancelar o enviar solo después de una confirmación explícita.</p>
               <form noValidate onSubmit={(event) => void handleSaveDraft(event)}>
                 <div className="field">
@@ -966,14 +969,24 @@ export default function CommunicationsPage() {
             </section>
 
             <section className="panel" aria-labelledby="voice-heading">
-              <h2 id="voice-heading">Voz y comunicaciones (BYOK opcional)</h2>
+              <h2 id="voice-heading">
+                {locale === "en"
+                  ? "Optional voice and calls (bring your own keys)"
+                  : "Voz y comunicaciones opcionales (con tus propias claves)"}
+              </h2>
               <p>
                 ElevenLabs y Vonage no forman parte del uso básico. Sin claves, JOBN
-                prepara texto offline y no llama a APIs de pago.
+                prepara texto local y no llama a APIs de pago.
               </p>
-              {workspace ? <p className="hint">{workspace.byok_notice}</p> : null}
+              {workspace ? (
+                <p className="hint">
+                  {locale === "en"
+                    ? "ElevenLabs and Vonage are optional and use your own keys. Without keys, JOBN prepares local text offline."
+                    : "ElevenLabs y Vonage son opcionales y funcionan con tus propias claves. Sin claves, JOBN prepara texto local sin conexión."}
+                </p>
+              ) : null}
               <form onSubmit={(event) => void handleSaveEleven(event)}>
-                <h3>ElevenLabs BYOK</h3>
+                <h3>{locale === "en" ? "ElevenLabs (optional)" : "ElevenLabs (opcional)"}</h3>
                 <div className="field">
                   <label htmlFor="eleven-key">API key</label>
                   <input
@@ -1006,7 +1019,7 @@ export default function CommunicationsPage() {
                 </button>
               </form>
               <form onSubmit={(event) => void handleSaveVonage(event)}>
-                <h3>Vonage BYOK</h3>
+                <h3>{locale === "en" ? "Vonage (optional)" : "Vonage (opcional)"}</h3>
                 <div className="field">
                   <label htmlFor="vonage-key">API key</label>
                   <input
@@ -1047,7 +1060,7 @@ export default function CommunicationsPage() {
                       <strong>{provider.provider}</strong>
                       <p>
                         {statusLabel(provider.status)} · {provider.api_key_masked || "sin clave"} ·{" "}
-                        {provider.storage_badge}
+                        {t("shell.encryptedLocalNote")}
                       </p>
                     </div>
                   </li>
@@ -1085,7 +1098,9 @@ export default function CommunicationsPage() {
                       checked={voiceAuthorized}
                       onChange={(event) => setVoiceAuthorized(event.target.checked)}
                     />
-                    Autorizo una síntesis BYOK si ElevenLabs está configurado
+                    {locale === "en"
+                      ? "I authorize audio generation using my ElevenLabs key if configured"
+                      : "Autorizo generar audio con mi clave de ElevenLabs si está configurada"}
                   </label>
                 </div>
                 <button type="submit" disabled={busy}>
@@ -1100,7 +1115,11 @@ export default function CommunicationsPage() {
                         {statusLabel(session.session_kind)} · {statusLabel(session.fallback_mode)}
                       </strong>
                       <p>{session.transcript}</p>
-                      <p className="hint">{session.license_notice}</p>
+                      <p className="hint">
+                        {locale === "en"
+                          ? "Voice synthesis uses your own optional key. Your JOBN license does not include unlimited ElevenLabs or Vonage usage."
+                          : "La síntesis de voz usa tu propia clave opcional. La licencia de JOBN no incluye uso ilimitado de ElevenLabs ni Vonage."}
+                      </p>
                     </div>
                   </li>
                 ))}
@@ -1108,7 +1127,6 @@ export default function CommunicationsPage() {
             </section>
           </>
         ) : null}
-      </main>
-    </>
+    </div>
   );
 }

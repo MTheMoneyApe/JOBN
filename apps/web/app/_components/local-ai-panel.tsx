@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 
+import { useI18n, type TranslateFn } from "./app-preferences-provider";
 import { localFetch } from "../_lib/local-api";
 
 type RequiredModel = {
@@ -23,14 +24,11 @@ type LocalAiStatus = {
   loaded_models: LoadedModel[];
   hardware: { ram_total_gib: number; ram_available_gib: number };
   recommendation: { profile: string; models: string[]; reason: string };
-  guardrails: { sequential: boolean; keep_alive: number; auto_pull: boolean };
   deterministic_fallback_available: boolean;
   active_pull: PullStatus | null;
 };
 
 type InstallGuidance = {
-  auto_install: boolean;
-  auto_pull: boolean;
   official_url: string;
   listen_address: string;
   approved_models: string[];
@@ -55,10 +53,36 @@ type LocalAiPanelProps = {
 
 const TERMINAL_PULL_STATES = new Set(["succeeded", "failed", "cancelled"]);
 
-function roleLabel(role: string): string {
-  if (role === "generation") return "Generación";
-  if (role === "embedding") return "Embeddings";
-  return role;
+function humanRoleTitle(role: string, t: TranslateFn): string {
+  if (role === "generation") return t("localAi.roleWriting");
+  if (role === "embedding") return t("localAi.roleSemantic");
+  return t("localAi.roleOther");
+}
+
+function humanModelTitle(
+  modelName: string,
+  requiredModels: RequiredModel[] | undefined,
+  t: TranslateFn,
+): string {
+  const matched = requiredModels?.find((item) => item.name === modelName);
+  if (matched) return humanRoleTitle(matched.role, t);
+  if (modelName.toLowerCase().includes("embed")) return t("localAi.roleSemantic");
+  return t("localAi.roleWriting");
+}
+
+function pullStateLabel(state: PullStatus["state"], t: TranslateFn): string {
+  switch (state) {
+    case "queued":
+      return t("localAi.pullStateQueued");
+    case "pulling":
+      return t("localAi.pullStatePulling");
+    case "succeeded":
+      return t("localAi.pullStateSucceeded");
+    case "failed":
+      return t("localAi.pullStateFailed");
+    case "cancelled":
+      return t("localAi.pullStateCancelled");
+  }
 }
 
 function messageFrom(value: unknown, fallback: string): string {
@@ -72,6 +96,7 @@ function messageFrom(value: unknown, fallback: string): string {
 
 export function LocalAiPanel({ sessionToken }: LocalAiPanelProps) {
   const headingId = useId();
+  const { t } = useI18n();
   const [status, setStatus] = useState<LocalAiStatus | null>(null);
   const [guidance, setGuidance] = useState<InstallGuidance | null>(null);
   const [pull, setPull] = useState<PullStatus | null>(null);
@@ -92,11 +117,11 @@ export function LocalAiPanel({ sessionToken }: LocalAiPanelProps) {
         payload = null;
       }
       if (!response.ok) {
-        throw new Error(`${messageFrom(payload, "No se pudo completar la operación local.")} (HTTP ${response.status})`);
+        throw new Error(`${messageFrom(payload, t("dashboard.unexpectedError"))} (HTTP ${response.status})`);
       }
       return payload;
     },
-    [sessionToken],
+    [sessionToken, t],
   );
 
   const refresh = useCallback(async () => {
@@ -113,9 +138,9 @@ export function LocalAiPanel({ sessionToken }: LocalAiPanelProps) {
 
   useEffect(() => {
     void refresh().catch((reason: unknown) => {
-      setError(reason instanceof Error ? reason.message : "No se pudo leer el estado de la IA local.");
+      setError(reason instanceof Error ? reason.message : t("localAi.errorStatus"));
     });
-  }, [refresh]);
+  }, [refresh, t]);
 
   useEffect(() => {
     if (!pull || TERMINAL_PULL_STATES.has(pull.state)) {
@@ -134,7 +159,7 @@ export function LocalAiPanel({ sessionToken }: LocalAiPanelProps) {
             await refresh();
           }
         } catch (reason: unknown) {
-          setError(reason instanceof Error ? reason.message : "No se pudo consultar el progreso de descarga.");
+          setError(reason instanceof Error ? reason.message : t("localAi.errorPullProgress"));
         }
       })();
     }, 750);
@@ -144,7 +169,7 @@ export function LocalAiPanel({ sessionToken }: LocalAiPanelProps) {
         pollRef.current = null;
       }
     };
-  }, [pull, refresh, request]);
+  }, [pull, refresh, request, t]);
 
   async function downloadModel(model: string) {
     setError("");
@@ -165,7 +190,7 @@ export function LocalAiPanel({ sessionToken }: LocalAiPanelProps) {
         error: null,
       });
     } catch (reason: unknown) {
-      setError(reason instanceof Error ? reason.message : "No se pudo iniciar la descarga.");
+      setError(reason instanceof Error ? reason.message : t("localAi.errorStartPull"));
     } finally {
       setBusyModel(null);
     }
@@ -181,7 +206,7 @@ export function LocalAiPanel({ sessionToken }: LocalAiPanelProps) {
       setPull(cancelled);
       await refresh();
     } catch (reason: unknown) {
-      setError(reason instanceof Error ? reason.message : "No se pudo cancelar la descarga.");
+      setError(reason instanceof Error ? reason.message : t("localAi.errorCancelPull"));
     }
   }
 
@@ -189,88 +214,78 @@ export function LocalAiPanel({ sessionToken }: LocalAiPanelProps) {
 
   return (
     <section className="local-ai-panel" aria-labelledby={headingId}>
-      <h3 id={headingId}>IA local y Ollama</h3>
-      <p className="hint">
-        JOBN usa modelos locales de forma secuencial. Si Ollama no está disponible, el modo
-        determinista sigue funcionando.
-      </p>
+      <h3 id={headingId}>{t("localAi.title")}</h3>
+      <p className="hint">{t("localAi.intro")}</p>
       {error && (
         <p className="error-banner" role="alert">
           {error}
         </p>
       )}
-      {!status && !error && <progress aria-label="Consultando el runtime de IA local" />}
+      {!status && !error && <progress aria-label={t("localAi.loading")} />}
       {status && (
         <>
           <dl className="status-list">
             <div>
-              <dt>Ollama</dt>
+              <dt>{t("localAi.engineLabel")}</dt>
               <dd data-state={status.ollama.reachable ? "ok" : "warn"}>
                 {status.ollama.reachable
-                  ? `Disponible${status.ollama.version ? ` · ${status.ollama.version}` : ""}`
-                  : "No detectado"}
+                  ? t("localAi.engineDetected")
+                  : t("localAi.engineNotDetected")}
               </dd>
             </div>
             <div>
-              <dt>RAM</dt>
+              <dt>{t("localAi.memoryLabel")}</dt>
               <dd>
-                {status.hardware.ram_available_gib} GiB libres / {status.hardware.ram_total_gib} GiB
+                {t("localAi.memoryValue", {
+                  available: status.hardware.ram_available_gib,
+                  total: status.hardware.ram_total_gib,
+                })}
               </dd>
             </div>
             <div>
-              <dt>Perfil recomendado</dt>
+              <dt>{t("localAi.profileLabel")}</dt>
               <dd>
                 {status.recommendation.profile === "deterministic"
-                  ? "Modo determinista"
-                  : "Secuencial 8 GB"}
+                  ? t("localAi.profileSafe")
+                  : t("localAi.profileCompatible")}
               </dd>
             </div>
           </dl>
           <p className="hint">
             {status.recommendation.profile === "deterministic"
-              ? "La memoria disponible es justa para modelos locales. JOBN sigue con extracción, matching y documentos deterministas."
-              : "Perfil secuencial para 8 GB de RAM: qwen3:1.7b y nomic-embed-text:latest, un modelo local cada vez, keep_alive 0 y sin descargas automáticas."}
-          </p>
-          <p className="hint">
-            Guardarraíles: inferencia secuencial, keep_alive 0, sin descargas automáticas
-            (auto_pull: false).
+              ? t("localAi.explainSafe")
+              : t("localAi.explainCompatible")}
           </p>
           {status.deterministic_fallback_available && (
-            <p className="hint">
-              El fallback determinista permanece disponible aunque Ollama esté detenido o falle.
-            </p>
+            <p className="hint">{t("localAi.fallbackAlways")}</p>
           )}
           {!status.ollama.reachable && guidance && (
             <div className="local-ai-guidance">
-              <h4>Instalar Ollama en este equipo</h4>
+              <h4>{t("localAi.installHeading")}</h4>
               <p>
-                Descarga oficial:{" "}
+                {t("localAi.installDownloadLabel")}{" "}
                 <a href={guidance.official_url} rel="noreferrer">
                   {guidance.official_url}
                 </a>
               </p>
               <ol>
-                <li>Abre {guidance.official_url} e instala Ollama en este equipo.</li>
-                <li>Inicia Ollama y confirma que escucha solo en {guidance.listen_address}.</li>
-                <li>
-                  Vuelve a JOBN y pulsa Descargar en cada modelo aprobado. JOBN nunca descarga
-                  modelos automáticamente.
-                </li>
-                <li>Si omites Ollama, JOBN sigue funcionando con fallbacks deterministas locales.</li>
+                <li>{t("localAi.installStep1")}</li>
+                <li>{t("localAi.installStep2")}</li>
+                <li>{t("localAi.installStep3")}</li>
+                <li>{t("localAi.installStep4")}</li>
               </ol>
-              <p className="hint">
-                JOBN nunca ejecuta un instalador ni descarga modelos al arrancar o al consultar el
-                estado. Las descargas ocurren solo después de un clic explícito en Descargar.
-              </p>
+              <p className="hint">{t("localAi.installControlNote")}</p>
             </div>
           )}
           <ul className="local-ai-models">
             {status.required_models.map((model) => (
               <li key={model.name}>
                 <div>
-                  <strong>{model.name}</strong>
+                  <strong>{humanRoleTitle(model.role, t)}</strong>
                   <p>
-                    {roleLabel(model.role)} · {model.present ? "Instalado" : "No instalado"}
+                    {model.present
+                      ? t("localAi.modelInstalled")
+                      : t("localAi.modelNotInstalled")}
                   </p>
                 </div>
                 {!model.present && (
@@ -279,7 +294,9 @@ export function LocalAiPanel({ sessionToken }: LocalAiPanelProps) {
                     onClick={() => void downloadModel(model.name)}
                     disabled={!status.ollama.reachable || pullActive || busyModel !== null}
                   >
-                    {busyModel === model.name ? "Iniciando…" : "Descargar"}
+                    {busyModel === model.name
+                      ? t("localAi.startingButton")
+                      : t("localAi.downloadButton")}
                   </button>
                 )}
               </li>
@@ -287,21 +304,31 @@ export function LocalAiPanel({ sessionToken }: LocalAiPanelProps) {
           </ul>
           {status.loaded_models.length > 0 && (
             <p className="hint">
-              En RAM ahora: {status.loaded_models.map((item) => item.name).join(", ")}
+              {t("localAi.activeInMemory", {
+                models: status.loaded_models
+                  .map((item) => humanModelTitle(item.name, status.required_models, t))
+                  .join(", "),
+              })}
             </p>
           )}
           {pull && (
             <div className="local-ai-pull" aria-live="polite">
               <p>
-                Descarga de {pull.model}: {pull.status_text} ({pull.state})
+                {t("localAi.pullHeading", {
+                  model: humanModelTitle(pull.model, status.required_models, t),
+                  state: pullStateLabel(pull.state, t),
+                })}
               </p>
               <progress
                 max={100}
                 value={pull.percent ?? 0}
-                aria-label={`Progreso de descarga de ${pull.model}`}
+                aria-label={t("localAi.pullHeading", {
+                  model: humanModelTitle(pull.model, status.required_models, t),
+                  state: pullStateLabel(pull.state, t),
+                })}
               />
               <p className="hint">
-                {pull.percent !== null ? `${pull.percent}%` : "Preparando…"}
+                {pull.percent !== null ? `${pull.percent}%` : t("localAi.pullPreparing")}
                 {pull.total_bytes > 0
                   ? ` · ${pull.completed_bytes} / ${pull.total_bytes} bytes`
                   : ""}
@@ -309,7 +336,7 @@ export function LocalAiPanel({ sessionToken }: LocalAiPanelProps) {
               {pull.error && <p className="hint">{pull.error}</p>}
               {pullActive && (
                 <button type="button" onClick={() => void cancelPull()}>
-                  Cancelar descarga
+                  {t("localAi.pullCancel")}
                 </button>
               )}
             </div>

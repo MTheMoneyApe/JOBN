@@ -133,7 +133,11 @@ test("licensing page never uses dangerouslySetInnerHTML", () => {
   );
   assert.equal(licensingPage.includes("dangerouslySetInnerHTML"), false);
   assert.equal(licensingPage.includes("Free Local"), true);
-  assert.equal(licensingPage.includes("BYOK"), true);
+  assert.equal(licensingPage.includes("BYOK"), false);
+  assert.equal(
+    licensingPage.includes("tus propias claves") && licensingPage.includes("own keys"),
+    true,
+  );
 });
 
 test("settings page never uses dangerouslySetInnerHTML", () => {
