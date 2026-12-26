@@ -611,10 +611,13 @@ export default function JobsPage() {
   const enabledDirectSources = directSources.filter((source) => source.enabled);
   const externalSearchConfigured = sources.some((source) => source.source_type === "firecrawl");
   const hasActiveFilters = Boolean(searchQuery || categoryFilter !== "all" || remoteOnly);
-  const showEmptyStarter = !busy && total === 0 && !hasActiveFilters;
+  const showSyncingState = (starterBusy || busy) && total === 0;
+  const showEmptyStarter = !showSyncingState && total === 0 && !hasActiveFilters;
+  const hasUnmatchedJobs = Boolean(
+    activeProfileId && jobs.length > 0 && jobs.some((job) => typeof job.match_score !== "number"),
+  );
 
   const curatedTraditionalCount = curatedSources.filter((s) => s.category === "traditional").length;
-  const curatedFreelanceCount = curatedSources.filter((s) => s.category === "freelance").length;
   const curatedWeb3Count = curatedSources.filter((s) => s.category === "web3").length;
 
   return (
@@ -737,7 +740,19 @@ export default function JobsPage() {
             </div>
           </section>
 
-          {showEmptyStarter ? (
+          {showSyncingState ? (
+            <section
+              className="discover-empty-card"
+              role="status"
+              aria-live="polite"
+              aria-busy="true"
+              aria-labelledby="discover-syncing-title"
+            >
+              <h2 id="discover-syncing-title">{t("discover.syncingTitle")}</h2>
+              <p>{t("discover.syncingBody")}</p>
+              <progress aria-label={t("discover.syncingTitle")} />
+            </section>
+          ) : showEmptyStarter ? (
             <section className="discover-empty-card" aria-labelledby="discover-empty-title">
               <h2 id="discover-empty-title">{t("discover.emptyTitle")}</h2>
               <p>{t("discover.emptyBody")}</p>
@@ -746,7 +761,6 @@ export default function JobsPage() {
                   {t("discover.emptyPackMeta", {
                     total: curatedSources.length,
                     traditional: curatedTraditionalCount,
-                    freelance: curatedFreelanceCount,
                     web3: curatedWeb3Count,
                   })}
                 </p>
@@ -766,6 +780,25 @@ export default function JobsPage() {
           ) : (
             <section aria-labelledby="results-title">
               <h2 id="results-title">{t("discover.resultsHeading", { count: total })}</h2>
+
+              {hasUnmatchedJobs && (
+                <div className="panel" role="region" aria-labelledby="discover-match-prompt-title">
+                  <h3 id="discover-match-prompt-title">{t("discover.matchPromptTitle")}</h3>
+                  <p className="hint">{t("discover.matchPromptBody")}</p>
+                  <div className="actions">
+                    <button
+                      type="button"
+                      className="primary"
+                      onClick={() => void calculateMatches()}
+                      disabled={busy}
+                    >
+                      {matchingBusy
+                        ? t("discover.calculatingMatches")
+                        : t("discover.matchPromptCta")}
+                    </button>
+                  </div>
+                </div>
+              )}
 
               {jobs.length === 0 ? (
                 <div className="empty">

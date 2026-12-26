@@ -420,10 +420,17 @@ const ES_MESSAGES = {
     "Activa nuestro paquete inicial de empresas públicas en Web2, remoto/freelance y Web3. No necesitas configurar ninguna URL técnica ni compartir tu CV.",
   "discover.emptyCta": "Cargar oportunidades recomendadas (Web2 y Web3)",
   "discover.emptyLoadingCta": "Cargando oportunidades…",
+  "discover.syncingTitle": "Sincronizando oportunidades públicas…",
+  "discover.syncingBody":
+    "Consultando tableros públicos verificados. Esto puede tardar unos segundos y tus datos privados nunca salen de este equipo.",
   "discover.emptyPackMeta":
-    "Incluye {total} fuentes públicas verificadas: {traditional} tradicionales, {freelance} freelance/remoto y {web3} Web3.",
+    "Incluye {total} fuentes públicas verificadas: {traditional} tradicionales (incl. remoto) y {web3} Web3.",
   "discover.emptyPrivacyNote":
     "JOBN consulta solo tableros públicos de empleo y guarda los resultados cifrados en este equipo. Nunca envía tu perfil ni tu currículum.",
+  "discover.matchPromptTitle": "Ordena las ofertas por afinidad con tu perfil",
+  "discover.matchPromptBody":
+    "Hay oportunidades sin puntuación de afinidad. Calcúlala localmente para ver primero las que mejor encajan contigo.",
+  "discover.matchPromptCta": "Calcular compatibilidad con mi perfil",
   "discover.filteredEmptyTitle": "No hay oportunidades para esta búsqueda.",
   "discover.filteredEmptyBody":
     "Prueba con otras palabras clave, cambia de categoría o limpia los filtros activos.",
@@ -535,6 +542,10 @@ const ES_MESSAGES = {
   "docs.modeAiReadyPill": "IA local lista",
   "docs.modeAiSafePill": "Modo seguro activo",
   "docs.generateCta": "Generar {type}",
+  "docs.generatingCta": "Generando borrador…",
+  "docs.generatingHint": "Preparando el documento en tu equipo con tu evidencia confirmada…",
+  "docs.generatingHintAi":
+    "Generando con IA local. En equipos con poca RAM libre puede tardar 1–2 minutos; si vence el tiempo de espera, JOBN usará el modo determinista seguro.",
   "docs.supersedeCta": "Generar nueva versión",
   "docs.statusHeading": "Modo y trazabilidad",
   "docs.privacyLabel": "Privacidad local:",
@@ -566,6 +577,13 @@ const ES_MESSAGES = {
   "docs.outcomeAssisted": "Asistencia local aplicada y validada contra tu evidencia confirmada.",
   "docs.outcomeFallback":
     "Se usó el modo determinista porque la asistencia local no estaba disponible o no superó la validación de evidencia.",
+  "docs.outcomeFallbackWithReason": "Se usó el modo determinista seguro: {reason}",
+  "docs.fallbackReasonTimeout":
+    "la IA local superó el tiempo de espera (poca RAM libre o carga del equipo).",
+  "docs.fallbackReasonUnavailable": "el motor de IA local no estaba disponible en este momento.",
+  "docs.fallbackReasonValidation":
+    "la redacción sugerida por IA no superó la verificación de evidencia.",
+  "docs.fallbackReasonGeneric": "la asistencia local no pudo completar la redacción.",
   "docs.outcomeDeterministic": "Documento generado únicamente a partir de evidencia confirmada.",
   "docs.noticeGenerated": "Borrador generado ({type}). {outcome}",
   "docs.noticeStale":
@@ -628,6 +646,23 @@ const ES_MESSAGES = {
   "docs.diffsEmpty": "Este borrador no tiene cambios registrados.",
   "docs.diffBefore": "Antes:",
   "docs.diffAfter": "Después:",
+  "docs.diffSectionHeadline": "Titular profesional",
+  "docs.diffSectionSummary": "Resumen",
+  "docs.diffSectionSkills": "Habilidades",
+  "docs.diffSectionWorkExperience": "Experiencia {index}",
+  "docs.diffSectionEducation": "Formación {index}",
+  "docs.diffSectionCertification": "Certificación {index}",
+  "docs.diffSectionProject": "Proyecto {index}",
+  "docs.diffSectionCoverLetter": "Carta de presentación",
+  "docs.diffReasonHeadline": "Se conservó tu titular profesional verificado.",
+  "docs.diffReasonSummary": "Resumen adaptado destacando experiencia verificada.",
+  "docs.diffReasonSkills": "Se priorizaron tus habilidades verificadas relevantes para la oferta.",
+  "docs.diffReasonExperience": "Se conservó tu historial laboral verificado.",
+  "docs.diffReasonEducation": "Se conservó tu formación verificada.",
+  "docs.diffReasonCertification": "Se conservó tu certificación verificada.",
+  "docs.diffReasonProject": "Se conservó tu proyecto verificado.",
+  "docs.diffReasonCoverLetter":
+    "Carta de presentación generada únicamente con tu perfil verificado.",
   "docs.diffOpAdd": "Añadido desde fuente verificada",
   "docs.diffOpKeep": "Conservado",
   "docs.diffOpReorder": "Reordenado",
@@ -1458,10 +1493,17 @@ const EN_MESSAGES: Record<MessageKey, string> = {
     "Activate our curated starter pack of public Web2, remote/freelance, and Web3 job boards. No technical URLs required and zero CV data shared.",
   "discover.emptyCta": "Load curated opportunities (Web2 & Web3)",
   "discover.emptyLoadingCta": "Loading opportunities…",
+  "discover.syncingTitle": "Syncing public opportunities…",
+  "discover.syncingBody":
+    "Fetching verified public boards. This may take a few seconds and your private data never leaves this device.",
   "discover.emptyPackMeta":
-    "Includes {total} verified public boards: {traditional} traditional, {freelance} freelance/remote, and {web3} Web3.",
+    "Includes {total} verified public boards: {traditional} traditional (incl. remote) and {web3} Web3.",
   "discover.emptyPrivacyNote":
     "JOBN queries public job boards only and stores results encrypted on this device. Your profile and CV are never sent.",
+  "discover.matchPromptTitle": "Rank opportunities by match with your profile",
+  "discover.matchPromptBody":
+    "Some opportunities do not have a match score yet. Calculate compatibility locally to see your best fits first.",
+  "discover.matchPromptCta": "Calculate matches for my profile",
   "discover.filteredEmptyTitle": "No opportunities match your current search.",
   "discover.filteredEmptyBody":
     "Try different keywords, switch category, or clear active filters.",
@@ -1573,6 +1615,10 @@ const EN_MESSAGES: Record<MessageKey, string> = {
   "docs.modeAiReadyPill": "Local AI ready",
   "docs.modeAiSafePill": "Safe mode active",
   "docs.generateCta": "Generate {type}",
+  "docs.generatingCta": "Generating draft…",
+  "docs.generatingHint": "Preparing your document locally from confirmed evidence…",
+  "docs.generatingHintAi":
+    "Generating with local AI. On devices with low free RAM this can take 1–2 minutes; if it times out, JOBN falls back to safe deterministic mode.",
   "docs.supersedeCta": "Generate new version",
   "docs.statusHeading": "Mode and traceability",
   "docs.privacyLabel": "Local privacy:",
@@ -1604,6 +1650,13 @@ const EN_MESSAGES: Record<MessageKey, string> = {
   "docs.outcomeAssisted": "Local assistance applied and validated against your confirmed evidence.",
   "docs.outcomeFallback":
     "Deterministic mode was used because local assistance was unavailable or did not pass evidence verification.",
+  "docs.outcomeFallbackWithReason": "Safe deterministic mode was used: {reason}",
+  "docs.fallbackReasonTimeout":
+    "local AI timed out (low free RAM or high system load).",
+  "docs.fallbackReasonUnavailable": "the local AI engine was unavailable right now.",
+  "docs.fallbackReasonValidation":
+    "the AI wording did not pass evidence verification.",
+  "docs.fallbackReasonGeneric": "local assistance could not complete the draft.",
   "docs.outcomeDeterministic": "Document generated strictly from confirmed evidence.",
   "docs.noticeGenerated": "Draft generated ({type}). {outcome}",
   "docs.noticeStale":
@@ -1666,6 +1719,23 @@ const EN_MESSAGES: Record<MessageKey, string> = {
   "docs.diffsEmpty": "This draft has no recorded changes.",
   "docs.diffBefore": "Before:",
   "docs.diffAfter": "After:",
+  "docs.diffSectionHeadline": "Professional headline",
+  "docs.diffSectionSummary": "Summary",
+  "docs.diffSectionSkills": "Skills",
+  "docs.diffSectionWorkExperience": "Experience {index}",
+  "docs.diffSectionEducation": "Education {index}",
+  "docs.diffSectionCertification": "Certification {index}",
+  "docs.diffSectionProject": "Project {index}",
+  "docs.diffSectionCoverLetter": "Cover letter",
+  "docs.diffReasonHeadline": "Preserved your verified professional headline.",
+  "docs.diffReasonSummary": "Tailored summary highlighting verified experience.",
+  "docs.diffReasonSkills": "Prioritized your verified skills relevant to this role.",
+  "docs.diffReasonExperience": "Preserved your verified employment history.",
+  "docs.diffReasonEducation": "Preserved your verified education credentials.",
+  "docs.diffReasonCertification": "Preserved your verified certification.",
+  "docs.diffReasonProject": "Preserved your verified project.",
+  "docs.diffReasonCoverLetter":
+    "Cover letter generated strictly from your verified profile.",
   "docs.diffOpAdd": "Added from verified source",
   "docs.diffOpKeep": "Kept",
   "docs.diffOpReorder": "Reordered",

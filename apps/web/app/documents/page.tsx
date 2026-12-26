@@ -204,14 +204,86 @@ function diffOperationLabel(operation: string, t: TranslateFn): string {
   }
 }
 
+function fallbackReasonText(reasonCode: string | null | undefined, t: TranslateFn): string | null {
+  if (!reasonCode) return null;
+  const normalized = reasonCode.trim().toLowerCase();
+  if (!normalized) return null;
+  if (normalized === "timeout") return t("docs.fallbackReasonTimeout");
+  if (normalized === "model_unavailable" || normalized === "ollama_unavailable") {
+    return t("docs.fallbackReasonUnavailable");
+  }
+  if (
+    normalized === "validation_failed" ||
+    normalized === "missing_evidence" ||
+    normalized === "invalid_evidence_id" ||
+    normalized === "silent_omission"
+  ) {
+    return t("docs.fallbackReasonValidation");
+  }
+  return t("docs.fallbackReasonGeneric");
+}
+
 function formatGenerationBanner(outcome: GenerationOutcomeBanner, t: TranslateFn): string {
   if (outcome.assisted_status === "assisted_success") {
     return t("docs.outcomeAssisted");
   }
   if (outcome.assisted_status === "deterministic_fallback") {
-    return t("docs.outcomeFallback");
+    const reason = fallbackReasonText(outcome.fallback_reason, t);
+    return reason
+      ? t("docs.outcomeFallbackWithReason", { reason })
+      : t("docs.outcomeFallback");
   }
   return t("docs.outcomeDeterministic");
+}
+
+function formatDiffSection(section: string, t: TranslateFn): string {
+  const raw = section.trim();
+  const lower = raw.toLowerCase();
+  if (lower === "headline") return t("docs.diffSectionHeadline");
+  if (lower === "summary") return t("docs.diffSectionSummary");
+  if (lower === "skills") return t("docs.diffSectionSkills");
+  if (lower === "cover_letter") return t("docs.diffSectionCoverLetter");
+  const indexed = /^(work_experience|education|certification|certifications|project|projects):(\d+)$/i.exec(
+    raw,
+  );
+  if (indexed) {
+    const kind = indexed[1].toLowerCase();
+    const index = Number.parseInt(indexed[2], 10) + 1;
+    if (kind === "work_experience") return t("docs.diffSectionWorkExperience", { index });
+    if (kind === "education") return t("docs.diffSectionEducation", { index });
+    if (kind === "certification" || kind === "certifications") {
+      return t("docs.diffSectionCertification", { index });
+    }
+    return t("docs.diffSectionProject", { index });
+  }
+  return raw.replaceAll("_", " ");
+}
+
+function formatDiffReason(reason: string, t: TranslateFn): string {
+  const normalized = reason.trim().toLowerCase();
+  if (normalized === "preserved candidate headline") return t("docs.diffReasonHeadline");
+  if (normalized === "tailored summary highlighting verified experience") {
+    return t("docs.diffReasonSummary");
+  }
+  if (normalized === "prioritized verified matched skills relevant to job requirements") {
+    return t("docs.diffReasonSkills");
+  }
+  if (normalized === "preserved verified employment history and dates") {
+    return t("docs.diffReasonExperience");
+  }
+  if (normalized === "preserved verified education credentials") {
+    return t("docs.diffReasonEducation");
+  }
+  if (normalized === "preserved verified certification") {
+    return t("docs.diffReasonCertification");
+  }
+  if (normalized === "preserved verified project") {
+    return t("docs.diffReasonProject");
+  }
+  if (normalized === "generated tailored cover letter grounded in verified candidate profile") {
+    return t("docs.diffReasonCoverLetter");
+  }
+  return reason;
 }
 
 function extractSkillGaps(contentJson: Record<string, unknown>): string[] {
@@ -287,6 +359,7 @@ export default function DocumentsPage() {
   const [lastOutcome, setLastOutcome] = useState<GenerationOutcomeBanner | null>(null);
 
   const [busy, setBusy] = useState(true);
+  const [generating, setGenerating] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [evidenceNotice, setEvidenceNotice] = useState<EvidenceErrorNotice | null>(null);
@@ -323,6 +396,9 @@ export default function DocumentsPage() {
       request<DiffListResponse>(`/api/v1/documents/${documentId}/diff`, {}, session),
     ]);
     setSelectedDoc(detail);
+    if (detail.job_id) {
+      setSelectedJobId(detail.job_id);
+    }
     setSelectedDiffs(diffPayload.diffs);
     setStaleness(null);
     setEditing(false);
@@ -450,6 +526,7 @@ export default function DocumentsPage() {
   async function generateDraft(supersedesDocumentId?: string) {
     if (!selectedProfileId || !selectedJobId) return;
     setBusy(true);
+    setGenerating(true);
     setError("");
     setEvidenceNotice(null);
     setNotice("");
@@ -505,6 +582,7 @@ export default function DocumentsPage() {
         setError(message);
       }
     } finally {
+      setGenerating(false);
       setBusy(false);
     }
   }
@@ -948,8 +1026,11 @@ export default function DocumentsPage() {
                   className="primary"
                   type="submit"
                   disabled={busy || !selectedProfileId || !selectedJobId}
+                  aria-busy={generating}
                 >
-                  {t("docs.generateCta", { type: docTypeLabel(documentType, t) })}
+                  {generating
+                    ? t("docs.generatingCta")
+                    : t("docs.generateCta", { type: docTypeLabel(documentType, t) })}
                 </button>
                 {canSupersedeSelected && selectedDoc && (
                   <button
@@ -961,6 +1042,14 @@ export default function DocumentsPage() {
                   </button>
                 )}
               </div>
+              {generating && (
+                <div className="status-banner" role="status" aria-live="polite">
+                  <p className="hint">
+                    {useAi ? t("docs.generatingHintAi") : t("docs.generatingHint")}
+                  </p>
+                  <progress aria-label={t("docs.generatingCta")} />
+                </div>
+              )}
             </form>
 
             <section className="panel" aria-labelledby="doc-status-heading">
@@ -1224,10 +1313,10 @@ export default function DocumentsPage() {
                     {selectedDiffs.map((diff) => (
                       <article key={diff.id} className="fact">
                         <header>
-                          <strong>{diff.section}</strong>
+                          <strong>{formatDiffSection(diff.section, t)}</strong>
                           <span className="badge">{diffOperationLabel(diff.operation, t)}</span>
                         </header>
-                        <p className="meta">{diff.reason}</p>
+                        <p className="meta">{formatDiffReason(diff.reason, t)}</p>
                         {diff.before_text && (
                           <blockquote>
                             <strong>{t("docs.diffBefore")}</strong> {diff.before_text}
