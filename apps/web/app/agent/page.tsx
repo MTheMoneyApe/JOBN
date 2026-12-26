@@ -3,14 +3,14 @@
 import Link from "next/link";
 import { FormEvent, useEffect, useMemo, useState } from "react";
 
-import { useI18n } from "../_components/app-preferences-provider";
+import { useI18n, type TranslateFn } from "../_components/app-preferences-provider";
 import { LocalAiPanel } from "../_components/local-ai-panel";
 import {
   StorageUnlockPanel,
   type StorageSecurityStatus,
 } from "../_components/storage-unlock-panel";
-import { bootstrapLocalSession, localFetch } from "../_lib/local-api";
 import { formatDisplayName } from "../_lib/display-format";
+import { bootstrapLocalSession, localFetch } from "../_lib/local-api";
 import { fetchStorageStatus, unlockStorage } from "../_lib/storage-security";
 
 type Profile = { id: string; name: string };
@@ -58,14 +58,10 @@ type AgentStatus = {
   privacy_notice: string;
   human_boundary_notice: string;
 };
-
-const QUICK_ACTIONS = [
-  { label: "Seguimientos vencidos", prompt: "Prioriza candidaturas activas y seguimientos vencidos" },
-  { label: "Preparar entrevista", prompt: "Prepárame para las entrevistas próximas" },
-  { label: "Brechas de skills", prompt: "Cuáles son mis skill gaps frente a las ofertas guardadas" },
-  { label: "Preparación ATS", prompt: "Revisa mi preparación ATS del CV" },
-  { label: "Memoria de carrera", prompt: "Resume mi memoria de carrera" },
-] as const;
+type LocalAiOverview = {
+  ollama?: { reachable?: boolean };
+  required_models?: Array<{ present?: boolean }>;
+};
 
 const MEMORY_CATEGORIES: Memory["category"][] = [
   "goal",
@@ -76,7 +72,24 @@ const MEMORY_CATEGORIES: Memory["category"][] = [
   "other",
 ];
 
-function messageFrom(value: unknown): string {
+function memoryCategoryLabel(category: Memory["category"], t: TranslateFn): string {
+  switch (category) {
+    case "goal":
+      return t("agent.memoryCatGoal");
+    case "preference":
+      return t("agent.memoryCatPreference");
+    case "constraint":
+      return t("agent.memoryCatConstraint");
+    case "interview":
+      return t("agent.memoryCatInterview");
+    case "note":
+      return t("agent.memoryCatNote");
+    case "other":
+      return t("agent.memoryCatOther");
+  }
+}
+
+function messageFrom(value: unknown, fallback: string): string {
   if (typeof value === "object" && value) {
     const payload = value as {
       detail?: unknown;
@@ -89,7 +102,7 @@ function messageFrom(value: unknown): string {
       if (typeof nested.error?.message === "string") return nested.error.message;
     }
   }
-  return "La operación no pudo completarse.";
+  return fallback;
 }
 
 function isAssistedMode(mode?: string | null): boolean {
@@ -113,6 +126,7 @@ export default function AgentPage() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [memories, setMemories] = useState<Memory[]>([]);
   const [agentStatus, setAgentStatus] = useState<AgentStatus | null>(null);
+  const [localAiOverview, setLocalAiOverview] = useState<LocalAiOverview | null>(null);
   const [draft, setDraft] = useState("");
   const [useAi, setUseAi] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -130,6 +144,17 @@ export default function AgentPage() {
     [threads, threadId],
   );
 
+  const quickActions = useMemo(
+    () => [
+      { label: t("agent.quickFollowups"), prompt: t("agent.quickFollowupsPrompt") },
+      { label: t("agent.quickInterview"), prompt: t("agent.quickInterviewPrompt") },
+      { label: t("agent.quickGaps"), prompt: t("agent.quickGapsPrompt") },
+      { label: t("agent.quickAts"), prompt: t("agent.quickAtsPrompt") },
+      { label: t("agent.quickMemory"), prompt: t("agent.quickMemoryPrompt") },
+    ],
+    [t],
+  );
+
   async function request<T>(path: string, init: RequestInit = {}, session = token): Promise<T> {
     const headers = new Headers(init.headers);
     if (session) headers.set("X-JOBN-Session", session);
@@ -144,7 +169,9 @@ export default function AgentPage() {
       } catch {
         /* HTTP status remains explicit. */
       }
-      throw new Error(`${messageFrom(payload)} (HTTP ${response.status})`);
+      throw new Error(
+        `${messageFrom(payload, t("agent.errorOperation"))} (HTTP ${response.status})`,
+      );
     }
     if (response.status === 204) return undefined as T;
     return response.json() as Promise<T>;
@@ -197,7 +224,11 @@ export default function AgentPage() {
       try {
         const sessionToken = await bootstrapLocalSession();
         setToken(sessionToken);
-        const storageStatus = await refreshStatus(sessionToken);
+        const [storageStatus, aiStatus] = await Promise.all([
+          refreshStatus(sessionToken),
+          request<LocalAiOverview>("/api/v1/local-ai/status", {}, sessionToken).catch(() => null),
+        ]);
+        setLocalAiOverview(aiStatus);
         if (!storageStatus.unlocked) return;
         const loaded = await request<Profile[]>("/api/v1/profiles", {}, sessionToken);
         setProfiles(loaded);
@@ -224,7 +255,7 @@ export default function AgentPage() {
       setProfileId(first);
       if (first) await loadWorkspace(first, token);
     } catch (reason) {
-      setUnlockError(reason instanceof Error ? reason.message : "No se pudo desbloquear.");
+      setUnlockError(reason instanceof Error ? reason.message : t("agent.errorUnlock"));
     }
   }
 
@@ -236,7 +267,7 @@ export default function AgentPage() {
     try {
       await loadWorkspace(nextProfileId);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "No se pudo cargar el agente.");
+      setError(reason instanceof Error ? reason.message : t("agent.errorLoad"));
     } finally {
       setBusy(false);
     }
@@ -254,9 +285,9 @@ export default function AgentPage() {
       await loadWorkspace(profileId);
       setThreadId(created.id);
       setMessages([]);
-      setNotice("Conversación local creada.");
+      setNotice(t("agent.noticeThreadCreated"));
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "No se pudo crear el hilo.");
+      setError(reason instanceof Error ? reason.message : t("agent.errorCreateThread"));
     } finally {
       setBusy(false);
     }
@@ -274,7 +305,7 @@ export default function AgentPage() {
       const lastAssistant = [...nextMessages].reverse().find((item) => item.role === "assistant");
       setLastRuntimeAssisted(isAssistedMode(lastAssistant?.generation_mode));
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "No se pudieron cargar los mensajes.");
+      setError(reason instanceof Error ? reason.message : t("agent.errorLoadMessages"));
     } finally {
       setBusy(false);
     }
@@ -282,7 +313,7 @@ export default function AgentPage() {
 
   async function handleDeleteThread() {
     if (!threadId) return;
-    if (!window.confirm("¿Eliminar este hilo y sus mensajes cifrados?")) return;
+    if (!window.confirm(t("agent.confirmDeleteThread"))) return;
     setBusy(true);
     setError("");
     try {
@@ -292,9 +323,9 @@ export default function AgentPage() {
       });
       setThreadId("");
       await loadWorkspace(profileId);
-      setNotice("Hilo eliminado del almacenamiento local.");
+      setNotice(t("agent.noticeThreadDeleted"));
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "No se pudo eliminar el hilo.");
+      setError(reason instanceof Error ? reason.message : t("agent.errorDeleteThread"));
     } finally {
       setBusy(false);
     }
@@ -337,7 +368,7 @@ export default function AgentPage() {
       );
       setMessages(nextMessages);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "No se pudo enviar el mensaje.");
+      setError(reason instanceof Error ? reason.message : t("agent.errorSend"));
     } finally {
       setBusy(false);
     }
@@ -381,14 +412,14 @@ export default function AgentPage() {
       setMemoryValue("");
       await loadWorkspace(profileId);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "No se pudo guardar la memoria.");
+      setError(reason instanceof Error ? reason.message : t("agent.errorSaveMemory"));
     } finally {
       setBusy(false);
     }
   }
 
   async function handleDeleteMemory(memoryId: string) {
-    if (!window.confirm("¿Eliminar esta memoria cifrada?")) return;
+    if (!window.confirm(t("agent.confirmDeleteMemory"))) return;
     setBusy(true);
     setError("");
     try {
@@ -397,9 +428,9 @@ export default function AgentPage() {
         headers: { "X-JOBN-Confirm": "delete-career-agent-memory" },
       });
       await loadWorkspace(profileId);
-      setNotice("Memoria eliminada.");
+      setNotice(t("agent.noticeMemoryDeleted"));
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "No se pudo eliminar la memoria.");
+      setError(reason instanceof Error ? reason.message : t("agent.errorDeleteMemory"));
     } finally {
       setBusy(false);
     }
@@ -407,7 +438,7 @@ export default function AgentPage() {
 
   async function handleClearMemories() {
     if (!profileId) return;
-    if (!window.confirm("¿Borrar todas las memorias de carrera de este perfil?")) return;
+    if (!window.confirm(t("agent.confirmClearMemories"))) return;
     setBusy(true);
     setError("");
     try {
@@ -416,310 +447,382 @@ export default function AgentPage() {
         headers: { "X-JOBN-Confirm": "clear-career-agent-memories" },
       });
       await loadWorkspace(profileId);
-      setNotice("Memorias de carrera eliminadas.");
+      setNotice(t("agent.noticeMemoriesCleared"));
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "No se pudieron borrar las memorias.");
+      setError(reason instanceof Error ? reason.message : t("agent.errorClearMemories"));
     } finally {
       setBusy(false);
     }
   }
 
   const locked = Boolean(status && !status.unlocked);
+  const aiReachable = Boolean(agentStatus?.ollama_reachable || localAiOverview?.ollama?.reachable);
+  const aiModelReady = Boolean(
+    agentStatus?.ollama_model_available ||
+      (localAiOverview?.ollama?.reachable &&
+        localAiOverview.required_models?.some((item) => item.present)),
+  );
+  const aiStateLabel = aiModelReady
+    ? t("agent.cardAiReady")
+    : aiReachable
+      ? t("agent.cardAiStandby")
+      : t("agent.cardAiNotInstalled");
+  const aiStateDesc = aiModelReady
+    ? t("agent.cardAiReadyDesc")
+    : aiReachable
+      ? t("agent.cardAiStandbyDesc")
+      : t("agent.cardAiNotInstalledDesc");
 
   return (
     <div className="jobs-shell">
-        <header className="jobs-intro">
-          <p className="eyebrow">{t("agent.engineSectionKicker")}</p>
-          <h1 id="agent-heading" tabIndex={-1}>
-            Pregunta con evidencia local. Tú decides.
-          </h1>
-          <p className="lede">
-            El agente conversa solo con tus datos confirmados y cifrados en este equipo.
-            Funciona por defecto en modo seguro sin IA y nunca inventa habilidades ni envía
-            candidaturas.
+      <header className="jobs-intro">
+        <p className="eyebrow">{t("agent.engineSectionKicker")}</p>
+        <h1 id="agent-heading" tabIndex={-1}>
+          {t("agent.title")}
+        </h1>
+        <p className="lede">{t("agent.subtitle")}</p>
+      </header>
+
+      <section className="work-grid three" aria-label={t("agent.statusCardsAria")}>
+        <article className="work-card">
+          <div className="engine-status-head">
+            <h2>{t("agent.cardPrivacyTitle")}</h2>
+            <span className="badge confirmed">{t("agent.cardPrivacyBadge")}</span>
+          </div>
+          <p className="work-card-sub">{t("agent.cardPrivacyDesc")}</p>
+        </article>
+
+        <article className="work-card">
+          <div className="engine-status-head">
+            <h2>{t("agent.cardDeterministicTitle")}</h2>
+            <span className="badge confirmed">{t("agent.cardDeterministicBadge")}</span>
+          </div>
+          <p className="work-card-sub">{t("agent.cardDeterministicDesc")}</p>
+        </article>
+
+        <article className="work-card">
+          <div className="engine-status-head">
+            <h2>{t("agent.cardAiTitle")}</h2>
+            <span className={aiModelReady ? "badge confirmed" : "badge"}>{aiStateLabel}</span>
+          </div>
+          <p className="work-card-sub">{aiStateDesc}</p>
+        </article>
+      </section>
+
+      <section className="safe-mode-card" aria-labelledby="safe-mode-heading">
+        <h2 id="safe-mode-heading">{t("agent.safeModeTitle")}</h2>
+        <p>{t("agent.safeModeSubtitle")}</p>
+        <ul className="safe-mode-list" role="list">
+          <li>
+            <span className="safe-mode-check" aria-hidden="true">
+              ✓
+            </span>
+            <span>{t("agent.safeModeItem1")}</span>
+          </li>
+          <li>
+            <span className="safe-mode-check" aria-hidden="true">
+              ✓
+            </span>
+            <span>{t("agent.safeModeItem2")}</span>
+          </li>
+          <li>
+            <span className="safe-mode-check" aria-hidden="true">
+              ✓
+            </span>
+            <span>{t("agent.safeModeItem3")}</span>
+          </li>
+          <li>
+            <span className="safe-mode-check" aria-hidden="true">
+              ✓
+            </span>
+            <span>{t("agent.safeModeItem4")}</span>
+          </li>
+        </ul>
+      </section>
+
+      {locked ? (
+        <StorageUnlockPanel
+          status={status}
+          busy={busy}
+          error={unlockError}
+          onUnlock={handleUnlock}
+        />
+      ) : null}
+
+      {error ? (
+        <p className="error-banner" role="alert">
+          {error}
+        </p>
+      ) : null}
+      {notice ? (
+        <p className="announcer" role="status">
+          {notice}
+        </p>
+      ) : null}
+
+      {!locked ? (
+        <>
+          <div className="field">
+            <label htmlFor="agent-profile">{t("agent.profileLabel")}</label>
+            <select
+              id="agent-profile"
+              value={profileId}
+              onChange={(event) => void handleProfileChange(event.target.value)}
+            >
+              <option value="">{t("agent.profilePlaceholder")}</option>
+              {profiles.map((profile) => (
+                <option key={profile.id} value={profile.id}>
+                  {formatDisplayName(profile.name)}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <p className="privacy-note">{t("agent.privacyNotice")}</p>
+          <p className="agent-runtime">
+            <span className="badge confirmed">
+              {lastRuntimeAssisted ? t("agent.runtimeAi") : t("agent.runtimeSafe")}
+            </span>
+            {aiModelReady ? (
+              <span className="hint">{t("agent.statusReadyHint")}</span>
+            ) : (
+              <span className="hint">{t("agent.statusSafeHint")}</span>
+            )}
           </p>
-        </header>
 
-        {locked ? (
-          <StorageUnlockPanel
-            status={status}
-            busy={busy}
-            error={unlockError}
-            onUnlock={handleUnlock}
-          />
-        ) : null}
-
-        {error ? (
-          <p className="error-banner" role="alert">
-            {error}
-          </p>
-        ) : null}
-        {notice ? (
-          <p className="announcer" role="status">
-            {notice}
-          </p>
-        ) : null}
-
-        {!locked ? (
-          <>
-            <div className="field">
-              <label htmlFor="agent-profile">Perfil local</label>
-              <select
-                id="agent-profile"
-                value={profileId}
-                onChange={(event) => void handleProfileChange(event.target.value)}
-              >
-                <option value="">Selecciona un perfil</option>
-                {profiles.map((profile) => (
-                  <option key={profile.id} value={profile.id}>
-                    {formatDisplayName(profile.name)}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <p className="privacy-note">{t("agent.privacyNotice")}</p>
-            <p className="agent-runtime">
-              <span className="badge confirmed">
-                {lastRuntimeAssisted ? t("agent.runtimeAi") : t("agent.runtimeSafe")}
-              </span>
-              {agentStatus?.ollama_model_available ? (
-                <span className="hint">{t("agent.statusReadyHint")}</span>
-              ) : (
-                <span className="hint">{t("agent.statusSafeHint")}</span>
-              )}
-            </p>
-
-            <div className="agent-layout">
-              <section className="agent-panel" aria-labelledby="threads-heading">
-                <h2 id="threads-heading">Hilos</h2>
-                <div className="button-row">
-                  <button type="button" onClick={() => void handleCreateThread()} disabled={busy || !profileId}>
-                    Nuevo hilo
-                  </button>
-                  <button
-                    type="button"
-                    className="danger-subtle"
-                    onClick={() => void handleDeleteThread()}
-                    disabled={busy || !threadId}
-                  >
-                    Eliminar hilo
-                  </button>
-                </div>
-                {threads.length === 0 ? (
-                  <p className="empty">No hay conversaciones todavía.</p>
-                ) : (
-                  <ul className="agent-thread-list">
-                    {threads.map((thread) => (
-                      <li key={thread.id}>
-                        <button
-                          type="button"
-                          aria-current={thread.id === threadId}
-                          onClick={() => void handleSelectThread(thread.id)}
-                        >
-                          {thread.title}
-                          <span className="meta"> · {thread.message_count} mensajes</span>
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </section>
-
-              <section className="agent-panel" aria-labelledby="chat-heading">
-                <h2 id="chat-heading">{selectedThread?.title ?? "Conversación"}</h2>
-                <p className="hint">{t("agent.humanBoundary")}</p>
-                <div className="agent-chips" aria-label="Acciones rápidas">
-                  {QUICK_ACTIONS.map((action) => (
-                    <button
-                      key={action.label}
-                      type="button"
-                      className="agent-chip"
-                      disabled={busy || !profileId}
-                      onClick={() => void sendPrompt(action.prompt)}
-                    >
-                      {action.label}
-                    </button>
-                  ))}
-                </div>
-                {messages.length === 0 ? (
-                  <p className="empty">Envía una pregunta o usa una acción rápida.</p>
-                ) : (
-                  <ol className="agent-messages">
-                    {messages.map((message) => (
-                      <li
-                        key={message.id}
-                        className="agent-message"
-                        data-role={message.role}
-                      >
-                        <strong>{message.role === "user" ? "Tú" : "JOBN"}</strong>
-                        {message.generation_mode ? (
-                          <span className="badge">
-                            {isAssistedMode(message.generation_mode)
-                              ? t("agent.runtimeAi")
-                              : t("agent.runtimeSafe")}
-                          </span>
-                        ) : null}
-                        <p>{message.content}</p>
-                        {message.grounded_sources.length > 0 ? (
-                          <div className="agent-sources" aria-label="Fuentes locales citadas">
-                            {message.grounded_sources.map((source) => {
-                              const href = sourceHref(source);
-                              const label = `${source.kind}: ${source.label}`;
-                              return href ? (
-                                <Link key={source.source_id} href={href}>
-                                  {label}
-                                </Link>
-                              ) : (
-                                <span key={source.source_id}>{label}</span>
-                              );
-                            })}
-                          </div>
-                        ) : null}
-                      </li>
-                    ))}
-                  </ol>
-                )}
-                <form onSubmit={(event) => void handleSend(event)}>
-                  <div className="field">
-                    <label htmlFor="agent-draft">Mensaje</label>
-                    <textarea
-                      id="agent-draft"
-                      value={draft}
-                      onChange={(event) => setDraft(event.target.value)}
-                      rows={4}
-                      maxLength={4000}
-                      required
-                    />
-                  </div>
-                  <label className="checks">
-                    <input
-                      type="checkbox"
-                      checked={useAi}
-                      onChange={(event) => setUseAi(event.target.checked)}
-                    />
-                    {t("agent.useLocalAiLabel")}
-                  </label>
-                  <button className="primary" type="submit" disabled={busy || !profileId}>
-                    Enviar
-                  </button>
-                </form>
-              </section>
-
-              <section className="agent-panel" aria-labelledby="memory-heading">
-                <h2 id="memory-heading">Memoria de carrera cifrada</h2>
-                <p className="hint">{t("agent.memoryPrivacyHint")}</p>
-                <form onSubmit={(event) => void handleSaveMemory(event)}>
-                  <div className="field">
-                    <label htmlFor="memory-category">Categoría</label>
-                    <select
-                      id="memory-category"
-                      value={memoryCategory}
-                      onChange={(event) =>
-                        setMemoryCategory(event.target.value as Memory["category"])
-                      }
-                    >
-                      {MEMORY_CATEGORIES.map((category) => (
-                        <option key={category} value={category}>
-                          {category}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div className="field">
-                    <label htmlFor="memory-key">Clave</label>
-                    <input
-                      id="memory-key"
-                      value={memoryKey}
-                      onChange={(event) => setMemoryKey(event.target.value)}
-                      maxLength={120}
-                      required
-                    />
-                  </div>
-                  <div className="field">
-                    <label htmlFor="memory-value">Valor</label>
-                    <textarea
-                      id="memory-value"
-                      value={memoryValue}
-                      onChange={(event) => setMemoryValue(event.target.value)}
-                      rows={3}
-                      maxLength={4000}
-                      required
-                    />
-                  </div>
-                  <div className="button-row">
-                    <button className="primary" type="submit" disabled={busy || !profileId}>
-                      {editingMemoryId ? "Guardar cambios" : "Añadir memoria"}
-                    </button>
-                    {editingMemoryId ? (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setEditingMemoryId("");
-                          setMemoryKey("");
-                          setMemoryValue("");
-                        }}
-                      >
-                        Cancelar edición
-                      </button>
-                    ) : null}
-                  </div>
-                </form>
-                {memories.length === 0 ? (
-                  <p className="empty">No hay memorias guardadas.</p>
-                ) : (
-                  <ul className="agent-memory-list">
-                    {memories.map((memory) => (
-                      <li key={memory.id} className="agent-memory-item">
-                        <strong>
-                          {memory.category}: {memory.key}
-                        </strong>
-                        <p>{memory.value}</p>
-                        <p className="meta">Fuente: {memory.source}</p>
-                        <div className="button-row">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setEditingMemoryId(memory.id);
-                              setMemoryCategory(memory.category);
-                              setMemoryKey(memory.key);
-                              setMemoryValue(memory.value);
-                            }}
-                          >
-                            Editar
-                          </button>
-                          <button
-                            type="button"
-                            className="danger-subtle"
-                            onClick={() => void handleDeleteMemory(memory.id)}
-                          >
-                            Eliminar
-                          </button>
-                        </div>
-                      </li>
-                    ))}
-                  </ul>
-                )}
+          <div className="agent-layout">
+            <section className="agent-panel" aria-labelledby="threads-heading">
+              <h2 id="threads-heading">{t("agent.threadsHeading")}</h2>
+              <div className="button-row">
                 <button
                   type="button"
-                  className="danger"
-                  onClick={() => void handleClearMemories()}
-                  disabled={busy || memories.length === 0}
+                  onClick={() => void handleCreateThread()}
+                  disabled={busy || !profileId}
                 >
-                  Borrar todas las memorias
+                  {t("agent.newThread")}
                 </button>
-              </section>
-            </div>
-          </>
-        ) : null}
+                <button
+                  type="button"
+                  className="danger-subtle"
+                  onClick={() => void handleDeleteThread()}
+                  disabled={busy || !threadId}
+                >
+                  {t("agent.deleteThread")}
+                </button>
+              </div>
+              {threads.length === 0 ? (
+                <p className="empty">{t("agent.threadsEmpty")}</p>
+              ) : (
+                <ul className="agent-thread-list">
+                  {threads.map((thread) => (
+                    <li key={thread.id}>
+                      <button
+                        type="button"
+                        aria-current={thread.id === threadId}
+                        onClick={() => void handleSelectThread(thread.id)}
+                      >
+                        {thread.title}
+                        <span className="meta">
+                          {" "}
+                          · {t("agent.threadMessages", { count: thread.message_count })}
+                        </span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
 
-        {token ? (
-          <section className="panel" aria-labelledby="local-ai-engine-heading">
-            <h2 id="local-ai-engine-heading">{t("localAi.title")}</h2>
-            <p>{t("agent.engineSectionIntro")}</p>
-            <LocalAiPanel sessionToken={token} />
-          </section>
-        ) : null}
+            <section className="agent-panel" aria-labelledby="chat-heading">
+              <h2 id="chat-heading">{selectedThread?.title ?? t("agent.chatFallbackTitle")}</h2>
+              <p className="hint">{t("agent.humanBoundary")}</p>
+              <div className="agent-chips" aria-label={t("agent.quickActionsAria")}>
+                {quickActions.map((action) => (
+                  <button
+                    key={action.label}
+                    type="button"
+                    className="agent-chip"
+                    disabled={busy || !profileId}
+                    onClick={() => void sendPrompt(action.prompt)}
+                  >
+                    {action.label}
+                  </button>
+                ))}
+              </div>
+              {messages.length === 0 ? (
+                <p className="empty">{t("agent.messagesEmpty")}</p>
+              ) : (
+                <ol className="agent-messages">
+                  {messages.map((message) => (
+                    <li key={message.id} className="agent-message" data-role={message.role}>
+                      <strong>{message.role === "user" ? t("agent.roleUser") : "JOBN"}</strong>
+                      {message.generation_mode ? (
+                        <span className="badge">
+                          {isAssistedMode(message.generation_mode)
+                            ? t("agent.runtimeAi")
+                            : t("agent.runtimeSafe")}
+                        </span>
+                      ) : null}
+                      <p>{message.content}</p>
+                      {message.grounded_sources.length > 0 ? (
+                        <div className="agent-sources" aria-label={t("agent.sourcesAria")}>
+                          {message.grounded_sources.map((source) => {
+                            const href = sourceHref(source);
+                            const label = `${source.kind}: ${source.label}`;
+                            return href ? (
+                              <Link key={source.source_id} href={href}>
+                                {label}
+                              </Link>
+                            ) : (
+                              <span key={source.source_id}>{label}</span>
+                            );
+                          })}
+                        </div>
+                      ) : null}
+                    </li>
+                  ))}
+                </ol>
+              )}
+              <form onSubmit={(event) => void handleSend(event)}>
+                <div className="field">
+                  <label htmlFor="agent-draft">{t("agent.messageLabel")}</label>
+                  <textarea
+                    id="agent-draft"
+                    value={draft}
+                    onChange={(event) => setDraft(event.target.value)}
+                    rows={4}
+                    maxLength={4000}
+                    required
+                  />
+                </div>
+                <label className="checks">
+                  <input
+                    type="checkbox"
+                    checked={useAi}
+                    onChange={(event) => setUseAi(event.target.checked)}
+                  />
+                  {t("agent.useLocalAiLabel")}
+                </label>
+                <button className="primary" type="submit" disabled={busy || !profileId}>
+                  {t("agent.sendCta")}
+                </button>
+              </form>
+            </section>
+
+            <section className="agent-panel" aria-labelledby="memory-heading">
+              <h2 id="memory-heading">{t("agent.memoryHeading")}</h2>
+              <p className="hint">{t("agent.memoryPrivacyHint")}</p>
+              <form onSubmit={(event) => void handleSaveMemory(event)}>
+                <div className="field">
+                  <label htmlFor="memory-category">{t("agent.memoryCategory")}</label>
+                  <select
+                    id="memory-category"
+                    value={memoryCategory}
+                    onChange={(event) =>
+                      setMemoryCategory(event.target.value as Memory["category"])
+                    }
+                  >
+                    {MEMORY_CATEGORIES.map((category) => (
+                      <option key={category} value={category}>
+                        {memoryCategoryLabel(category, t)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="field">
+                  <label htmlFor="memory-key">{t("agent.memoryKey")}</label>
+                  <input
+                    id="memory-key"
+                    value={memoryKey}
+                    onChange={(event) => setMemoryKey(event.target.value)}
+                    maxLength={120}
+                    required
+                  />
+                </div>
+                <div className="field">
+                  <label htmlFor="memory-value">{t("agent.memoryValue")}</label>
+                  <textarea
+                    id="memory-value"
+                    value={memoryValue}
+                    onChange={(event) => setMemoryValue(event.target.value)}
+                    rows={3}
+                    maxLength={4000}
+                    required
+                  />
+                </div>
+                <div className="button-row">
+                  <button className="primary" type="submit" disabled={busy || !profileId}>
+                    {editingMemoryId ? t("agent.memorySaveEdit") : t("agent.memoryAdd")}
+                  </button>
+                  {editingMemoryId ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingMemoryId("");
+                        setMemoryKey("");
+                        setMemoryValue("");
+                      }}
+                    >
+                      {t("agent.memoryCancelEdit")}
+                    </button>
+                  ) : null}
+                </div>
+              </form>
+              {memories.length === 0 ? (
+                <p className="empty">{t("agent.memoryEmpty")}</p>
+              ) : (
+                <ul className="agent-memory-list">
+                  {memories.map((memory) => (
+                    <li key={memory.id} className="agent-memory-item">
+                      <strong>
+                        {memoryCategoryLabel(memory.category, t)}: {memory.key}
+                      </strong>
+                      <p>{memory.value}</p>
+                      <p className="meta">{t("agent.memorySource", { source: memory.source })}</p>
+                      <div className="button-row">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingMemoryId(memory.id);
+                            setMemoryCategory(memory.category);
+                            setMemoryKey(memory.key);
+                            setMemoryValue(memory.value);
+                          }}
+                        >
+                          {t("agent.memoryEdit")}
+                        </button>
+                        <button
+                          type="button"
+                          className="danger-subtle"
+                          onClick={() => void handleDeleteMemory(memory.id)}
+                        >
+                          {t("agent.memoryDelete")}
+                        </button>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <button
+                type="button"
+                className="danger"
+                onClick={() => void handleClearMemories()}
+                disabled={busy || memories.length === 0}
+              >
+                {t("agent.memoryClearAll")}
+              </button>
+            </section>
+          </div>
+        </>
+      ) : null}
+
+      {token ? (
+        <section className="panel" aria-labelledby="local-ai-engine-heading">
+          <h2 id="local-ai-engine-heading">{t("localAi.title")}</h2>
+          <p>{t("agent.engineSectionIntro")}</p>
+          <LocalAiPanel sessionToken={token} />
+        </section>
+      ) : null}
     </div>
   );
 }

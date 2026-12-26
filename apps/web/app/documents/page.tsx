@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { FormEvent, useEffect, useState } from "react";
 
-import { useI18n } from "../_components/app-preferences-provider";
+import { useI18n, type TranslateFn } from "../_components/app-preferences-provider";
 import {
   StorageUnlockPanel,
   type StorageSecurityStatus,
@@ -14,6 +14,16 @@ import { fetchStorageStatus, unlockStorage } from "../_lib/storage-security";
 
 type Profile = { id: string; name: string };
 type Job = { id: string; title: string; company: string; status?: string };
+type StoredResume = {
+  id: string;
+  file_name: string;
+  extracted_text?: string | null;
+  created_at?: string;
+};
+type LocalAiLightStatus = {
+  ollama?: { reachable?: boolean };
+  required_models?: Array<{ present?: boolean; role?: string }>;
+};
 
 type DocumentType = "resume" | "cover_letter";
 type DocumentState = "draft" | "reviewed" | "approved" | "stale" | "superseded";
@@ -102,11 +112,16 @@ type GenerationOutcomeBanner = {
   warnings?: string[];
 };
 
-function messageFrom(value: unknown): string {
+type EvidenceErrorNotice = {
+  kind: "inflation" | "evidence";
+  detail: string;
+};
+
+function messageFrom(value: unknown, fallback: string): string {
   if (typeof value === "object" && value) {
     const payload = value as {
       detail?: unknown;
-      error?: { message?: unknown };
+      error?: { message?: unknown; code?: unknown };
     };
     if (typeof payload.error?.message === "string") return payload.error.message;
     if (typeof payload.detail === "string") return payload.detail;
@@ -115,11 +130,27 @@ function messageFrom(value: unknown): string {
       if (typeof nested.error?.message === "string") return nested.error.message;
     }
   }
-  return "La operación no pudo completarse.";
+  return fallback;
 }
 
-function docTypeLabel(docType: DocumentType): string {
-  return docType === "resume" ? "CV ATS" : "Carta de presentación";
+function classifyEvidenceError(message: string): EvidenceErrorNotice | null {
+  const normalized = message.toUpperCase();
+  if (normalized.includes("EXPERIENCE_INFLATION")) {
+    return { kind: "inflation", detail: message };
+  }
+  if (
+    normalized.includes("HTTP 422") ||
+    normalized.includes("EVIDENCE") ||
+    normalized.includes("EVIDENCIA") ||
+    normalized.includes("UNVERIFIED")
+  ) {
+    return { kind: "evidence", detail: message };
+  }
+  return null;
+}
+
+function docTypeLabel(docType: DocumentType, t: TranslateFn): string {
+  return docType === "resume" ? t("docs.typeResume") : t("docs.typeCoverLetter");
 }
 
 function stateBadgeClass(state: DocumentState): string {
@@ -128,59 +159,59 @@ function stateBadgeClass(state: DocumentState): string {
   return "badge";
 }
 
-function documentStateLabel(state: DocumentState): string {
+function documentStateLabel(state: DocumentState, t: TranslateFn): string {
   switch (state) {
     case "draft":
-      return "Borrador";
+      return t("docs.stateDraft");
     case "reviewed":
-      return "Revisado";
+      return t("docs.stateReviewed");
     case "approved":
-      return "Aprobado";
+      return t("docs.stateApproved");
     case "stale":
-      return "Necesita actualización";
+      return t("docs.stateStale");
     case "superseded":
-      return "Sustituido por una versión nueva";
+      return t("docs.stateSuperseded");
   }
 }
 
-function generationModeLabel(mode: GenerationMode): string {
+function generationModeLabel(mode: GenerationMode, t: TranslateFn): string {
   switch (mode) {
     case "assisted":
-      return "Asistencia local";
+      return t("docs.modeBadgeAssisted");
     case "deterministic":
-      return "Basado en evidencia";
+      return t("docs.modeBadgeDeterministic");
     case "manual":
-      return "Editado manualmente";
+      return t("docs.modeBadgeManual");
   }
 }
 
-function diffOperationLabel(operation: string): string {
+function diffOperationLabel(operation: string, t: TranslateFn): string {
   switch (operation) {
     case "ADD_FROM_VERIFIED_SOURCE":
-      return "Añadido desde fuente verificada";
+      return t("docs.diffOpAdd");
     case "KEEP":
-      return "Conservado";
+      return t("docs.diffOpKeep");
     case "REORDER":
-      return "Reordenado";
+      return t("docs.diffOpReorder");
     case "REPHRASE":
-      return "Reformulado";
+      return t("docs.diffOpRephrase");
     case "SHORTEN":
-      return "Resumido";
+      return t("docs.diffOpShorten");
     case "OMIT":
-      return "Omitido";
+      return t("docs.diffOpOmit");
     default:
       return operation.replaceAll("_", " ");
   }
 }
 
-function formatGenerationBanner(outcome: GenerationOutcomeBanner): string {
+function formatGenerationBanner(outcome: GenerationOutcomeBanner, t: TranslateFn): string {
   if (outcome.assisted_status === "assisted_success") {
-    return "Asistencia local aplicada y validada contra tu evidencia confirmada.";
+    return t("docs.outcomeAssisted");
   }
   if (outcome.assisted_status === "deterministic_fallback") {
-    return "Se usó el modo seguro basado en evidencia porque la asistencia local no estaba disponible o no superó la validación.";
+    return t("docs.outcomeFallback");
   }
-  return "Documento generado únicamente a partir de evidencia confirmada.";
+  return t("docs.outcomeDeterministic");
 }
 
 function extractSkillGaps(contentJson: Record<string, unknown>): string[] {
@@ -197,11 +228,49 @@ function extractFilenameFromHeader(disposition: string | null, fallback: string)
   return /^[a-z0-9][a-z0-9-]*\.(txt|docx|pdf)$/.test(candidate) ? candidate : fallback;
 }
 
+function buildOriginalReference(
+  resumes: StoredResume[],
+  diffs: DocumentDiff[],
+  docType: DocumentType,
+  t: TranslateFn,
+): { subtitle: string; text: string | null } {
+  const latestWithText = resumes.find(
+    (item) => typeof item.extracted_text === "string" && item.extracted_text.trim().length > 0,
+  );
+  if (docType === "resume" && latestWithText?.extracted_text) {
+    return {
+      subtitle: t("docs.compareOriginalFile", { file: latestWithText.file_name }),
+      text: latestWithText.extracted_text.trim(),
+    };
+  }
+  const beforeBlocks = diffs
+    .filter((diff) => typeof diff.before_text === "string" && diff.before_text.trim().length > 0)
+    .map((diff) => `${diff.section.toUpperCase()}\n${diff.before_text?.trim()}`);
+  if (beforeBlocks.length > 0) {
+    return {
+      subtitle: t("docs.compareOriginalFromDiffs"),
+      text: beforeBlocks.join("\n\n"),
+    };
+  }
+  if (latestWithText?.extracted_text) {
+    return {
+      subtitle: t("docs.compareOriginalFile", { file: latestWithText.file_name }),
+      text: latestWithText.extracted_text.trim(),
+    };
+  }
+  return {
+    subtitle: t("docs.compareOriginalFromDiffs"),
+    text: null,
+  };
+}
+
 export default function DocumentsPage() {
-  const { locale } = useI18n();
+  const { t } = useI18n();
   const [token, setToken] = useState("");
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [jobs, setJobs] = useState<Job[]>([]);
+  const [resumes, setResumes] = useState<StoredResume[]>([]);
+  const [localAiReady, setLocalAiReady] = useState(false);
   const [selectedProfileId, setSelectedProfileId] = useState("");
   const [selectedJobId, setSelectedJobId] = useState("");
   const [contextMatchId, setContextMatchId] = useState<string | null>(null);
@@ -220,6 +289,7 @@ export default function DocumentsPage() {
   const [busy, setBusy] = useState(true);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
+  const [evidenceNotice, setEvidenceNotice] = useState<EvidenceErrorNotice | null>(null);
   const [storageStatus, setStorageStatus] = useState<StorageSecurityStatus | null>(null);
   const [unlockError, setUnlockError] = useState("");
   const [editing, setEditing] = useState(false);
@@ -242,7 +312,7 @@ export default function DocumentsPage() {
       } catch {
         /* HTTP status remains explicit. */
       }
-      throw new Error(`${messageFrom(payload)} (HTTP ${response.status})`);
+      throw new Error(`${messageFrom(payload, t("docs.operationFailed"))} (HTTP ${response.status})`);
     }
     return response.json() as Promise<T>;
   }
@@ -268,12 +338,14 @@ export default function DocumentsPage() {
     session = token,
     focusDocumentId?: string,
   ): Promise<DocumentRecord[]> {
-    const loaded = await request<DocumentRecord[]>(
-      `/api/v1/profiles/${profileId}/documents`,
-      {},
-      session,
-    );
+    const [loaded, loadedResumes] = await Promise.all([
+      request<DocumentRecord[]>(`/api/v1/profiles/${profileId}/documents`, {}, session),
+      request<StoredResume[]>(`/api/v1/profiles/${profileId}/resumes`, {}, session).catch(
+        () => [] as StoredResume[],
+      ),
+    ]);
     setDocuments(loaded);
+    setResumes(loadedResumes);
     const targetId = focusDocumentId ?? loaded[0]?.id;
     if (targetId) {
       await inspectDocument(targetId, session);
@@ -299,12 +371,20 @@ export default function DocumentsPage() {
         setStorageStatus(nextStatus);
         if (!nextStatus.unlocked) return;
 
-        const [loadedProfiles, loadedJobs] = await Promise.all([
+        const [loadedProfiles, loadedJobs, aiStatus] = await Promise.all([
           request<Profile[]>("/api/v1/profiles", {}, sessionToken),
           request<Job[]>("/api/v1/jobs", {}, sessionToken),
+          request<LocalAiLightStatus>("/api/v1/local-ai/status", {}, sessionToken).catch(
+            () => null,
+          ),
         ]);
         setProfiles(loadedProfiles);
         setJobs(loadedJobs);
+        const generationModelReady = Boolean(
+          aiStatus?.ollama?.reachable &&
+            aiStatus.required_models?.some((item) => item.role === "generation" && item.present),
+        );
+        setLocalAiReady(generationModelReady);
 
         const matchedQueryProfile = queryProfileId
           ? (loadedProfiles.find((item) => item.id === queryProfileId) ?? null)
@@ -334,7 +414,7 @@ export default function DocumentsPage() {
           await loadProfileDocuments(initialProfile.id, sessionToken);
         }
       } catch (reason) {
-        setError(reason instanceof Error ? reason.message : "Servicio local no disponible.");
+        setError(reason instanceof Error ? reason.message : t("docs.serviceUnavailable"));
       } finally {
         setBusy(false);
       }
@@ -347,9 +427,11 @@ export default function DocumentsPage() {
     setSelectedProfileId(profileId);
     setLastOutcome(null);
     setError("");
+    setEvidenceNotice(null);
     setNotice("");
     if (!profileId) {
       setDocuments([]);
+      setResumes([]);
       setSelectedDoc(null);
       setSelectedDiffs([]);
       setStaleness(null);
@@ -359,7 +441,7 @@ export default function DocumentsPage() {
     try {
       await loadProfileDocuments(profileId);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "No se pudieron cargar los documentos.");
+      setError(reason instanceof Error ? reason.message : t("docs.loadError"));
     } finally {
       setBusy(false);
     }
@@ -369,6 +451,7 @@ export default function DocumentsPage() {
     if (!selectedProfileId || !selectedJobId) return;
     setBusy(true);
     setError("");
+    setEvidenceNotice(null);
     setNotice("");
     try {
       const payload: {
@@ -408,10 +491,19 @@ export default function DocumentsPage() {
       setLastOutcome(outcome);
       await loadProfileDocuments(selectedProfileId, token, created.document.id);
       setNotice(
-        `Borrador generado (${docTypeLabel(created.document.document_type)}). ${formatGenerationBanner(outcome)}`,
+        t("docs.noticeGenerated", {
+          type: docTypeLabel(created.document.document_type, t),
+          outcome: formatGenerationBanner(outcome, t),
+        }),
       );
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "No se pudo generar el borrador.");
+      const message = reason instanceof Error ? reason.message : t("docs.generateError");
+      const classified = classifyEvidenceError(message);
+      if (classified) {
+        setEvidenceNotice(classified);
+      } else {
+        setError(message);
+      }
     } finally {
       setBusy(false);
     }
@@ -425,11 +517,12 @@ export default function DocumentsPage() {
   async function handleSelectDocument(documentId: string) {
     setBusy(true);
     setError("");
+    setEvidenceNotice(null);
     setNotice("");
     try {
       await inspectDocument(documentId);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "No se pudo cargar el documento.");
+      setError(reason instanceof Error ? reason.message : t("docs.selectError"));
     } finally {
       setBusy(false);
     }
@@ -447,13 +540,9 @@ export default function DocumentsPage() {
       );
       await loadProfileDocuments(selectedProfileId, token, selectedDoc.id);
       setStaleness(result);
-      setNotice(
-        result.is_stale
-          ? "El documento necesita actualización porque cambió tu perfil o el empleo. Genera una nueva versión."
-          : "Comprobación completada: el documento sigue vigente respecto a tu perfil y al empleo.",
-      );
+      setNotice(result.is_stale ? t("docs.noticeStale") : t("docs.noticeCurrent"));
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "No se pudo comprobar la vigencia.");
+      setError(reason instanceof Error ? reason.message : t("docs.stalenessError"));
     } finally {
       setBusy(false);
     }
@@ -463,6 +552,7 @@ export default function DocumentsPage() {
     if (!selectedDoc) return;
     setBusy(true);
     setError("");
+    setEvidenceNotice(null);
     setNotice("");
     try {
       const approved = await request<DocumentRecord>(
@@ -470,12 +560,16 @@ export default function DocumentsPage() {
         { method: "POST" },
       );
       await loadProfileDocuments(selectedProfileId, token, approved.id);
-      setNotice(
-        "Redacción del documento aprobada explícitamente. Ya puedes descargar TXT, DOCX o PDF. Esto no envía ninguna candidatura.",
-      );
+      setNotice(t("docs.noticeApproved"));
     } catch (reason) {
       await loadProfileDocuments(selectedProfileId, token, selectedDoc.id).catch(() => undefined);
-      setError(reason instanceof Error ? reason.message : "No se pudo aprobar el documento.");
+      const message = reason instanceof Error ? reason.message : t("docs.approveError");
+      const classified = classifyEvidenceError(message);
+      if (classified) {
+        setEvidenceNotice(classified);
+      } else {
+        setError(message);
+      }
     } finally {
       setBusy(false);
     }
@@ -485,9 +579,9 @@ export default function DocumentsPage() {
     if (!selectedDoc) return;
     try {
       await navigator.clipboard.writeText(selectedDoc.plain_text);
-      setNotice("Texto del documento copiado al portapapeles.");
+      setNotice(t("docs.noticeCopied"));
     } catch {
-      setError("No se pudo copiar automáticamente. Selecciona el texto y cópialo manualmente.");
+      setError(t("docs.copyFallbackError"));
     }
   }
 
@@ -495,6 +589,7 @@ export default function DocumentsPage() {
     if (!selectedDoc) return;
     setBusy(true);
     setError("");
+    setEvidenceNotice(null);
     setNotice("");
     try {
       const payload: { title: string; plain_text?: string; content_json?: Record<string, unknown> } = {
@@ -517,13 +612,15 @@ export default function DocumentsPage() {
       });
       await loadProfileDocuments(selectedProfileId, token, saved.document.id);
       setEditFindings(saved.validation_findings);
-      setNotice(
-        saved.is_valid
-          ? "Cambios guardados. La aprobación anterior se anuló; revisa y vuelve a aprobar antes de exportar."
-          : "Cambios guardados con hallazgos de evidencia. Corrige el texto y vuelve a validar antes de aprobar.",
-      );
+      setNotice(saved.is_valid ? t("docs.noticeEditValid") : t("docs.noticeEditFindings"));
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "No se pudo guardar la edición.");
+      const message = reason instanceof Error ? reason.message : t("docs.editError");
+      const classified = classifyEvidenceError(message);
+      if (classified) {
+        setEvidenceNotice(classified);
+      } else {
+        setError(message);
+      }
     } finally {
       setBusy(false);
     }
@@ -531,11 +628,7 @@ export default function DocumentsPage() {
 
   async function handleDeleteDocument() {
     if (!selectedDoc) return;
-    if (
-      !window.confirm(
-        "¿Eliminar definitivamente este documento ATS? El perfil maestro no se modificará. Las candidaturas vinculadas perderán esta referencia.",
-      )
-    ) {
+    if (!window.confirm(t("docs.confirmDelete"))) {
       return;
     }
     setBusy(true);
@@ -556,12 +649,12 @@ export default function DocumentsPage() {
         } catch {
           /* HTTP status remains explicit. */
         }
-        throw new Error(`${messageFrom(payload)} (HTTP ${response.status})`);
+        throw new Error(`${messageFrom(payload, t("docs.deleteError"))} (HTTP ${response.status})`);
       }
       await loadProfileDocuments(selectedProfileId, token);
-      setNotice("Documento eliminado. El perfil maestro permanece intacto.");
+      setNotice(t("docs.noticeDeleted"));
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "No se pudo eliminar el documento.");
+      setError(reason instanceof Error ? reason.message : t("docs.deleteError"));
     } finally {
       setBusy(false);
     }
@@ -586,7 +679,9 @@ export default function DocumentsPage() {
         } catch {
           /* HTTP status remains explicit. */
         }
-        throw new Error(`${messageFrom(payload)} (HTTP ${response.status})`);
+        throw new Error(
+          `${messageFrom(payload, t("docs.exportError", { format: format.toUpperCase() }))} (HTTP ${response.status})`,
+        );
       }
 
       const blob = await response.blob();
@@ -604,9 +699,15 @@ export default function DocumentsPage() {
       URL.revokeObjectURL(url);
 
       await loadProfileDocuments(selectedProfileId, token, selectedDoc.id);
-      setNotice(`Exportación ${format.toUpperCase()} descargada localmente (${filename}).`);
+      setNotice(
+        t("docs.noticeExported", { format: format.toUpperCase(), file: filename }),
+      );
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : `No se pudo descargar el ${format.toUpperCase()}.`);
+      setError(
+        reason instanceof Error
+          ? reason.message
+          : t("docs.exportError", { format: format.toUpperCase() }),
+      );
     } finally {
       setBusy(false);
     }
@@ -635,6 +736,10 @@ export default function DocumentsPage() {
   const selectedSkillGaps = selectedDoc ? extractSkillGaps(selectedDoc.content_json) : [];
   const activeOutcome =
     selectedDoc && lastOutcome?.document_id === selectedDoc.id ? lastOutcome : null;
+  const originalReference = selectedDoc
+    ? buildOriginalReference(resumes, selectedDiffs, selectedDoc.document_type, t)
+    : null;
+
   const prepareApplicationHref = (() => {
     if (
       !selectedDoc ||
@@ -664,8 +769,6 @@ export default function DocumentsPage() {
       query.set("resume_document_id", selectedDoc.id);
       return `/applications?${query.toString()}`;
     }
-    // Cover letter must never be passed as resume_document_id; only attach a compatible approved
-    // resume when unequivocally identified for the same profile and job.
     const compatibleApprovedResumes = documents.filter(
       (doc) =>
         doc.document_type === "resume" &&
@@ -684,466 +787,509 @@ export default function DocumentsPage() {
 
   return (
     <div className="jobs-shell">
-        <header className="jobs-intro">
-          <p className="eyebrow">Documentos ATS con evidencia</p>
-          <h1 id="documents-heading" tabIndex={-1}>
-            CV y carta sin invenciones.
-          </h1>
-          <p className="lede">
-            Genera borradores locales trazables desde tu perfil confirmado y revísalos antes de
-            aprobar su redacción. Puedes editar el texto en esta pantalla; cada cambio vuelve a
-            validar la evidencia. La aprobación habilita únicamente la descarga local en TXT, DOCX
-            o PDF compatible con ATS y nunca envía candidaturas.
+      <header className="jobs-intro">
+        <p className="eyebrow">{t("docs.kicker")}</p>
+        <h1 id="documents-heading" tabIndex={-1}>
+          {t("docs.title")}
+        </h1>
+        <p className="lede">{t("docs.subtitle")}</p>
+      </header>
+
+      <div className="announcer" role="status" aria-live="polite">
+        {notice}
+      </div>
+
+      {evidenceNotice && (
+        <section className="evidence-notice-card" role="alert" aria-labelledby="evidence-notice-title">
+          <h3 id="evidence-notice-title">{t("docs.evidenceNoticeTitle")}</h3>
+          <p>
+            {evidenceNotice.kind === "inflation"
+              ? t("docs.evidenceNoticeInflation")
+              : t("docs.evidenceNoticeGeneric")}
           </p>
-        </header>
-
-        <div className="announcer" role="status" aria-live="polite">
-          {notice}
-        </div>
-        {error && (
-          <div className="error-banner" role="alert">
-            <strong>Operación detenida.</strong> {error}
+          <div className="button-row">
+            <Link className="button-link primary" href="/profile">
+              {t("docs.evidenceNoticeAction")}
+            </Link>
           </div>
-        )}
-        {busy && <progress className="busy-progress" aria-label="Procesando documento local" />}
-        {storageStatus && !storageStatus.unlocked ? (
-          <StorageUnlockPanel
-            status={storageStatus}
-            busy={busy}
-            error={unlockError}
-            onUnlock={async (passphrase) => {
-              setBusy(true);
-              setUnlockError("");
-              try {
-                await unlockStorage(token, passphrase);
-                window.location.reload();
-              } catch (reason) {
-                setUnlockError(
-                  reason instanceof Error ? reason.message : "No se pudo desbloquear.",
-                );
-                setBusy(false);
-              }
-            }}
-          />
-        ) : (
+        </section>
+      )}
+
+      {error && (
+        <div className="error-banner" role="alert">
+          <strong>{t("docs.errorStopped")}</strong> {error}
+        </div>
+      )}
+
+      {busy && <progress className="busy-progress" aria-label={t("docs.busyLabel")} />}
+
+      {storageStatus && !storageStatus.unlocked ? (
+        <StorageUnlockPanel
+          status={storageStatus}
+          busy={busy}
+          error={unlockError}
+          onUnlock={async (passphrase) => {
+            setBusy(true);
+            setUnlockError("");
+            try {
+              await unlockStorage(token, passphrase);
+              window.location.reload();
+            } catch (reason) {
+              setUnlockError(
+                reason instanceof Error ? reason.message : t("docs.unlockError"),
+              );
+              setBusy(false);
+            }
+          }}
+        />
+      ) : (
         <>
-        <section className="jobs-tools" aria-labelledby="generate-doc-heading">
-          <form onSubmit={handleSubmit}>
-            <h2 id="generate-doc-heading">Generar borrador</h2>
-            <p className="hint">
-              {locale === "en"
-                ? "Pending or rejected facts are never used. If local AI is inactive, JOBN uses safe mode based strictly on your confirmed profile."
-                : "Los hechos pendientes o rechazados nunca se usan. Si la IA local no está activa, JOBN usa el modo seguro basado únicamente en tu perfil confirmado."}
-            </p>
+          <section className="jobs-tools" aria-labelledby="generate-doc-heading">
+            <form onSubmit={handleSubmit}>
+              <h2 id="generate-doc-heading">{t("docs.generateHeading")}</h2>
+              <p className="hint">{t("docs.generateHint")}</p>
 
-            <div className="field">
-              <label htmlFor="doc-profile-select">Perfil profesional</label>
-              <select
-                id="doc-profile-select"
-                value={selectedProfileId}
-                onChange={(event) => void handleProfileChange(event.target.value)}
-                disabled={busy || profiles.length === 0}
-              >
-                {profiles.length === 0 ? (
-                  <option value="">No hay perfiles creados</option>
-                ) : (
-                  profiles.map((item) => (
-                    <option key={item.id} value={item.id}>
-                      {formatDisplayName(item.name)}
-                    </option>
-                  ))
-                )}
-              </select>
-            </div>
-
-            <div className="field">
-              <label htmlFor="doc-job-select">Empleo objetivo</label>
-              <select
-                id="doc-job-select"
-                value={selectedJobId}
-                onChange={(event) => setSelectedJobId(event.target.value)}
-                disabled={busy || jobs.length === 0}
-              >
-                {jobs.length === 0 ? (
-                  <option value="">No hay empleos guardados</option>
-                ) : (
-                  jobs.map((job) => (
-                    <option key={job.id} value={job.id}>
-                      {formatDisplayRole(job.title)} — {job.company}
-                    </option>
-                  ))
-                )}
-              </select>
-              {contextMatchId &&
-                contextProfileId === selectedProfileId &&
-                contextJobId === selectedJobId && (
-                <span className="hint">
-                  {locale === "en"
-                    ? "Automatically linked to the match selected in Matches."
-                    : "Asociado automáticamente a la coincidencia seleccionada en Coincidencias."}
-                </span>
-              )}
-            </div>
-
-            <div className="field">
-              <label htmlFor="doc-type-select">Tipo de documento</label>
-              <select
-                id="doc-type-select"
-                value={documentType}
-                onChange={(event) => setDocumentType(event.target.value as DocumentType)}
-                disabled={busy}
-              >
-                <option value="resume">CV ATS</option>
-                <option value="cover_letter">Carta de presentación</option>
-              </select>
-            </div>
-
-            <fieldset>
-              <legend>Asistencia local opcional</legend>
-              <div className="checks">
-                <label htmlFor="doc-use-ai">
-                  <input
-                    id="doc-use-ai"
-                    type="checkbox"
-                    checked={useAi}
-                    onChange={(event) => setUseAi(event.target.checked)}
-                    disabled={busy}
-                  />
-                  {locale === "en"
-                    ? "Use local AI to refine wording (optional)"
-                    : "Usar IA local para mejorar la redacción (opcional)"}
-                </label>
+              <div className="field">
+                <label htmlFor="doc-profile-select">{t("docs.profileLabel")}</label>
+                <select
+                  id="doc-profile-select"
+                  value={selectedProfileId}
+                  onChange={(event) => void handleProfileChange(event.target.value)}
+                  disabled={busy || profiles.length === 0}
+                >
+                  {profiles.length === 0 ? (
+                    <option value="">{t("docs.noProfiles")}</option>
+                  ) : (
+                    profiles.map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {formatDisplayName(item.name)}
+                      </option>
+                    ))
+                  )}
+                </select>
               </div>
-              <p className="hint">
-                {locale === "en"
-                  ? "If local AI is unavailable or a draft does not pass strict evidence verification, JOBN automatically uses safe mode based strictly on confirmed evidence."
-                  : "Si la IA local no está disponible, o si la propuesta no supera la validación estricta de evidencia, JOBN volverá automáticamente al modo seguro basado únicamente en evidencia confirmada."}
-              </p>
-            </fieldset>
 
-            <div className="button-row">
-              <button
-                className="primary"
-                type="submit"
-                disabled={busy || !selectedProfileId || !selectedJobId}
-              >
-                Generar {docTypeLabel(documentType)}
-              </button>
-              {canSupersedeSelected && selectedDoc && (
-                <button
-                  type="button"
-                  onClick={() => void generateDraft(selectedDoc.id)}
+              <div className="field">
+                <label htmlFor="doc-job-select">{t("docs.jobLabel")}</label>
+                <select
+                  id="doc-job-select"
+                  value={selectedJobId}
+                  onChange={(event) => setSelectedJobId(event.target.value)}
+                  disabled={busy || jobs.length === 0}
+                >
+                  {jobs.length === 0 ? (
+                    <option value="">{t("docs.noJobs")}</option>
+                  ) : (
+                    jobs.map((job) => (
+                      <option key={job.id} value={job.id}>
+                        {formatDisplayRole(job.title)} — {job.company}
+                      </option>
+                    ))
+                  )}
+                </select>
+                {contextMatchId &&
+                  contextProfileId === selectedProfileId &&
+                  contextJobId === selectedJobId && (
+                    <span className="hint">{t("docs.linkedMatchHint")}</span>
+                  )}
+              </div>
+
+              <div className="field">
+                <label htmlFor="doc-type-select">{t("docs.typeLabel")}</label>
+                <select
+                  id="doc-type-select"
+                  value={documentType}
+                  onChange={(event) => setDocumentType(event.target.value as DocumentType)}
                   disabled={busy}
                 >
-                  Generar nueva versión (sustituir actual)
-                </button>
-              )}
-            </div>
-          </form>
-
-          <section className="panel" aria-labelledby="doc-status-heading">
-            <h2 id="doc-status-heading">Modo y trazabilidad</h2>
-            <p className="privacy-note">
-              <strong>Privacidad local:</strong>{" "}
-              {locale === "en"
-                ? "All your documents remain encrypted on this device and are only exported after your approval."
-                : "Todos tus documentos permanecen cifrados en este equipo y solo se descargan tras tu aprobación explícita."}
-            </p>
-            {activeOutcome && (
-              <p className="external-warning" role="status">
-                <strong>{formatGenerationBanner(activeOutcome)}</strong>
-              </p>
-            )}
-            {activeOutcome?.warnings && activeOutcome.warnings.length > 0 && (
-              <div className="external-warning" role="status">
-                <strong>Aviso de evidencia:</strong>
-                <ul>
-                  {activeOutcome.warnings.map((warning) => (
-                    <li key={warning}>{warning}</li>
-                  ))}
-                </ul>
+                  <option value="resume">{t("docs.typeResume")}</option>
+                  <option value="cover_letter">{t("docs.typeCoverLetter")}</option>
+                </select>
               </div>
-            )}
-            {selectedDoc ? (
-              <dl className="status-list">
-                <div>
-                  <dt>Estado actual</dt>
-                  <dd>
-                    <span className={stateBadgeClass(selectedDoc.state)}>
-                      {documentStateLabel(selectedDoc.state)}
-                    </span>
-                  </dd>
-                </div>
-                <div>
-                  <dt>Modo de generación</dt>
-                  <dd>
-                    {activeOutcome
-                      ? generationModeLabel(selectedDoc.generation_mode)
-                      : generationModeLabel(selectedDoc.generation_mode)}
-                  </dd>
-                </div>
-                <div>
-                  <dt>Aprobación del documento</dt>
-                  <dd data-state={selectedDoc.is_document_approved ? "ok" : "warn"}>
-                    {selectedDoc.is_document_approved
-                      ? `Aprobado (${selectedDoc.approved_at ?? "vigente"})`
-                      : "Pendiente de aprobación humana"}
-                  </dd>
-                </div>
-                <div>
-                  <dt>Evidencia y cambios</dt>
-                  <dd>
-                    {selectedDoc.claims.length} afirmaciones · {selectedDiffs.length} cambios ·{" "}
-                    {selectedDoc.exports.length} exportaciones
-                  </dd>
-                </div>
-              </dl>
-            ) : (
-              <p className="empty">
-                Genera o selecciona un borrador para revisar su contenido, cambios, vigencia y
-                descarga.
-              </p>
-            )}
-            {staleness && (
-              <p className={staleness.is_stale ? "external-warning" : "privacy-note"}>
-                <strong>Comprobación de vigencia:</strong>{" "}
-                {staleness.is_stale
-                  ? `Obsoleto (perfil cambiado: ${staleness.profile_stale ? "sí" : "no"}, empleo cambiado: ${staleness.job_stale ? "sí" : "no"}).`
-                  : "Vigente respecto al perfil y al empleo actuales."}
-              </p>
-            )}
-          </section>
-        </section>
 
-        {selectedDoc && (
-          <section className="panel" aria-labelledby="doc-preview-heading">
-            <h2 id="doc-preview-heading">
-              Previsualización: {selectedDoc.title} ({docTypeLabel(selectedDoc.document_type)})
-            </h2>
-            <p>
-              Revisa el documento línea por línea. Puedes editar la redacción; guardar anula la
-              aprobación previa. Aprobar confirma únicamente el documento para habilitar la descarga
-              en TXT, DOCX o PDF; nunca autoriza envíos externos.
-            </p>
-
-            {selectedSkillGaps.length > 0 && (
-              <p className="external-warning">
-                <strong>Brechas de skills detectadas (no añadidas al documento):</strong>{" "}
-                {selectedSkillGaps.join(", ")}
-              </p>
-            )}
-
-            <div className="button-row">
-              <button type="button" onClick={() => void handleCheckStaleness()} disabled={busy}>
-                Comprobar vigencia
-              </button>
-              <button
-                className="primary"
-                type="button"
-                onClick={() => void handleApprove()}
-                disabled={busy || !canApprove}
-              >
-                Aprobar redacción del documento
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleCopyDocument()}
-                disabled={busy}
-              >
-                Copiar texto
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleExport("txt")}
-                disabled={busy || !canExport}
-              >
-                Descargar TXT
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleExport("docx")}
-                disabled={busy || !canExport}
-              >
-                Descargar DOCX (ATS)
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleExport("pdf")}
-                disabled={busy || !canExport}
-              >
-                Descargar PDF (ATS)
-              </button>
-              <button
-                type="button"
-                onClick={() => setEditing((value) => !value)}
-                disabled={busy || selectedDoc.state === "stale" || selectedDoc.state === "superseded"}
-              >
-                {editing ? "Cerrar editor" : "Editar documento"}
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleDeleteDocument()}
-                disabled={busy}
-              >
-                Eliminar documento
-              </button>
-              {prepareApplicationHref && (
-                <Link className="button-link" href={prepareApplicationHref}>
-                  Preparar candidatura
-                </Link>
-              )}
-            </div>
-            {!canExport && (
-              <p className="hint">
-                La descarga en TXT, DOCX y PDF está bloqueada hasta que el documento esté vigente y
-                aprobado explícitamente.
-              </p>
-            )}
-
-            {selectedFindings.length > 0 && (
-              <div className="external-warning" role="status">
-                <strong>
-                  {locale === "en"
-                    ? "Evidence verification warnings:"
-                    : "Avisos de verificación de evidencia:"}
-                </strong>
-                <ul>
-                  {selectedFindings.map((finding) => (
-                    <li key={finding}>{finding}</li>
-                  ))}
-                </ul>
-              </div>
-            )}
-
-            {editing && (
-              <section className="panel" aria-labelledby="doc-editor-heading">
-                <h3 id="doc-editor-heading">Editor local del documento</h3>
-                <p className="hint">
-                  Los cambios se revalidan contra tu evidencia confirmada. El perfil maestro no se
-                  modifica. Tras guardar deberás aprobar de nuevo antes de exportar.
-                </p>
-                <div className="field">
-                  <label htmlFor="doc-edit-title">Título</label>
-                  <input
-                    id="doc-edit-title"
-                    value={editTitle}
-                    onChange={(event) => setEditTitle(event.target.value)}
-                    disabled={busy}
-                  />
-                </div>
-                {selectedDoc.document_type === "resume" && (
-                  <div className="field">
-                    <label htmlFor="doc-edit-summary">Resumen profesional</label>
-                    <textarea
-                      id="doc-edit-summary"
-                      value={editSummary}
-                      onChange={(event) => setEditSummary(event.target.value)}
-                      disabled={busy}
-                      rows={4}
-                    />
-                  </div>
-                )}
-                <div className="field">
-                  <label htmlFor="doc-edit-plain-text">Texto completo</label>
-                  <textarea
-                    id="doc-edit-plain-text"
-                    value={editPlainText}
-                    onChange={(event) => setEditPlainText(event.target.value)}
-                    disabled={busy}
-                    rows={16}
-                  />
-                </div>
-                <div className="button-row">
+              <fieldset>
+                <legend>{t("docs.modeLegend")}</legend>
+                <div className="mode-toggle" role="radiogroup" aria-label={t("docs.modeLegend")}>
                   <button
-                    className="primary"
                     type="button"
-                    onClick={() => void handleSaveEdit()}
-                    disabled={busy || !editPlainText.trim() || !editTitle.trim()}
+                    role="radio"
+                    aria-checked={!useAi}
+                    className="mode-toggle-option"
+                    onClick={() => setUseAi(false)}
+                    disabled={busy}
                   >
-                    Guardar y revalidar
+                    <span className="mode-toggle-head">
+                      <strong>{t("docs.modeDeterministic")}</strong>
+                      <span className="badge confirmed">{t("docs.modeAiSafePill")}</span>
+                    </span>
+                    <span className="mode-toggle-desc">{t("docs.modeDeterministicDesc")}</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={useAi}
+                    className="mode-toggle-option"
+                    onClick={() => setUseAi(true)}
+                    disabled={busy}
+                  >
+                    <span className="mode-toggle-head">
+                      <strong>{t("docs.modeAssisted")}</strong>
+                      <span className={localAiReady ? "badge confirmed" : "badge"}>
+                        {localAiReady ? t("docs.modeAiReadyPill") : t("docs.modeAiSafePill")}
+                      </span>
+                    </span>
+                    <span className="mode-toggle-desc">{t("docs.modeAssistedDesc")}</span>
                   </button>
                 </div>
-              </section>
-            )}
+              </fieldset>
 
-            <div className="item-list">
-              <article className="item resume-item">
-                <div>
-                  <h3>Texto del documento</h3>
-                  <pre>{selectedDoc.plain_text}</pre>
+              <div className="button-row">
+                <button
+                  className="primary"
+                  type="submit"
+                  disabled={busy || !selectedProfileId || !selectedJobId}
+                >
+                  {t("docs.generateCta", { type: docTypeLabel(documentType, t) })}
+                </button>
+                {canSupersedeSelected && selectedDoc && (
+                  <button
+                    type="button"
+                    onClick={() => void generateDraft(selectedDoc.id)}
+                    disabled={busy}
+                  >
+                    {t("docs.supersedeCta")}
+                  </button>
+                )}
+              </div>
+            </form>
+
+            <section className="panel" aria-labelledby="doc-status-heading">
+              <h2 id="doc-status-heading">{t("docs.statusHeading")}</h2>
+              <p className="privacy-note">
+                <strong>{t("docs.privacyLabel")}</strong> {t("docs.privacyBody")}
+              </p>
+              {activeOutcome && (
+                <p className="external-warning" role="status">
+                  <strong>{formatGenerationBanner(activeOutcome, t)}</strong>
+                </p>
+              )}
+              {activeOutcome?.warnings && activeOutcome.warnings.length > 0 && (
+                <div className="evidence-notice-card" role="status">
+                  <h3>{t("docs.warningsHeading")}</h3>
+                  <ul>
+                    {activeOutcome.warnings.map((warning) => (
+                      <li key={warning}>{warning}</li>
+                    ))}
+                  </ul>
+                  <div className="button-row">
+                    <Link className="button-link" href="/profile">
+                      {t("docs.evidenceNoticeAction")}
+                    </Link>
+                  </div>
                 </div>
-              </article>
-            </div>
-
-            <section aria-labelledby="doc-diffs-heading">
-              <h3 id="doc-diffs-heading">Cambios registrados ({selectedDiffs.length})</h3>
-              {selectedDiffs.length === 0 ? (
-                <p className="empty">Este borrador no tiene cambios registrados.</p>
+              )}
+              {selectedDoc ? (
+                <dl className="status-list">
+                  <div>
+                    <dt>{t("docs.stateLabel")}</dt>
+                    <dd>
+                      <span className={stateBadgeClass(selectedDoc.state)}>
+                        {documentStateLabel(selectedDoc.state, t)}
+                      </span>
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>{t("docs.generationModeLabel")}</dt>
+                    <dd>{generationModeLabel(selectedDoc.generation_mode, t)}</dd>
+                  </div>
+                  <div>
+                    <dt>{t("docs.approvalLabel")}</dt>
+                    <dd data-state={selectedDoc.is_document_approved ? "ok" : "warn"}>
+                      {selectedDoc.is_document_approved
+                        ? t("docs.approvalApproved", {
+                            date: selectedDoc.approved_at ?? t("docs.approvalActive"),
+                          })
+                        : t("docs.approvalPending")}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>{t("docs.traceabilityLabel")}</dt>
+                    <dd>
+                      {t("docs.traceabilitySummary", {
+                        claims: selectedDoc.claims.length,
+                        diffs: selectedDiffs.length,
+                        exports: selectedDoc.exports.length,
+                      })}
+                    </dd>
+                  </div>
+                </dl>
               ) : (
-                <div className="item-list">
-                  {selectedDiffs.map((diff) => (
-                    <article key={diff.id} className="fact">
-                      <header>
-                        <strong>{diff.section}</strong>
-                        <span className="badge">{diffOperationLabel(diff.operation)}</span>
-                      </header>
-                      <p className="meta">{diff.reason}</p>
-                      {diff.before_text && (
-                        <blockquote>
-                          <strong>Antes:</strong> {diff.before_text}
-                        </blockquote>
-                      )}
-                      {diff.after_text && (
-                        <p className="fact-value">
-                          <strong>Después:</strong> {diff.after_text}
-                        </p>
-                      )}
-                    </article>
-                  ))}
-                </div>
+                <p className="empty">{t("docs.emptySelection")}</p>
+              )}
+              {staleness && (
+                <p className={staleness.is_stale ? "external-warning" : "privacy-note"}>
+                  <strong>{t("docs.stalenessLabel")}</strong>{" "}
+                  {staleness.is_stale
+                    ? t("docs.stalenessStale", {
+                        profile: staleness.profile_stale ? t("docs.yes") : t("docs.no"),
+                        job: staleness.job_stale ? t("docs.yes") : t("docs.no"),
+                      })
+                    : t("docs.stalenessCurrent")}
+                </p>
               )}
             </section>
           </section>
-        )}
 
-        <section className="panel" aria-labelledby="doc-history-heading">
-          <h2 id="doc-history-heading">Documentos anteriores ({documents.length})</h2>
-          {documents.length === 0 ? (
-            <p className="empty">
-              Todavía no hay documentos generados para el perfil seleccionado.
-            </p>
-          ) : (
-            <div className="item-list">
-              {documents.map((doc) => {
-                const isSelected = selectedDoc?.id === doc.id;
-                return (
-                  <article key={doc.id} className="item">
-                    <div>
-                      <h3>{doc.title}</h3>
-                      <p>
-                        {docTypeLabel(doc.document_type)} · {generationModeLabel(doc.generation_mode)} ·
-                        exportaciones: {doc.exports.length} · creado: {doc.created_at}
-                      </p>
-                    </div>
-                    <div className="button-row">
-                      <span className={stateBadgeClass(doc.state)}>{documentStateLabel(doc.state)}</span>
-                      <button
-                        type="button"
-                        onClick={() => void handleSelectDocument(doc.id)}
+          {selectedDoc && (
+            <section className="panel" aria-labelledby="doc-preview-heading">
+              <h2 id="doc-preview-heading">
+                {t("docs.previewHeading", { title: selectedDoc.title })} (
+                {docTypeLabel(selectedDoc.document_type, t)})
+              </h2>
+              <p>{t("docs.previewSubtitle")}</p>
+
+              {selectedSkillGaps.length > 0 && (
+                <div className="evidence-notice-card" role="status">
+                  <h3>{t("docs.skillGapsTitle")}</h3>
+                  <p>{selectedSkillGaps.join(", ")}</p>
+                  <div className="button-row">
+                    <Link className="button-link" href="/profile">
+                      {t("docs.evidenceNoticeAction")}
+                    </Link>
+                  </div>
+                </div>
+              )}
+
+              <div className="button-row">
+                <button type="button" onClick={() => void handleCheckStaleness()} disabled={busy}>
+                  {t("docs.actionCheckStaleness")}
+                </button>
+                <button
+                  className="primary"
+                  type="button"
+                  onClick={() => void handleApprove()}
+                  disabled={busy || !canApprove}
+                >
+                  {t("docs.actionApprove")}
+                </button>
+                <button type="button" onClick={() => void handleCopyDocument()} disabled={busy}>
+                  {t("docs.actionCopy")}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleExport("txt")}
+                  disabled={busy || !canExport}
+                >
+                  {t("docs.actionExportTxt")}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleExport("docx")}
+                  disabled={busy || !canExport}
+                >
+                  {t("docs.actionExportDocx")}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleExport("pdf")}
+                  disabled={busy || !canExport}
+                >
+                  {t("docs.actionExportPdf")}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEditing((value) => !value)}
+                  disabled={
+                    busy || selectedDoc.state === "stale" || selectedDoc.state === "superseded"
+                  }
+                >
+                  {editing ? t("docs.actionEditClose") : t("docs.actionEditOpen")}
+                </button>
+                <button
+                  type="button"
+                  className="danger-subtle"
+                  onClick={() => void handleDeleteDocument()}
+                  disabled={busy}
+                >
+                  {t("docs.actionDelete")}
+                </button>
+                {prepareApplicationHref && (
+                  <Link className="button-link primary" href={prepareApplicationHref}>
+                    {t("docs.actionPrepareApp")}
+                  </Link>
+                )}
+              </div>
+
+              {!canExport && <p className="hint">{t("docs.exportLockedHint")}</p>}
+
+              {selectedFindings.length > 0 && (
+                <div className="evidence-notice-card" role="status">
+                  <h3>{t("docs.findingsHeading")}</h3>
+                  <ul>
+                    {selectedFindings.map((finding) => (
+                      <li key={finding}>{finding}</li>
+                    ))}
+                  </ul>
+                  <div className="button-row">
+                    <Link className="button-link" href="/profile">
+                      {t("docs.evidenceNoticeAction")}
+                    </Link>
+                  </div>
+                </div>
+              )}
+
+              {editing && (
+                <section className="panel" aria-labelledby="doc-editor-heading">
+                  <h3 id="doc-editor-heading">{t("docs.editorHeading")}</h3>
+                  <p className="hint">{t("docs.editorHint")}</p>
+                  <div className="field">
+                    <label htmlFor="doc-edit-title">{t("docs.editorTitleLabel")}</label>
+                    <input
+                      id="doc-edit-title"
+                      value={editTitle}
+                      onChange={(event) => setEditTitle(event.target.value)}
+                      disabled={busy}
+                    />
+                  </div>
+                  {selectedDoc.document_type === "resume" && (
+                    <div className="field">
+                      <label htmlFor="doc-edit-summary">{t("docs.editorSummaryLabel")}</label>
+                      <textarea
+                        id="doc-edit-summary"
+                        value={editSummary}
+                        onChange={(event) => setEditSummary(event.target.value)}
                         disabled={busy}
-                        aria-pressed={isSelected}
-                      >
-                        {isSelected ? "Seleccionado" : "Ver documento"}
-                      </button>
+                        rows={4}
+                      />
                     </div>
+                  )}
+                  <div className="field">
+                    <label htmlFor="doc-edit-plain-text">{t("docs.editorPlainTextLabel")}</label>
+                    <textarea
+                      id="doc-edit-plain-text"
+                      value={editPlainText}
+                      onChange={(event) => setEditPlainText(event.target.value)}
+                      disabled={busy}
+                      rows={16}
+                    />
+                  </div>
+                  <div className="button-row">
+                    <button
+                      className="primary"
+                      type="button"
+                      onClick={() => void handleSaveEdit()}
+                      disabled={busy || !editPlainText.trim() || !editTitle.trim()}
+                    >
+                      {t("docs.editorSave")}
+                    </button>
+                  </div>
+                </section>
+              )}
+
+              <section aria-labelledby="doc-compare-heading">
+                <h3 id="doc-compare-heading">{t("docs.compareHeading")}</h3>
+                <div className="doc-compare-grid">
+                  <article className="doc-compare-col" data-compare="original">
+                    <header className="doc-compare-head">
+                      <span className="badge">{t("docs.compareOriginalLabel")}</span>
+                      <span className="hint">{originalReference?.subtitle}</span>
+                    </header>
+                    {originalReference?.text ? (
+                      <pre>{originalReference.text}</pre>
+                    ) : (
+                      <p className="empty">{t("docs.compareOriginalEmpty")}</p>
+                    )}
                   </article>
-                );
-              })}
-            </div>
+                  <article className="doc-compare-col doc-compare-col-jobn" data-compare="jobn">
+                    <header className="doc-compare-head">
+                      <span className="badge confirmed">{t("docs.compareJobnLabel")}</span>
+                      <span className="hint">
+                        {generationModeLabel(selectedDoc.generation_mode, t)} ·{" "}
+                        {t("docs.compareClaimsVerified", { count: selectedDoc.claims.length })}
+                      </span>
+                    </header>
+                    <pre>{selectedDoc.plain_text}</pre>
+                  </article>
+                </div>
+              </section>
+
+              <section aria-labelledby="doc-diffs-heading">
+                <h3 id="doc-diffs-heading">
+                  {t("docs.diffsHeading", { count: selectedDiffs.length })}
+                </h3>
+                {selectedDiffs.length === 0 ? (
+                  <p className="empty">{t("docs.diffsEmpty")}</p>
+                ) : (
+                  <div className="item-list">
+                    {selectedDiffs.map((diff) => (
+                      <article key={diff.id} className="fact">
+                        <header>
+                          <strong>{diff.section}</strong>
+                          <span className="badge">{diffOperationLabel(diff.operation, t)}</span>
+                        </header>
+                        <p className="meta">{diff.reason}</p>
+                        {diff.before_text && (
+                          <blockquote>
+                            <strong>{t("docs.diffBefore")}</strong> {diff.before_text}
+                          </blockquote>
+                        )}
+                        {diff.after_text && (
+                          <p className="fact-value">
+                            <strong>{t("docs.diffAfter")}</strong> {diff.after_text}
+                          </p>
+                        )}
+                      </article>
+                    ))}
+                  </div>
+                )}
+              </section>
+            </section>
           )}
-        </section>
+
+          <section className="panel" aria-labelledby="doc-history-heading">
+            <h2 id="doc-history-heading">
+              {t("docs.historyHeading", { count: documents.length })}
+            </h2>
+            {documents.length === 0 ? (
+              <p className="empty">{t("docs.historyEmpty")}</p>
+            ) : (
+              <div className="item-list">
+                {documents.map((doc) => {
+                  const isSelected = selectedDoc?.id === doc.id;
+                  return (
+                    <article key={doc.id} className="item">
+                      <div>
+                        <h3>{doc.title}</h3>
+                        <p>
+                          {t("docs.historyMeta", {
+                            type: docTypeLabel(doc.document_type, t),
+                            mode: generationModeLabel(doc.generation_mode, t),
+                            exports: doc.exports.length,
+                          })}{" "}
+                          · {doc.created_at}
+                        </p>
+                      </div>
+                      <div className="button-row">
+                        <span className={stateBadgeClass(doc.state)}>
+                          {documentStateLabel(doc.state, t)}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => void handleSelectDocument(doc.id)}
+                          disabled={busy}
+                          aria-pressed={isSelected}
+                        >
+                          {isSelected ? t("docs.historySelected") : t("docs.historyView")}
+                        </button>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+          </section>
         </>
-        )}
+      )}
     </div>
   );
 }

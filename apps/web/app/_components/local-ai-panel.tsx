@@ -330,7 +330,7 @@ export function LocalAiPanel({ sessionToken }: LocalAiPanelProps) {
               <p className="hint">
                 {pull.percent !== null ? `${pull.percent}%` : t("localAi.pullPreparing")}
                 {pull.total_bytes > 0
-                  ? ` · ${pull.completed_bytes} / ${pull.total_bytes} bytes`
+                  ? ` · ${Math.round(pull.completed_bytes / (1024 * 1024))} / ${Math.max(1, Math.round(pull.total_bytes / (1024 * 1024)))} MB`
                   : ""}
               </p>
               {pull.error && <p className="hint">{pull.error}</p>}
