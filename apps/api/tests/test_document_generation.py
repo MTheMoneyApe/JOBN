@@ -1007,4 +1007,3 @@ def test_undated_and_thematic_experience_omits_none_and_duplicate_title(tmp_path
             assert "None - Present" not in text
             assert "(None" not in text
             assert f"{thematic} | {thematic}" not in text
-
