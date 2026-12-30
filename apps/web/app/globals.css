@@ -2317,4 +2317,62 @@
       padding: 0;
     }
   }
+
+  .discover-chip[aria-selected="true"] {
+    border-color: var(--pink);
+    background: var(--surface-hover);
+    color: var(--ink);
+  }
+
+  .vault-stack {
+    display: grid;
+    gap: 1rem;
+  }
+
+  .quest-stats-bar {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
+    gap: 0.75rem;
+  }
+
+  .quest-stat-pill {
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+    padding: 0.85rem 1rem;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: var(--surface);
+  }
+
+  .quest-stat-pill strong {
+    font-size: 1.25rem;
+    color: var(--ink);
+  }
+
+  .vault-quest-form {
+    display: grid;
+    gap: 0.65rem;
+    margin-top: 0.5rem;
+  }
+
+  .vault-inline-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    align-items: center;
+  }
+
+  .vault-inline-row input {
+    flex: 1 1 12rem;
+    min-inline-size: 0;
+  }
+
+  .vault-add-form {
+    margin-top: 1rem;
+    padding-top: 1rem;
+    border-top: 1px solid var(--line);
+    display: grid;
+    gap: 0.6rem;
+  }
 }
