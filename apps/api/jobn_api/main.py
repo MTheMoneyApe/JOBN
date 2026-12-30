@@ -48,6 +48,8 @@ from .extraction import (
     extract_with_ollama,
     store_deterministic_facts,
 )
+from .fact_vault_router import create_fact_vault_router
+from .fact_vault_service import FactVaultService
 from .feed_safety import FeedSafetyError, validate_public_feed_url
 from .job_adapters import AdapterError
 from .job_discovery import DiscoveryService
@@ -329,6 +331,7 @@ career_agent_service = CareerAgentService(
     local_client=LocalCareerAgentClient(settings.ollama_url),
 )
 communications_service = CommunicationsService(storage)
+fact_vault_service = FactVaultService(storage)
 licensing_service = LicensingService(storage, settings)
 voice_briefing_service = VoiceBriefingService(
     storage,
@@ -368,6 +371,7 @@ def create_app(
         local_application_tracking_service = application_tracking_service
         local_career_agent_service = career_agent_service
         local_communications_service = communications_service
+        local_fact_vault_service = fact_vault_service
         local_licensing_service = licensing_service
         local_voice_briefing_service = voice_briefing_service
         local_voice_delivery_service = voice_delivery_service
@@ -406,6 +410,7 @@ def create_app(
             local_client=LocalCareerAgentClient(effective_settings.ollama_url),
         )
         local_communications_service = CommunicationsService(local_storage)
+        local_fact_vault_service = FactVaultService(local_storage)
         local_licensing_service = LicensingService(local_storage, effective_settings)
         local_voice_briefing_service = VoiceBriefingService(
             local_storage,
@@ -434,11 +439,15 @@ def create_app(
     def get_application_service() -> ApplicationService:
         return application_service if use_module_globals else local_application_service
 
+    def get_fact_vault_service() -> FactVaultService:
+        return fact_vault_service if use_module_globals else local_fact_vault_service
+
     def get_extension_assist() -> ExtensionAssistService:
         return ExtensionAssistService(
             get_application_service(),
             get_job_repository(),
             get_repository(),
+            fact_vault_service=get_fact_vault_service(),
         )
 
     def get_discovery() -> DiscoveryService:
@@ -534,6 +543,9 @@ def create_app(
     )
     fastapi_app.include_router(
         create_communications_router(local_communications_service, require_storage)
+    )
+    fastapi_app.include_router(
+        create_fact_vault_router(get_fact_vault_service, require_storage)
     )
     fastapi_app.include_router(
         create_licensing_router(local_licensing_service, require_storage, require_session)

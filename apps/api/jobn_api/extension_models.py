@@ -43,6 +43,7 @@ class FormAssistFieldSuggestion(BaseModel):
     matched_prompt: str | None = None
     sensitivity: QuestionSensitivity
     action: str
+    policy: str | None = None
     suggested_value: str | None = None
     manual_only: bool
     reason: str

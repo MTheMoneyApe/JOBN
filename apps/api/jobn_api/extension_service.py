@@ -19,6 +19,7 @@ from .extension_models import (
     FormAssistResponse,
     InspectedFormField,
 )
+from .fact_vault_service import CheckboxPolicy, FactVaultService
 from .job_capture import validate_capture_url
 from .job_repository import JobRepository
 from .repository import NotFoundError, Repository
@@ -36,6 +37,7 @@ _TOKEN_RE = re.compile(r"[a-z0-9]+")
 _SKIP_INPUT_TYPES = frozenset(
     {"hidden", "submit", "button", "reset", "image", "file", "password"}
 )
+_CHECKBOX_INPUT_TYPES = frozenset({"checkbox", "boolean"})
 
 
 def _tokens(value: str) -> set[str]:
@@ -79,10 +81,12 @@ class ExtensionAssistService:
         application_service: ApplicationService,
         job_repository: JobRepository,
         profile_repository: Repository,
+        fact_vault_service: FactVaultService | None = None,
     ):
         self.application_service = application_service
         self.job_repository = job_repository
         self.profile_repository = profile_repository
+        self.fact_vault_service = fact_vault_service
 
     def list_assistable_applications(self) -> list[AssistableApplicationSummary]:
         summaries: list[AssistableApplicationSummary] = []
@@ -143,6 +147,50 @@ class ExtensionAssistService:
                 suggested_value=None,
                 manual_only=True,
                 reason="This control is skipped. JOBN never fills passwords, files, or submit buttons.",
+            )
+
+        if input_type in _CHECKBOX_INPUT_TYPES and self.fact_vault_service is not None:
+            evaluation = self.fact_vault_service.evaluate_checkbox_field(
+                packet.profile_id,
+                label=field.label,
+                name=field.name,
+            )
+            if evaluation.policy is CheckboxPolicy.never_auto:
+                return FormAssistFieldSuggestion(
+                    field_id=field.field_id,
+                    label=field.label,
+                    sensitivity=QuestionSensitivity.manual_only,
+                    action="manual_only",
+                    policy=evaluation.policy.value,
+                    suggested_value=None,
+                    manual_only=True,
+                    reason=evaluation.reason,
+                )
+            if evaluation.policy is CheckboxPolicy.ask_first:
+                return FormAssistFieldSuggestion(
+                    field_id=field.field_id,
+                    label=field.label,
+                    sensitivity=(
+                        label_sensitivity
+                        if label_sensitivity != QuestionSensitivity.standard
+                        else QuestionSensitivity.requires_user_confirmation
+                    ),
+                    action="ask_first",
+                    policy=evaluation.policy.value,
+                    suggested_value=None,
+                    manual_only=True,
+                    reason=evaluation.reason,
+                )
+            # policy == auto_fill: suggest value only when verified fact/default exists
+            return FormAssistFieldSuggestion(
+                field_id=field.field_id,
+                label=field.label,
+                sensitivity=label_sensitivity,
+                action="copy_or_confirm_fill" if evaluation.suggested_value is not None else "none",
+                policy=evaluation.policy.value,
+                suggested_value=evaluation.suggested_value,
+                manual_only=False,
+                reason=evaluation.reason,
             )
 
         best_question = None
