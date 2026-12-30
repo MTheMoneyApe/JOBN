@@ -287,7 +287,7 @@ def _iter_all_api_routes(routes: list[Any]) -> list[APIRoute]:
 def test_main_app_registers_voice_delivery_routes_once_and_preserves_openapi_and_security():
     schema = main.app.openapi()
     paths = schema["paths"]
-    assert len(paths) == 121  # previous 119 + Fase 2 curated starter-pack routes
+    assert len(paths) == 128  # previous 121 + PR #30 Fact Vault & daily quests routes
     for path, expected_methods in EXPECTED_DELIVERY_PATHS.items():
         assert path in paths
         assert set(paths[path].keys()) == expected_methods
