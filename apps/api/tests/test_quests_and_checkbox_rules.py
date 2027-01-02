@@ -22,7 +22,7 @@ def _client(tmp_path):
 def test_sqlcipher_migration_0013_creates_quest_tables(tmp_path):
     store = EncryptedStorage(tmp_path)
     connection = store.unlock()
-    assert connection.execute("SELECT version_num FROM alembic_version").fetchone()[0] == "0013"
+    assert connection.execute("SELECT version_num FROM alembic_version").fetchone()[0] == "0014"
     tables = {
         row[0]
         for row in connection.execute(

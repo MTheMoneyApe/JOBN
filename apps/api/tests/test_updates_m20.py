@@ -53,7 +53,7 @@ def test_preupgrade_backup_creates_timestamped_sha256_snapshot(tmp_path):
 
     assert snapshot["id"]
     assert snapshot["created_at"]
-    assert snapshot["schema_revision"] == "0013"
+    assert snapshot["schema_revision"] == "0014"
     assert snapshot["integrity"] == "ok"
     digest = snapshot["database_sha256"]
     assert len(digest) == 64
@@ -135,8 +135,8 @@ def test_update_readiness_and_preupgrade_backup_endpoints(tmp_path):
         assert ready.headers["cache-control"] == "no-store"
         body = ready.json()
         assert body["app_version"] == "0.1.0"
-        assert body["schema"]["current_revision"] == "0013"
-        assert body["schema"]["head_revision"] == "0013"
+        assert body["schema"]["current_revision"] == "0014"
+        assert body["schema"]["head_revision"] == "0014"
         assert body["schema"]["migration_required"] is False
         assert body["signing"]["authenticode_status"] == "unsigned"
         assert body["signing"]["label"] == "Unsigned local/CI build"
@@ -231,4 +231,4 @@ def test_main_app_registers_system_update_routes():
     assert "/api/v1/system/pre-upgrade-backup" in paths
     assert set(paths["/api/v1/system/update-readiness"]) == {"get"}
     assert set(paths["/api/v1/system/pre-upgrade-backup"]) == {"post"}
-    assert len(paths) == 126
+    assert len(paths) == 128
