@@ -73,3 +73,25 @@ export function mockAudioError(status: number): MockAudioError {
   if (status === 423) return "mock.locked";
   return status === 503 ? "mock.audioUnavailable" : "mock.audioError";
 }
+
+export type MockCallError =
+  | "mock.locked"
+  | "mock.callInvalidPhone"
+  | "mock.callBusy"
+  | "mock.callUnavailable"
+  | "mock.callError";
+
+export function isE164(phone: string): boolean {
+  return /^\+[1-9][0-9]{6,14}$/.test(phone);
+}
+
+export function mockCallPath(sessionId: string, turnIndex: number): string {
+  return `/api/v1/mock-interviews/${encodeURIComponent(sessionId)}/turns/${turnIndex}/call`;
+}
+
+export function mockCallError(status: number): MockCallError {
+  if (status === 423) return "mock.locked";
+  if (status === 400) return "mock.callInvalidPhone";
+  if (status === 409) return "mock.callBusy";
+  return status === 503 ? "mock.callUnavailable" : "mock.callError";
+}

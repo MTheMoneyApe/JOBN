@@ -4,6 +4,7 @@ import Link from "next/link";
 import { FormEvent, useEffect, useState } from "react";
 
 import { useI18n } from "../_components/app-preferences-provider";
+import { VonageCallSetup } from "../_components/vonage-call-setup";
 import {
   StorageUnlockPanel,
   type StorageSecurityStatus,
@@ -1099,6 +1100,14 @@ export default function CommunicationsPage() {
                   {locale === "en" ? "Check status" : "Comprobar estado"}
                 </button>
               </form>
+              {profileId ? (
+                <VonageCallSetup
+                  key={profileId}
+                  token={token}
+                  profileId={profileId}
+                  onSaved={() => loadWorkspace(profileId)}
+                />
+              ) : null}
               <ul className="local-ai-models">
                 {providers.map((provider) => (
                   <li key={provider.provider}>

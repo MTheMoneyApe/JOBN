@@ -4,8 +4,15 @@ from collections.abc import Callable
 from contextlib import contextmanager
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 
+from .mock_interview_call import (
+    MAX_CALL_REQUEST_BYTES,
+    MockCallResult,
+    MockCallStatus,
+    MockInterviewCallService,
+    parse_call_request,
+)
 from .mock_interview_service import (
     MockAnswerRequest,
     MockInterviewConflictError,
@@ -44,6 +51,7 @@ def create_mock_interview_router(
     get_service: Callable[[], MockInterviewService],
     require_storage: Callable[..., None],
     get_tts_service: Callable[[], MockInterviewTtsService] | None = None,
+    get_call_service: Callable[[], MockInterviewCallService] | None = None,
 ) -> APIRouter:
     router = APIRouter(
         prefix="/api/v1", dependencies=[Depends(require_storage), Depends(_no_store)]
@@ -90,6 +98,30 @@ def create_mock_interview_router(
         return Response(
             content=audio, media_type="audio/mpeg", headers={"Cache-Control": "no-store"}
         )
+
+    def calls() -> MockInterviewCallService:
+        return get_call_service() if get_call_service else MockInterviewCallService(get_service())
+
+    @router.get("/mock-interviews/call-status", response_model=MockCallStatus)
+    def get_mock_call_status(profile_id: ProfileScope = None):
+        return calls().status(profile_id)
+
+    @router.post(
+        "/mock-interviews/{session_id}/turns/{turn_index}/call", response_model=MockCallResult
+    )
+    async def call_mock_turn(
+        session_id: str, turn_index: int, request: Request, profile_id: ProfileScope = None
+    ):
+        # Parsed by hand so validation errors can never echo the phone number.
+        body = bytearray()
+        async for chunk in request.stream():
+            body.extend(chunk)
+            if len(body) > MAX_CALL_REQUEST_BYTES:
+                break
+        with _tts_errors():
+            return await calls().call(
+                session_id, turn_index, parse_call_request(bytes(body)), profile_id
+            )
 
     @router.get("/mock-interviews/{session_id}", response_model=MockSession)
     def get_mock_interview(session_id: str, profile_id: ProfileScope = None):
