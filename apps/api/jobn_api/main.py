@@ -74,6 +74,8 @@ from .local_requirement_client import LocalRequirementClient
 from .matching_repository import MatchingRepository
 from .matching_router import create_matching_router
 from .matching_service import MatchingService
+from .mock_interview_router import create_mock_interview_router
+from .mock_interview_service import MockInterviewService
 from .models import (
     ExtractRequest,
     FactCreate,
@@ -612,6 +614,11 @@ def create_app(
     fastapi_app.include_router(create_quest_router(get_quest_service, require_storage))
     fastapi_app.include_router(
         create_burst_queue_router(lambda: BurstQueueService(get_repository()), require_storage)
+    )
+    fastapi_app.include_router(
+        create_mock_interview_router(
+            lambda: MockInterviewService(get_repository()), require_storage
+        )
     )
     fastapi_app.include_router(create_voice_router(local_voice_briefing_service, require_storage))
     fastapi_app.include_router(

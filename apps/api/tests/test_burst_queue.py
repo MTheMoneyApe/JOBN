@@ -70,7 +70,7 @@ def test_migration_0014_creates_constrained_table(env):
     client, storage = env
     profile_id = _profile(client)
     c = storage.connection
-    assert c.execute("SELECT version_num FROM alembic_version").fetchone()[0] == "0014"
+    assert c.execute("SELECT version_num FROM alembic_version").fetchone()[0] == "0015"
     c.execute(
         "INSERT INTO burst_queue_settings(profile_id, updated_at) VALUES(?,?)", (profile_id, TS)
     )
