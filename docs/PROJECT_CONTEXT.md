@@ -5,11 +5,11 @@
 - Project: JOBN
 - Repository: MTheMoneyApe/JOBN
 - Last updated: 2027-01-02
-- Current mission: PR-D checkbox rules and daily quests on `feat/quests-and-checkbox-rules` (PR against `develop`; Alembic `0013`; `main` untouched)
-- Current branch: `feat/quests-and-checkbox-rules`
-- Current implementation commit: `fe30c4405d1c7d2eafc1213fdca92fad3fa430a7`
-- Context version: 36
-- Previous context version: 35
+- Current mission: PR-E form-assist checkbox semaphore on `feat/extension-checkbox-semaphore` (PR against `develop`; no new migrations; `main` untouched)
+- Current branch: `feat/extension-checkbox-semaphore`
+- Current implementation commit: `ed6132ba4fb46bc8d2b6188d703e70c616384ad0`
+- Context version: 37
+- Previous context version: 36
 - Last updated by: Grok
 - Model/agent: Grok 4.7
 
@@ -34,6 +34,7 @@ Local-first AI career agent for conventional employment, Web3 and freelance work
 - IMPLEMENTED (PR-A+B Desktop ↔ MV3 alignment on `fix/desktop-extension-alignment`, branched from `develop` `474bd1dd`): MV3 inject/send retries until the content script answers; fill errors surface in the popup; capture success points to `/jobs` and affinity calculation; Desktop sidecar-closed and locked-storage messages tell the user to recopy the ephemeral URL and token from Settings; desktop CORS grants Private Network Access only to `chrome-extension://[a-p]{32}` origins; Settings pairing explains the ephemeral Desktop port and copies URL+token in one step after reveal; `/jobs` shows a browser-captured provenance badge; `/applications` copy matches form-assist (`manual_only` submit); CI static export audits `profile/index.html` as the 10th route. No new tables, migrations, payments, or auto-submit.
 - IMPLEMENTED (PR-C facts vault UI on `feat/profile-facts-vault-ui`, branched from `develop` `6e8741d`): onboarding and `/profile` call existing `POST /api/v1/resumes/{id}/extract`, `GET/POST /api/v1/profiles/{id}/facts`, and `PATCH/confirm/reject /api/v1/facts/{id}`. `/profile` lists `resume_facts` by review state, confirms or rejects in one click, edits back to pending, and re-extracts with locked-vault / missing-CV errors. Only confirmed facts are described as usable in Matches and Documents. No new routes, tables, or migrations.
 - IMPLEMENTED (PR-D checkbox rules and daily quests on `feat/quests-and-checkbox-rules`, branched from `develop` `458c6e2`): Alembic `0013` adds `checkbox_rules`, `daily_quests`, and `profile_quest_stats`. Deterministic APIs list/update checkbox rules, generate up to 3 daily quests from real profile gaps, complete quests into confirmed `resume_facts` or `checkbox_rules`, skip quests, and track XP/streak. Sensitive defaults (`visa_sponsorship`, `work_auth`, `relocation`, `legal_declaration`, `diversity_consent`) start as `ask_first` or `never_auto`. `/profile` shows the ES/EN quests and checkbox-rules block. Extension consumption remains out of scope.
+- IMPLEMENTED (PR-E form-assist semaphore on `feat/extension-checkbox-semaphore`, branched from `develop` `5424bae`): `POST /api/v1/extension/form-assist` adds suggestions from basic profile fields and confirmed `resume_facts`, and returns `policy`, `rule_pattern`, and `source` per field from `checkbox_rules`. `auto_fill` requires a non-sensitive `auto_fill` rule and a confirmed value; sensitive fields are capped at `ask_first` and only offer a value the user stored on that rule. The MV3 extension sets `.checked` for checkboxes and radio groups, shows the semaphore, blocks `never_auto`, and keeps per-field confirmation. `no-submit.ts`, `manual_only`, and loopback-only permissions are unchanged.
 - IMPLEMENTED: encrypted M03 job repository, Greenhouse/Lever/Ashby/Superteam/Firecrawl adapters, bounded sync orchestration, authenticated discovery API and accessible Jobs workspace.
 - IMPLEMENTED: deterministic explainable M04 matching core, SQLCipher embedding/match persistence, loopback-only local-model clients, authenticated API routes and the `/matches` workspace.
 - IMPLEMENTED: encrypted M05 ATS document persistence (`0005`), deterministic evidence-backed resume & cover-letter generation/validation core, approval-gated in-memory UTF-8 TXT & single-column ATS-friendly DOCX export, optional loopback-only local Qwen (`qwen3:1.7b`) wording assistance sharing M04's `LOCAL_MODEL_LOCK` with automatic deterministic fallback, authenticated M05 FastAPI router registered in `main.py`, `/matches` document-preparation link, and `/documents` workspace. M15 extends this surface with local ATS PDF export, in-UI editing plus evidence revalidation, and confirmed deletion.
@@ -309,7 +310,7 @@ curl http://127.0.0.1:11434/api/ps
 
 ## Current Mission Boundary
 
-PR-D checkbox rules and daily quests are implemented on `feat/quests-and-checkbox-rules` from `develop` `458c6e2`, with a PR against `develop`. Scope is Alembic `0013`, deterministic quest/checkbox APIs, tests, and the `/profile` UI. `apps/extension` remains out of scope for PR-E. `main` remains untouched.
+PR-E is implemented on `feat/extension-checkbox-semaphore` from `develop` `5424bae`, with a PR against `develop`. Scope is form-assist and the MV3 extension. Payments, licensing, and the burst queue remain out of scope. `main` remains untouched.
 
 ## Public Product Positioning
 

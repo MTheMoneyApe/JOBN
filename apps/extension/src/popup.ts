@@ -1,7 +1,15 @@
 import { extractJobFromSnapshot, type PageSnapshot } from "./lib/extract.ts";
-import { canOfferFill, inspectFormControls, type RawFormControl } from "./lib/forms.ts";
+import {
+  decideFill,
+  describeChoice,
+  inspectFormControls,
+  isChoiceType,
+  type InspectedField,
+  type RawFormControl,
+} from "./lib/forms.ts";
 import { DEFAULT_API_BASE, normalizeLoopbackApiBase } from "./lib/loopback.ts";
 import { toPlainText } from "./lib/sanitize.ts";
+import { POLICY_LABELS, type FillPolicy } from "./lib/sensitive.ts";
 
 interface ApiResult {
   ok: boolean;
@@ -15,6 +23,7 @@ interface AssistField {
   label: string;
   action: string;
   suggested_value: string | null;
+  policy?: FillPolicy;
   manual_only: boolean;
   reason: string;
 }
@@ -198,73 +207,81 @@ async function loadApplications(): Promise<void> {
   }
 }
 
-function renderAssistFields(fields: AssistField[]): void {
+function renderAssistFields(fields: AssistField[], inspected: InspectedField[]): void {
   assistFields.replaceChildren();
+  const byId = new Map(inspected.map((item) => [item.field_id, item]));
   for (const field of fields) {
+    const local = byId.get(field.field_id);
+    const decision = decideFill({ ...field, name: local?.name ?? null });
     const card = document.createElement("div");
     card.className = "field-card";
     const title = document.createElement("p");
     title.textContent = field.label;
-    card.append(title);
+    const badge = document.createElement("span");
+    badge.className = `policy policy-${decision.policy}`;
+    badge.textContent = POLICY_LABELS[decision.policy];
+    card.append(title, badge);
     const reason = document.createElement("p");
+    reason.className = "field-reason";
     reason.textContent = field.reason;
-    if (field.manual_only) {
-      reason.className = "manual";
-      reason.textContent = `Solo manual: ${field.reason}`;
-      card.append(reason);
+    card.append(reason);
+    const fill = document.createElement("button");
+    fill.type = "button";
+    fill.textContent = "Rellenar este campo";
+    if (!decision.canFill) {
+      if (decision.policy === "never_auto" || field.manual_only) {
+        reason.className = "field-reason manual";
+        reason.textContent = `Solo manual: ${field.reason}`;
+      }
+      fill.disabled = true;
+      fill.title = "Responde este campo tú en el formulario.";
+      card.append(fill);
       assistFields.append(card);
       continue;
     }
-    card.append(reason);
-    if (canOfferFill(
-      {
-        field_id: field.field_id,
-        label: field.label,
-        name: null,
-        input_type: null,
-        tag: null,
-        manual_only: field.manual_only,
-      },
-      field.suggested_value,
-      field.manual_only,
-    )) {
-      const value = document.createElement("p");
-      value.textContent = field.suggested_value ?? "";
-      card.append(value);
+    const suggested = field.suggested_value ?? "";
+    const shown = describeChoice(local?.input_type, suggested);
+    const value = document.createElement("p");
+    value.textContent = shown;
+    card.append(value);
+    if (!isChoiceType(local?.input_type)) {
       const copy = document.createElement("button");
       copy.type = "button";
       copy.textContent = "Copiar";
       copy.addEventListener("click", async () => {
-        await navigator.clipboard.writeText(field.suggested_value ?? "");
+        await navigator.clipboard.writeText(suggested);
         setFeedback("Valor copiado. Pégalo tú en el formulario.");
       });
-      const fill = document.createElement("button");
-      fill.type = "button";
-      fill.textContent = "Rellenar este campo";
-      fill.addEventListener("click", () => {
-        void (async () => {
-          const confirmed = window.confirm(
-            "¿Rellenar solo este campo? JOBN no enviará el formulario.",
-          );
-          if (!confirmed) {
-            return;
-          }
-          const response = await injectAndSend({
-            type: "JOBN_FILL_FIELD",
-            fieldId: field.field_id,
-            value: field.suggested_value ?? "",
-            confirmed: true,
-          });
-          if (!response.ok) {
-            throw new Error(String(response.error ?? "No se pudo rellenar el campo."));
-          }
-          setFeedback("Campo rellenado. Revisa el formulario y envíalo tú.");
-        })().catch((error: unknown) =>
-          setFeedback(error instanceof Error ? error.message : "No se pudo rellenar el campo."),
-        );
-      });
-      card.append(copy, fill);
+      card.append(copy);
     }
+    fill.addEventListener("click", () => {
+      void (async () => {
+        if (decision.policy === "never_auto" || !decision.canFill) {
+          return;
+        }
+        const prompt =
+          decision.policy === "ask_first"
+            ? `Confirma antes de rellenar «${field.label}» con «${shown}». JOBN no enviará el formulario.`
+            : "¿Rellenar solo este campo? JOBN no enviará el formulario.";
+        if (decision.requiresConfirmation && !window.confirm(prompt)) {
+          return;
+        }
+        const response = await injectAndSend({
+          type: "JOBN_FILL_FIELD",
+          fieldId: field.field_id,
+          value: suggested,
+          confirmed: true,
+          policy: decision.policy,
+        });
+        if (!response.ok) {
+          throw new Error(String(response.error ?? "No se pudo rellenar el campo."));
+        }
+        setFeedback("Campo rellenado. Revisa el formulario y envíalo tú.");
+      })().catch((error: unknown) =>
+        setFeedback(error instanceof Error ? error.message : "No se pudo rellenar el campo."),
+      );
+    });
+    card.append(fill);
     assistFields.append(card);
   }
 }
@@ -297,7 +314,7 @@ async function inspectForm(): Promise<void> {
   if (payload.auto_submit) {
     throw new Error("Respuesta insegura: auto_submit no está permitido.");
   }
-  renderAssistFields(payload.fields ?? []);
+  renderAssistFields(payload.fields ?? [], fields);
   setFeedback("Revisa cada campo. Nada se envía automáticamente.");
 }
 
