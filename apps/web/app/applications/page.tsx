@@ -4,6 +4,7 @@ import Link from "next/link";
 import { FormEvent, useEffect, useState } from "react";
 
 import { useI18n } from "../_components/app-preferences-provider";
+import { BurstQueuePanel } from "../_components/burst-queue-panel";
 import { VoiceBriefingPanel } from "../_components/voice-briefing-panel";
 import {
   ApplicationTrackingPanel,
@@ -14,6 +15,7 @@ import {
   StorageUnlockPanel,
   type StorageSecurityStatus,
 } from "../_components/storage-unlock-panel";
+import type { BurstQueueItem } from "../_lib/burst-queue";
 import { formatLocalDateTime } from "../_lib/date-format";
 import { formatDisplayName, formatDisplayRole } from "../_lib/display-format";
 import { bootstrapLocalSession, localFetch } from "../_lib/local-api";
@@ -909,6 +911,25 @@ export default function ApplicationsPage() {
     }
   }
 
+  async function handleOpenBurstItem(item: BurstQueueItem) {
+    let targetId = "new-application-heading";
+    if (item.application_id) {
+      targetId = "application-detail-heading";
+      await handleSelectApplication(item.application_id);
+    } else {
+      handleJobChange(item.job_id);
+      setContextMatchId(item.match_id);
+      setContextProfileId(selectedProfileId);
+      setContextJobId(item.job_id);
+      setSelectedMatchId(item.match_id);
+    }
+    window.requestAnimationFrame(() => {
+      const target = document.getElementById(targetId);
+      target?.scrollIntoView({ block: "start" });
+      target?.focus({ preventScroll: true });
+    });
+  }
+
   async function handleAddQuestion(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!selectedApp || !newQuestionPrompt.trim()) return;
@@ -1444,9 +1465,20 @@ export default function ApplicationsPage() {
           />
         ) : (
         <>
+        {token && selectedProfileId && (
+          <BurstQueuePanel
+            key={selectedProfileId}
+            token={token}
+            profileId={selectedProfileId}
+            refreshKey={applications.map((app) => `${app.id}:${app.state}`).join(",")}
+            busy={busy}
+            stateLabel={(state) => appStateLabel(state as ApplicationState, locale)}
+            onOpenItem={(item) => void handleOpenBurstItem(item)}
+          />
+        )}
         <section className="jobs-tools" aria-labelledby="new-application-heading">
           <form onSubmit={handleCreateApplication}>
-            <h2 id="new-application-heading">{t("apps.newHeading")}</h2>
+            <h2 id="new-application-heading" tabIndex={-1}>{t("apps.newHeading")}</h2>
             <p className="hint">
               {locale === "en"
                 ? "Only approved and current documents can be attached. JOBN prepares the package, and you always complete the final submission on the official website."
@@ -1733,7 +1765,7 @@ export default function ApplicationsPage() {
         {selectedApp && (
           <>
             <section className="panel" aria-labelledby="application-detail-heading">
-              <h2 id="application-detail-heading">
+              <h2 id="application-detail-heading" tabIndex={-1}>
                 Detalle de la candidatura:{" "}
                 {selectedAppJob
                   ? `${formatDisplayRole(selectedAppJob.title)} — ${selectedAppJob.company}`

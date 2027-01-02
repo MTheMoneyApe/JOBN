@@ -4,6 +4,17 @@ import Link from "next/link";
 import { FormEvent, useCallback, useEffect, useState } from "react";
 
 import {
+  allowedPolicies,
+  checkboxRuleBody,
+  defaultValueToOption,
+  effectivePolicy,
+  isSensitivePattern,
+  MAX_PATTERN_LENGTH,
+  optionToDefaultValue,
+  validateCustomPattern,
+  type CheckboxPolicy,
+} from "../_lib/checkbox-rules";
+import {
   classifyFactsError,
   factStateLabelKey,
   filterFacts,
@@ -19,8 +30,6 @@ import { type MessageKey } from "../_lib/i18n";
 import { unlockStorage } from "../_lib/storage-security";
 import { useI18n } from "./app-preferences-provider";
 import { StorageUnlockPanel } from "./storage-unlock-panel";
-
-type CheckboxPolicy = "auto_fill" | "ask_first" | "never_auto";
 
 type CheckboxRule = {
   id: string;
@@ -218,6 +227,10 @@ export function ProfileEditorPanel() {
   const [editDraft, setEditDraft] = useState<Record<string, string>>({});
   const [preferences, setPreferences] = useState<Preferences | null>(null);
   const [checkboxRules, setCheckboxRules] = useState<CheckboxRule[]>([]);
+  const [newRulePattern, setNewRulePattern] = useState("");
+  const [newRulePolicy, setNewRulePolicy] = useState<CheckboxPolicy>("ask_first");
+  const [newRuleDefault, setNewRuleDefault] = useState<boolean | null>(null);
+  const [ruleFeedback, setRuleFeedback] = useState({ text: "", failed: false });
   const [questsToday, setQuestsToday] = useState<QuestsToday | null>(null);
   const [questAnswers, setQuestAnswers] = useState<Record<string, string>>({});
   const [questPolicies, setQuestPolicies] = useState<Record<string, CheckboxPolicy>>({});
@@ -665,8 +678,13 @@ export function ProfileEditorPanel() {
       const body =
         quest.quest_type === "checkbox_pref"
           ? {
-              policy: questPolicies[quest.id] ?? "ask_first",
-              confirm_auto_fill: (questPolicies[quest.id] ?? "ask_first") === "auto_fill",
+              ...checkboxRuleBody(
+                quest.payload.field_pattern ?? "",
+                questPolicies[quest.id] ?? "ask_first",
+                checkboxRules.find(
+                  (rule) => rule.field_pattern === quest.payload.field_pattern,
+                )?.default_value ?? null,
+              ),
             }
           : {
               answer: questAnswers[quest.id] ?? "",
@@ -699,26 +717,88 @@ export function ProfileEditorPanel() {
     });
   }
 
-  async function saveCheckboxRule(rule: CheckboxRule, policy: CheckboxPolicy) {
-    if (!profile) return;
+  async function putCheckboxRule(
+    pattern: string,
+    policy: CheckboxPolicy,
+    defaultValue: boolean | null,
+    successKey: MessageKey,
+  ): Promise<boolean> {
+    if (!profile) return false;
+    let saved = false;
+    setRuleFeedback({ text: "", failed: false });
     await run(async () => {
-      const updated = await request<CheckboxRule>(
-        `/api/v1/profiles/${profile.id}/checkbox-rules/${rule.field_pattern}`,
-        {
-          method: "PUT",
-          body: JSON.stringify({
-            policy,
-            default_value: rule.default_value,
-            confirm_auto_fill: policy === "auto_fill",
-          }),
-        },
-      );
-      setCheckboxRules((current) =>
-        current.map((item) => (item.id === updated.id ? updated : item)),
-      );
-      setNotice(t("profile.noticeCheckboxSaved"));
+      try {
+        const updated = await request<CheckboxRule>(
+          `/api/v1/profiles/${profile.id}/checkbox-rules/${encodeURIComponent(pattern)}`,
+          {
+            method: "PUT",
+            body: JSON.stringify(checkboxRuleBody(pattern, policy, defaultValue)),
+          },
+        );
+        setCheckboxRules((current) =>
+          current.some((item) => item.id === updated.id)
+            ? current.map((item) => (item.id === updated.id ? updated : item))
+            : [...current, updated].sort((x, y) =>
+                x.field_pattern < y.field_pattern ? -1 : 1,
+              ),
+        );
+        setRuleFeedback({ text: t(successKey), failed: false });
+        saved = true;
+      } catch (reason) {
+        setRuleFeedback({
+          text: reason instanceof Error ? reason.message : t("profile.unexpectedError"),
+          failed: true,
+        });
+      }
     });
+    return saved;
   }
+
+  async function addCheckboxRule(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const problem = validateCustomPattern(
+      newRulePattern,
+      checkboxRules.map((rule) => rule.field_pattern),
+    );
+    if (problem) {
+      setRuleFeedback({
+        text: t(
+          problem === "duplicate"
+            ? "profile.checkboxPatternDuplicate"
+            : "profile.checkboxPatternInvalid",
+        ),
+        failed: true,
+      });
+      return;
+    }
+    const saved = await putCheckboxRule(
+      newRulePattern.trim(),
+      newRulePolicy,
+      newRuleDefault,
+      "profile.noticeCheckboxAdded",
+    );
+    if (saved) {
+      setNewRulePattern("");
+      setNewRulePolicy("ask_first");
+      setNewRuleDefault(null);
+    }
+  }
+
+  function policyOptions(pattern: string) {
+    return allowedPolicies(pattern).map((policy) => (
+      <option key={policy} value={policy}>
+        {t(policyLabelKey(policy))}
+      </option>
+    ));
+  }
+
+  const defaultValueOptions = (
+    <>
+      <option value="">{t("profile.checkboxDefaultNone")}</option>
+      <option value="true">{t("profile.checkboxDefaultYes")}</option>
+      <option value="false">{t("profile.checkboxDefaultNo")}</option>
+    </>
+  );
 
   async function exportProfile() {
     if (!profile) return;
@@ -1462,9 +1542,7 @@ export function ProfileEditorPanel() {
                               }))
                             }
                           >
-                            <option value="ask_first">{t("profile.checkboxPolicyAsk")}</option>
-                            <option value="never_auto">{t("profile.checkboxPolicyNever")}</option>
-                            <option value="auto_fill">{t("profile.checkboxPolicyAuto")}</option>
+                            {policyOptions(quest.payload.field_pattern ?? "")}
                           </select>
                         </label>
                       ) : (
@@ -1504,30 +1582,137 @@ export function ProfileEditorPanel() {
             )}
             <h3>{t("profile.checkboxHeading")}</h3>
             <p>{t("profile.checkboxIntro")}</p>
-            <ul>
-              {checkboxRules.map((rule) => (
-                <li className="item" key={rule.id}>
-                  <span>
-                    {rule.field_pattern}{" "}
-                    <span className="badge">{t(policyLabelKey(rule.policy))}</span>
-                  </span>
-                  <label>
-                    {t("profile.checkboxSave")}
-                    <select
-                      value={rule.policy}
-                      onChange={(event) =>
-                        void saveCheckboxRule(rule, event.target.value as CheckboxPolicy)
-                      }
-                      disabled={busy}
-                    >
-                      <option value="auto_fill">{t("profile.checkboxPolicyAuto")}</option>
-                      <option value="ask_first">{t("profile.checkboxPolicyAsk")}</option>
-                      <option value="never_auto">{t("profile.checkboxPolicyNever")}</option>
-                    </select>
-                  </label>
-                </li>
-              ))}
+            <p className="external-warning">{t("profile.checkboxSensitiveWarning")}</p>
+            <ul className="item-list plain-list">
+              {checkboxRules.map((rule) => {
+                const policy = effectivePolicy(rule.field_pattern, rule.policy);
+                return (
+                  <li className="item" key={rule.id}>
+                    <div>
+                      <span className="actions">
+                        <strong>{rule.field_pattern}</strong>
+                        <span className="badge">{t(policyLabelKey(policy))}</span>
+                        {isSensitivePattern(rule.field_pattern) ? (
+                          <span className="badge">{t("profile.checkboxSensitiveBadge")}</span>
+                        ) : null}
+                      </span>
+                      {policy === "auto_fill" && rule.default_value === null ? (
+                        <p>{t("profile.checkboxAutoNeedsValue")}</p>
+                      ) : null}
+                      {policy === "never_auto" && rule.default_value !== null ? (
+                        <p>{t("profile.checkboxNeverHint")}</p>
+                      ) : null}
+                    </div>
+                    <div className="actions compact-controls">
+                      <label>
+                        {t("profile.checkboxSave")}
+                        <select
+                          aria-label={`${t("profile.checkboxSave")}: ${rule.field_pattern}`}
+                          value={policy}
+                          onChange={(event) =>
+                            void putCheckboxRule(
+                              rule.field_pattern,
+                              event.target.value as CheckboxPolicy,
+                              rule.default_value,
+                              "profile.noticeCheckboxSaved",
+                            )
+                          }
+                          disabled={busy}
+                        >
+                          {policyOptions(rule.field_pattern)}
+                        </select>
+                      </label>
+                      <label>
+                        {t("profile.checkboxDefaultLabel")}
+                        <select
+                          aria-label={`${t("profile.checkboxDefaultLabel")}: ${rule.field_pattern}`}
+                          value={defaultValueToOption(rule.default_value)}
+                          onChange={(event) => {
+                            const next = optionToDefaultValue(event.target.value);
+                            void putCheckboxRule(
+                              rule.field_pattern,
+                              policy,
+                              next,
+                              next === null
+                                ? "profile.noticeCheckboxCleared"
+                                : "profile.noticeCheckboxSaved",
+                            );
+                          }}
+                          disabled={busy}
+                        >
+                          {defaultValueOptions}
+                        </select>
+                      </label>
+                      {rule.default_value !== null ? (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          aria-label={`${t("profile.checkboxDefaultClear")}: ${rule.field_pattern}`}
+                          onClick={() =>
+                            void putCheckboxRule(
+                              rule.field_pattern,
+                              policy,
+                              null,
+                              "profile.noticeCheckboxCleared",
+                            )
+                          }
+                        >
+                          {t("profile.checkboxDefaultClear")}
+                        </button>
+                      ) : null}
+                    </div>
+                  </li>
+                );
+              })}
             </ul>
+            <form className="compact-form" onSubmit={addCheckboxRule}>
+              <h4>{t("profile.checkboxAddHeading")}</h4>
+              <div className="actions compact-controls">
+                <label>
+                  {t("profile.checkboxPatternLabel")}
+                  <input
+                    value={newRulePattern}
+                    onChange={(event) => setNewRulePattern(event.target.value)}
+                    aria-describedby="checkbox-pattern-hint"
+                    required
+                    maxLength={MAX_PATTERN_LENGTH}
+                  />
+                </label>
+                <label>
+                  {t("profile.checkboxSave")}
+                  <select
+                    value={effectivePolicy(newRulePattern, newRulePolicy)}
+                    onChange={(event) => setNewRulePolicy(event.target.value as CheckboxPolicy)}
+                  >
+                    {policyOptions(newRulePattern)}
+                  </select>
+                </label>
+                <label>
+                  {t("profile.checkboxDefaultLabel")}
+                  <select
+                    value={defaultValueToOption(newRuleDefault)}
+                    onChange={(event) => setNewRuleDefault(optionToDefaultValue(event.target.value))}
+                  >
+                    {defaultValueOptions}
+                  </select>
+                </label>
+                <button type="submit" disabled={busy}>
+                  {t("profile.checkboxAdd")}
+                </button>
+              </div>
+              <p className="hint" id="checkbox-pattern-hint">
+                {t("profile.checkboxPatternHint")}
+              </p>
+              {isSensitivePattern(newRulePattern) ? (
+                <p className="external-warning">{t("profile.checkboxCustomSensitive")}</p>
+              ) : null}
+            </form>
+            <div
+              className={ruleFeedback.failed ? "error-banner" : "announcer"}
+              role={ruleFeedback.failed ? "alert" : "status"}
+            >
+              {ruleFeedback.text}
+            </div>
           </section>
 
           <section className="panel" aria-labelledby="profile-privacy-heading">
