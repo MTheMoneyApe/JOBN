@@ -113,7 +113,7 @@ _COPY: dict[str, tuple[str, str]] = {
     "sum_strong": ("Tu punto más sólido: {dim}.", "Your strongest area: {dim}."),
     "sum_best": ("Mejor respuesta: {cat} ({score}/100).", "Best answer: {cat} ({score}/100)."),
     "sum_none": ("Completaste la práctica. Ahora tienes una referencia para mejorar.", "You finished the practice and now have a baseline to improve on."),
-    "sum_weak": ("Refuerza {cat} ({score}/100).", "Strengthen {cat} ({score}/100)."),
+    "sum_weak": ("Refuerza tus respuestas sobre {cat} ({score}/100).", "Strengthen your answers on {cat} ({score}/100)."),
     "sum_gap": ("Prepara una respuesta honesta y un plan sobre {gap}.", "Prepare an honest answer and a plan for {gap}."),
     "sum_no_gap": ("Ninguna respuesta quedó por debajo de 70.", "No answer scored below 70."),
     "next_clarity": (
@@ -281,6 +281,7 @@ def generate_questions(ctx: InterviewContext, locale: Locale, variant: int = 0) 
     )
     frequent = [w for w, _ in Counter(keywords(ctx.description)).most_common(12)]
     job_terms = _unique(reqs + keywords(ctx.title) + frequent, 14)
+    suggested = _unique(reqs or [ctx.title], 5)
     base = {"title": ctx.title, "company": ctx.company}
 
     def q(category: Category, key: str, focus: list[str] | None = None, **extra: Any) -> Question:
@@ -288,6 +289,7 @@ def generate_questions(ctx: InterviewContext, locale: Locale, variant: int = 0) 
         data: dict[str, Any] = {
             "keywords": _unique((focus or []) + job_terms, 14),
             "company": ctx.company,
+            "requirements": suggested,
         }
         if "gap" in extra:
             data["gap"] = extra["gap"]
@@ -474,14 +476,17 @@ def evaluate(
         (strengths if honest else improvements).append(t("s_honest") if honest else t("i_honest", gap=gap))
         (strengths if plan else improvements).append(t("s_plan" if plan else "i_plan"))
         # A concrete plan is the relevant evidence for a gap.
-        evidence = max(evidence, (40 if plan else 0) + (30 if numbers else 0) + (30 if grounded or example else 0))
+        evidence = (40 if plan else 0) + (30 if numbers else 0) + (30 if grounded or example else 0)
+        if not honest:
+            evidence = min(evidence, 40)
     else:
         needed = 2 if category in {"behavioral", "closing"} else 3
         needed = max(1, min(needed, len(terms)))
         alignment = 10 + 90 * min(len(hits), needed) / needed if terms else 50
         if hits:
             strengths.append(t("s_keywords", items=_join_natural(hits[:3], locale)))
-        missing = [term for term in terms if term not in hits][:3]
+        pool = focus.get("requirements") or terms
+        missing = [term for term in pool if not mentions(answer, term)][:3]
         if len(hits) < needed and missing:
             improvements.append(t("i_keywords", items=_join_natural(missing, locale)))
     if closing:
