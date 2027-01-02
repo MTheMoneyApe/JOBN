@@ -31,6 +31,8 @@ from .application_service import ApplicationService
 from .application_tracking_router import create_application_tracking_router
 from .application_tracking_service import ApplicationTrackingService
 from .backup import MAX_BACKUP_BYTES
+from .burst_queue_router import create_burst_queue_router
+from .burst_queue_service import BurstQueueService
 from .career_agent_router import create_career_agent_router
 from .career_agent_service import CareerAgentService
 from .communications_router import create_communications_router
@@ -608,6 +610,9 @@ def create_app(
         )
     )
     fastapi_app.include_router(create_quest_router(get_quest_service, require_storage))
+    fastapi_app.include_router(
+        create_burst_queue_router(lambda: BurstQueueService(get_repository()), require_storage)
+    )
     fastapi_app.include_router(create_voice_router(local_voice_briefing_service, require_storage))
     fastapi_app.include_router(
         create_voice_delivery_router(local_voice_delivery_service, require_storage)
