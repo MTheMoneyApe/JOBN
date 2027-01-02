@@ -832,6 +832,11 @@ export default function JobsPage() {
                                   })}
                                 </span>
                               )}
+                              {job.provenance_state === "browser_user_captured" && (
+                                <span className="badge provenance-badge">
+                                  {t("matches.provenanceBrowser")}
+                                </span>
+                              )}
                             </div>
                             <h3>{displayTitle}</h3>
                             <p>{job.company}</p>
@@ -922,6 +927,11 @@ export default function JobsPage() {
                         {t("discover.matchBadge", {
                           score: Math.round(selected.match_score as number),
                         })}
+                      </span>
+                    )}
+                    {selected.provenance_state === "browser_user_captured" && (
+                      <span className="badge provenance-badge">
+                        {t("matches.provenanceBrowser")}
                       </span>
                     )}
                   </div>

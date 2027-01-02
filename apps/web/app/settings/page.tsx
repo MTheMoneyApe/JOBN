@@ -861,15 +861,19 @@ export default function SettingsPage() {
               {locale === "en" ? (
                 <>
                   Copy the loopback URL and, only when requested, the session token to connect the
-                  unpacked MV3 extension to this local engine. In WSL2 the extension can continue
-                  using <code className="diag-code">http://127.0.0.1:8000</code> and{" "}
+                  unpacked MV3 extension to this local engine. In packaged Desktop the port is
+                  ephemeral and changes on every launch, so recopy the current URL and token after
+                  restarting JOBN. In WSL2 the extension can continue using{" "}
+                  <code className="diag-code">http://127.0.0.1:8000</code> and{" "}
                   <code className="diag-code">/api/session</code>.
                 </>
               ) : (
                 <>
                   Copia la URL loopback y, solo si lo pides, el token de sesión para cargar la
-                  extensión MV3 unpacked contra este motor local. En WSL2 la extensión puede seguir
-                  usando <code className="diag-code">http://127.0.0.1:8000</code> y{" "}
+                  extensión MV3 unpacked contra este motor local. En Desktop empaquetado el puerto
+                  es efímero y cambia en cada arranque, así que vuelve a copiar la URL y el token
+                  actuales después de reiniciar JOBN. En WSL2 la extensión puede seguir usando{" "}
+                  <code className="diag-code">http://127.0.0.1:8000</code> y{" "}
                   <code className="diag-code">/api/session</code>.
                 </>
               )}
@@ -938,6 +942,20 @@ export default function SettingsPage() {
               >
                 {locale === "en" ? "Copy session token" : "Copiar token de sesión"}
               </button>
+              <button
+                type="button"
+                disabled={busy || !apiBaseUrl || !token || !tokenRevealed}
+                onClick={() =>
+                  void copyText(
+                    `${apiBaseUrl}\n${token}`,
+                    locale === "en"
+                      ? "URL and token copied. Paste both into the extension."
+                      : "URL y token copiados. Pégalos en la extensión.",
+                  )
+                }
+              >
+                {locale === "en" ? "Copy URL and token" : "Copiar URL y token"}
+              </button>
             </div>
             <p className="privacy-note">
               {locale === "en" ? (
@@ -946,7 +964,8 @@ export default function SettingsPage() {
                   / <code className="diag-code">localhost</code>). JOBN displays it only after an
                   explicit click, never writes it to logs, and never persists it in browser storage.
                   In packaged Desktop, <code className="diag-code">/api/session</code> is
-                  unavailable: paste the URL and token into the extension popup.
+                  unavailable: paste the current URL and token into the extension popup after every
+                  Desktop restart.
                 </>
               ) : (
                 <>
@@ -955,7 +974,7 @@ export default function SettingsPage() {
                   de un clic explícito, no lo escribe en registros y no lo persiste en el
                   almacenamiento del navegador. En Desktop empaquetado,{" "}
                   <code className="diag-code">/api/session</code> no está disponible: pega la URL y
-                  el token en el popup de la extensión.
+                  el token actuales en el popup de la extensión después de cada reinicio de Desktop.
                 </>
               )}
             </p>

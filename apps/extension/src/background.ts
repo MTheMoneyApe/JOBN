@@ -55,6 +55,42 @@ async function ensureToken(base: string, existing: string | null): Promise<strin
   return token;
 }
 
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+}
+
+async function pingContentScript(tabId: number): Promise<boolean> {
+  try {
+    const response = (await chrome.tabs.sendMessage(tabId, { type: "JOBN_PING" })) as
+      | { ok?: boolean }
+      | undefined;
+    return response?.ok === true;
+  } catch {
+    return false;
+  }
+}
+
+async function injectContentScript(tabId: number): Promise<{ ok: boolean; error?: string }> {
+  await chrome.scripting.executeScript({
+    target: { tabId },
+    files: ["content.js"],
+  });
+  for (const waitMs of [0, 40, 120]) {
+    if (waitMs > 0) {
+      await sleep(waitMs);
+    }
+    if (await pingContentScript(tabId)) {
+      return { ok: true };
+    }
+  }
+  return {
+    ok: false,
+    error: "La página aún no responde. Vuelve a pulsar la acción.",
+  };
+}
+
 async function apiCall(path: string, method: string, body: unknown): Promise<unknown> {
   if (!path.startsWith("/")) {
     throw new Error("API path must be relative.");
@@ -81,7 +117,8 @@ async function apiCall(path: string, method: string, body: unknown): Promise<unk
       status: 0,
       error: {
         code: "api_unreachable",
-        message: "JOBN local API is stopped or unreachable on loopback.",
+        message:
+          "JOBN Desktop o la API local están cerrados. Ábrelos en este equipo. Si usas Desktop, el puerto cambia en cada arranque: copia de nuevo la URL y el token desde Ajustes → Emparejamiento de la extensión y pulsa Reintentar.",
       },
     };
   }
@@ -127,7 +164,8 @@ async function connectionStatus(): Promise<unknown> {
       locked: null,
       session: false,
       base,
-      message: "JOBN local API is stopped. Start JOBN on this computer, then retry.",
+      message:
+        "JOBN Desktop o la API local están cerrados. Ábrelos en este equipo. Si usas Desktop, el puerto cambia en cada arranque: copia de nuevo la URL y el token desde Ajustes → Emparejamiento de la extensión y pulsa Reintentar.",
     };
   }
 
@@ -141,7 +179,7 @@ async function connectionStatus(): Promise<unknown> {
       desktopTokenRequired: true,
       base,
       message:
-        "Loopback API is running, but no session token is available. Paste the desktop session token if JOBN Desktop is in use.",
+        "La API local está en marcha, pero falta el token de sesión. Si usas JOBN Desktop, copia la URL y el token desde Ajustes → Emparejamiento de la extensión.",
     };
   }
   const status = await fetch(`${base}/api/v1/storage/status`, {
@@ -154,7 +192,8 @@ async function connectionStatus(): Promise<unknown> {
       locked: null,
       session: false,
       base,
-      message: "Session token was rejected. Reconnect or paste a current token.",
+      message:
+        "El token de sesión fue rechazado. Si el puerto de Desktop cambió, copia de nuevo la URL y el token desde Ajustes.",
     };
   }
   const payload = (await status.json()) as { locked?: boolean; unlocked?: boolean };
@@ -165,8 +204,8 @@ async function connectionStatus(): Promise<unknown> {
     session: true,
     base,
     message: locked
-      ? "Encrypted storage is locked. Unlock JOBN, then retry."
-      : "Connected to the local JOBN API.",
+      ? "El almacenamiento cifrado está bloqueado. Desbloquea JOBN y pulsa Reintentar."
+      : "Conectado a la API local de JOBN.",
   };
 }
 
@@ -182,11 +221,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     }
     if (request.type === "JOBN_INJECT") {
       const inject = request as InjectRequest;
-      await chrome.scripting.executeScript({
-        target: { tabId: inject.tabId },
-        files: ["content.js"],
-      });
-      return { ok: true };
+      return injectContentScript(inject.tabId);
     }
     return { ok: false, error: "Unknown background request" };
   };

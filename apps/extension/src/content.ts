@@ -5,6 +5,7 @@
  */
 
 type ContentRequest =
+  | { type: "JOBN_PING" }
   | { type: "JOBN_EXTRACT_JOB" }
   | { type: "JOBN_INSPECT_FORMS" }
   | { type: "JOBN_FILL_FIELD"; fieldId: string; value: string; confirmed: boolean };
@@ -153,6 +154,10 @@ function fillField(fieldId: string, value: string, confirmed: boolean): { ok: bo
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   const request = message as ContentRequest;
   try {
+    if (request.type === "JOBN_PING") {
+      sendResponse({ ok: true });
+      return;
+    }
     if (request.type === "JOBN_EXTRACT_JOB") {
       sendResponse({ ok: true, snapshot: collectSnapshot() });
       return;

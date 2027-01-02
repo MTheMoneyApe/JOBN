@@ -1555,6 +1555,14 @@
     letter-spacing: 0.04em;
   }
 
+  .badge.provenance-badge {
+    border-color: var(--lilac-border);
+    background: var(--lilac-soft);
+    color: var(--lilac);
+    font-weight: 800;
+    letter-spacing: 0.04em;
+  }
+
   .badge.category-web3 {
     border-color: var(--lilac-border);
     background: var(--lilac-soft);

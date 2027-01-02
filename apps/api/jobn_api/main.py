@@ -200,6 +200,64 @@ class DesktopOriginMiddleware:
         await self.app(scope, receive, send)
 
 
+class ExtensionPrivateNetworkMiddleware:
+    """Grant Chrome/Edge PNA only to unpacked extension origins in desktop mode.
+
+    Starlette CORS rejects private-network preflights when the global flag is off,
+    so desktop mode answers extension PNA preflights here and leaves Tauri denied.
+    """
+
+    allow_methods = "GET, POST, PUT, PATCH, DELETE"
+    allow_headers = (
+        "Accept, Accept-Language, Content-Language, Content-Type, X-JOBN-Confirm, X-JOBN-Session"
+    )
+
+    def __init__(self, app: ASGIApp):
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or scope.get("method") != "OPTIONS":
+            await self.app(scope, receive, send)
+            return
+
+        origin = ""
+        requested_method = ""
+        requested_headers = ""
+        wants_private_network = False
+        for header_name, header_value in scope.get("headers", []):
+            lowered = header_name.lower()
+            decoded = header_value.decode("latin-1").strip()
+            if lowered == b"origin":
+                origin = decoded.rstrip("/")
+            elif lowered == b"access-control-request-method":
+                requested_method = decoded.upper()
+            elif lowered == b"access-control-request-headers":
+                requested_headers = decoded
+            elif lowered == b"access-control-request-private-network":
+                wants_private_network = decoded.lower() == "true"
+
+        if not (wants_private_network and is_browser_extension_origin(origin)):
+            await self.app(scope, receive, send)
+            return
+
+        allowed_methods = {item.strip() for item in self.allow_methods.split(",")}
+        if requested_method and requested_method not in allowed_methods:
+            await self.app(scope, receive, send)
+            return
+
+        response = Response(status_code=200)
+        response.headers["Access-Control-Allow-Origin"] = origin
+        response.headers["Access-Control-Allow-Methods"] = self.allow_methods
+        response.headers["Access-Control-Allow-Headers"] = requested_headers or self.allow_headers
+        response.headers["Access-Control-Allow-Private-Network"] = "true"
+        response.headers["Access-Control-Max-Age"] = "600"
+        response.headers["Vary"] = (
+            "Origin, Access-Control-Request-Method, Access-Control-Request-Headers, "
+            "Access-Control-Request-Private-Network"
+        )
+        await response(scope, receive, send)
+
+
 def _cors_web_origins(primary: str) -> list[str]:
     normalized = primary.rstrip("/")
     aliases = {
@@ -500,6 +558,7 @@ def create_app(
         allow_private_network=not is_desktop,
     )
     if is_desktop:
+        fastapi_app.add_middleware(ExtensionPrivateNetworkMiddleware)
         fastapi_app.add_middleware(DesktopOriginMiddleware, allowed_origins=cors_origins)
     fastapi_app.add_middleware(TrustedHostMiddleware, allowed_hosts=allowed_hosts)
 

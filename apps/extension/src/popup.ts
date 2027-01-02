@@ -47,11 +47,37 @@ async function activeTabId(): Promise<number> {
   return tabId;
 }
 
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+}
+
 async function injectAndSend(message: unknown): Promise<Record<string, unknown>> {
   const tabId = await activeTabId();
-  await chrome.runtime.sendMessage({ type: "JOBN_INJECT", tabId });
-  const response = (await chrome.tabs.sendMessage(tabId, message)) as Record<string, unknown>;
-  return response ?? { ok: false, error: "Sin respuesta de la página." };
+  const injected = (await chrome.runtime.sendMessage({ type: "JOBN_INJECT", tabId })) as
+    | { ok?: boolean; error?: string }
+    | undefined;
+  if (injected && injected.ok === false) {
+    throw new Error(injected.error ?? "No se pudo preparar la página.");
+  }
+  let lastError: unknown;
+  for (const waitMs of [0, 50, 150]) {
+    if (waitMs > 0) {
+      await sleep(waitMs);
+    }
+    try {
+      const response = (await chrome.tabs.sendMessage(tabId, message)) as
+        | Record<string, unknown>
+        | undefined;
+      if (response) {
+        return response;
+      }
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error("Sin respuesta de la página.");
 }
 
 async function api(path: string, method = "GET", body?: unknown): Promise<ApiResult> {
@@ -68,13 +94,13 @@ function apiError(result: ApiResult): string {
     return result.error.message;
   }
   if (result.status === 0) {
-    return "La API local de JOBN está detenida.";
+    return "JOBN Desktop o la API local están cerrados. Ábrelos y, si el puerto de Desktop cambió, copia de nuevo la URL y el token desde Ajustes.";
   }
   if (result.status === 401) {
-    return "Sesión local inválida. Revisa el token.";
+    return "Sesión local inválida. Revisa el token o vuelve a copiarlo desde Ajustes.";
   }
   if (result.status === 423) {
-    return "El almacenamiento cifrado está bloqueado. Desbloquea JOBN.";
+    return "El almacenamiento cifrado está bloqueado. Desbloquea JOBN y pulsa Reintentar.";
   }
   const payload = result.payload as { detail?: { error?: { message?: string } }; error?: { message?: string } } | undefined;
   return (
@@ -138,10 +164,11 @@ async function saveJob(event: Event): Promise<void> {
     throw new Error(apiError(result));
   }
   const body = result.payload as { deduplicated?: boolean; job?: { title?: string } };
+  const saved = body.deduplicated
+    ? "Oferta actualizada en JOBN (URL ya existente)."
+    : `Oferta guardada: ${body.job?.title ?? payload.title}.`;
   setFeedback(
-    body.deduplicated
-      ? "Oferta actualizada en JOBN (URL ya existente)."
-      : `Oferta guardada: ${body.job?.title ?? payload.title}.`,
+    `${saved} Siguiente paso: ábrela en Explorar (/jobs) en JOBN Desktop y pulsa Calcular afinidad.`,
   );
 }
 
@@ -214,23 +241,27 @@ function renderAssistFields(fields: AssistField[]): void {
       const fill = document.createElement("button");
       fill.type = "button";
       fill.textContent = "Rellenar este campo";
-      fill.addEventListener("click", async () => {
-        const confirmed = window.confirm(
-          "¿Rellenar solo este campo? JOBN no enviará el formulario.",
+      fill.addEventListener("click", () => {
+        void (async () => {
+          const confirmed = window.confirm(
+            "¿Rellenar solo este campo? JOBN no enviará el formulario.",
+          );
+          if (!confirmed) {
+            return;
+          }
+          const response = await injectAndSend({
+            type: "JOBN_FILL_FIELD",
+            fieldId: field.field_id,
+            value: field.suggested_value ?? "",
+            confirmed: true,
+          });
+          if (!response.ok) {
+            throw new Error(String(response.error ?? "No se pudo rellenar el campo."));
+          }
+          setFeedback("Campo rellenado. Revisa el formulario y envíalo tú.");
+        })().catch((error: unknown) =>
+          setFeedback(error instanceof Error ? error.message : "No se pudo rellenar el campo."),
         );
-        if (!confirmed) {
-          return;
-        }
-        const response = await injectAndSend({
-          type: "JOBN_FILL_FIELD",
-          fieldId: field.field_id,
-          value: field.suggested_value ?? "",
-          confirmed: true,
-        });
-        if (!response.ok) {
-          throw new Error(String(response.error ?? "No se pudo rellenar el campo."));
-        }
-        setFeedback("Campo rellenado. Revisa el formulario y envíalo tú.");
       });
       card.append(copy, fill);
     }

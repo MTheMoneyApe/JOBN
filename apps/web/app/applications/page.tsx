@@ -1927,10 +1927,13 @@ export default function ApplicationsPage() {
                   aria-describedby="confirm-open-desc"
                 >
                   <div className="external-warning">
-                    <h3 id="confirm-open-heading">Vas a salir de JOBN</h3>
+                    <h3 id="confirm-open-heading">
+                      {locale === "en" ? "You are leaving JOBN" : "Vas a salir de JOBN"}
+                    </h3>
                     <p id="confirm-open-desc">
-                      Se abrirá la página oficial del empleador. JOBN no iniciará sesión, no
-                      rellenará el formulario y no enviará la candidatura por ti.
+                      {locale === "en"
+                        ? "The employer's official page will open. JOBN will not sign in and will never submit the application for you. The browser extension may assist confirmed fields; the final submit always stays manual."
+                        : "Se abrirá la página oficial del empleador. JOBN no iniciará sesión y nunca enviará la candidatura por ti. La extensión puede asistir campos confirmados; el envío final siempre es manual."}
                     </p>
                     <p className="meta">Destino oficial: {effectiveAppUrl}</p>
                     <div className="button-row">

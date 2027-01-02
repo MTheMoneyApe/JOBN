@@ -20,8 +20,10 @@
       <p id="status-line" role="status">Comprobando API en loopback…</p>
       <p>
         WSL2 / web: deja la URL en <code>http://127.0.0.1:8000</code> y el token vacío;
-        JOBN obtiene la sesión con <code>/api/session</code>. Desktop empaquetado: copia
-        la URL y el token desde Ajustes → Emparejamiento de la extensión.
+        JOBN obtiene la sesión con <code>/api/session</code>. Desktop empaquetado: el
+        puerto es efímero y cambia en cada arranque. Copia la URL y el token desde
+        Ajustes → Emparejamiento de la extensión. Si JOBN Desktop está cerrado o el
+        almacenamiento está bloqueado, el estado de arriba lo indica.
       </p>
       <label for="api-base">URL loopback</label>
       <input
@@ -47,6 +49,10 @@
     <section id="panel-capture" aria-labelledby="capture-title">
       <h2 id="capture-title">Captura HITL</h2>
       <p>Solo se lee la pestaña activa cuando pulsas el botón. Revisa y edita antes de guardar.</p>
+      <p>
+        Tras guardar, abre Explorar (<code>/jobs</code>) en JOBN Desktop y calcula la
+        afinidad. La captura no puntúa la oferta por sí sola.
+      </p>
       <button id="extract-job" type="button">Leer oferta de esta página</button>
       <form id="capture-form" hidden>
         <label for="job-title">Título</label>

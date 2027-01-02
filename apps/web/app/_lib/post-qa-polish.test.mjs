@@ -47,6 +47,9 @@ test("Applications (/applications) collapses optional voice panel below question
   assert.match(appsPageSource, /formatLocalDateTime\(selectedApp\.created_at, locale\)/);
   assert.match(appsPageSource, /formatLocalDateTime\(ev\.created_at, locale\)/);
   assert.match(appsPageSource, /<details className="settings-advanced" data-optional-voice="true">/);
+  assert.doesNotMatch(appsPageSource, /no rellenará el formulario/);
+  assert.match(appsPageSource, /el envío final siempre es manual/);
+  assert.match(appsPageSource, /the final submit always stays manual/);
   const questionsIndex = appsPageSource.indexOf("apps.questionsHeading");
   const voiceIndex = appsPageSource.indexOf('data-optional-voice="true"');
   assert.ok(questionsIndex > 0 && voiceIndex > questionsIndex, "Voice panel must appear below questions");

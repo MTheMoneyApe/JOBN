@@ -48,6 +48,17 @@ test("popup accepts custom Desktop loopback URL and manual session token", () =>
   assert.equal(popupHtml.includes("http://127.0.0.1:8000"), true);
   assert.equal(popupHtml.includes("/api/session"), true);
   assert.equal(popupHtml.includes("Ajustes"), true);
+  assert.equal(popupHtml.includes("puerto es efímero"), true);
+  assert.equal(popupHtml.includes("/jobs"), true);
+  assert.equal(popupHtml.includes("Calcular afinidad") || popupHtml.includes("calcula la"), true);
+
+  assert.equal(popupTs.includes("waitMs of [0, 50, 150]"), true);
+  assert.equal(popupTs.includes(".catch((error: unknown) =>"), true);
+  assert.equal(popupTs.includes("Siguiente paso"), true);
+  assert.equal(backgroundTs.includes("JOBN_PING"), true);
+  assert.equal(backgroundTs.includes("waitMs of [0, 40, 120]"), true);
+  assert.equal(backgroundTs.includes("api_unreachable"), true);
+  assert.equal(backgroundTs.includes("almacenamiento cifrado está bloqueado"), true);
 
   assert.equal(popupTs.includes("normalizeLoopbackApiBase"), true);
   assert.equal(popupTs.includes("chrome.storage.session.set({ jobnSessionToken: token })"), true);
