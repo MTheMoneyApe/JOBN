@@ -7,7 +7,8 @@ Core privacy, security, and local-first guarantees:
 - Explicit user authorization gate (`explicit_user_authorization=True`) required before any
   outbound synthesis request.
 - Accepts ONLY validated, privacy-minimized `VoiceBriefing` objects from `voice_briefing.py`
-  (`<= 2000` chars, non-empty, `contains_sensitive_data=False`, defense-in-depth PII sweep).
+  (`<= 2000` chars, non-empty, `contains_sensitive_data=False`, defense-in-depth PII sweep)
+  and, through `synthesize_interview_question`, one bounded mock interview question.
 - Trusted HTTPS destination ONLY (`https://api.elevenlabs.io`); blocks HTTP, arbitrary hosts,
   embedded credentials, path/query injection, redirects (`follow_redirects=False`), and
   automatic retries (single attempt only).
@@ -33,6 +34,8 @@ from .voice_briefing import (
     VoiceBriefingMetadata,
     _strip_pii_patterns,
 )
+
+MAX_INTERVIEW_QUESTION_CHARS = 600
 
 DEFAULT_ELEVENLABS_BASE_URL = "https://api.elevenlabs.io"
 TRUSTED_ELEVENLABS_HOSTS = frozenset({"api.elevenlabs.io"})
@@ -535,10 +538,67 @@ class ElevenLabsClient:
                 code="missing_credentials",
             )
 
+        audio_bytes, media_type, request_id = await self._request_audio(
+            resolved_voice_id, build_tts_payload(validated_briefing, model_id=self._model_id)
+        )
+        return ElevenLabsAudioResult(
+            audio_bytes=audio_bytes,
+            content_type=media_type,
+            byte_length=len(audio_bytes),
+            model_id=self._model_id,
+            output_format=self._output_format,
+            language=validated_briefing.language,
+            kind=validated_briefing.kind,
+            character_count=validated_briefing.character_count,
+            request_id=request_id,
+        )
+
+    async def synthesize_interview_question(
+        self,
+        question: str,
+        *,
+        language: str,
+        explicit_user_authorization: bool = False,
+    ) -> bytes:
+        """Synthesize one sanitized mock interview question into in-memory MP3 bytes."""
+        if explicit_user_authorization is not True:
+            raise ElevenLabsAuthorizationError(
+                "Explicit user authorization is required before calling ElevenLabs.",
+                code="explicit_authorization_required",
+            )
+        if (
+            not isinstance(question, str)
+            or not question.strip()
+            or len(question) > MAX_INTERVIEW_QUESTION_CHARS
+            or language not in ("en", "es")
+            or _CONTROL_CHAR_RE.search(question)
+        ):
+            raise ElevenLabsValidationError(
+                "Interview question is not valid for speech synthesis.",
+                code="invalid_transcript",
+            )
+        if _strip_pii_patterns(question)[1]:
+            raise ElevenLabsValidationError(
+                "Interview question failed defense-in-depth privacy validation.",
+                code="sensitive_data_blocked",
+            )
+        if self._api_key is None or self._voice_id is None:
+            raise ElevenLabsConfigurationError(
+                "ElevenLabs API credentials are not configured.",
+                code="missing_credentials",
+            )
+        payload = {"text": question, "model_id": self._model_id}
+        if self._model_id in LANGUAGE_CODE_SUPPORTED_MODELS:
+            payload["language_code"] = language
+        audio_bytes, _, _ = await self._request_audio(self._voice_id, payload)
+        return audio_bytes
+
+    async def _request_audio(
+        self, resolved_voice_id: str, payload: dict[str, str]
+    ) -> tuple[bytes, str, str | None]:
         # Defense-in-depth re-check of trusted HTTPS destination
         safe_base_url = validate_elevenlabs_base_url(self._base_url)
         url = f"{safe_base_url}/v1/text-to-speech/{resolved_voice_id}"
-        payload = build_tts_payload(validated_briefing, model_id=self._model_id)
         headers = {
             "xi-api-key": self._api_key,
             "Content-Type": "application/json",
@@ -630,15 +690,4 @@ class ElevenLabsClient:
                 retryable=True,
             ) from None
 
-        audio_bytes = bytes(buffer)
-        return ElevenLabsAudioResult(
-            audio_bytes=audio_bytes,
-            content_type=media_type,
-            byte_length=len(audio_bytes),
-            model_id=self._model_id,
-            output_format=self._output_format,
-            language=validated_briefing.language,
-            kind=validated_briefing.kind,
-            character_count=validated_briefing.character_count,
-            request_id=request_id,
-        )
+        return bytes(buffer), media_type, request_id

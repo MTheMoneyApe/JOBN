@@ -31,3 +31,16 @@ test("simulator sits beside the voice panel inside /applications", () => {
   assert.equal(/dangerouslySetInnerHTML|localStorage/.test(panel), false);
   assert.ok(read("./i18n.ts").includes("Iniciar simulacro local (sin API keys)"));
 });
+
+test("mock interview audio is consent-gated and released", async () => {
+  const { mockAudioError, mockAudioPath } = await import("./mock-interview.ts");
+  assert.equal(mockAudioPath("a/b", 2), "/api/v1/mock-interviews/a%2Fb/turns/2/audio");
+  assert.equal(mockAudioError(423), "mock.locked");
+  assert.equal(mockAudioError(503), "mock.audioUnavailable");
+  assert.equal(mockAudioError(502), "mock.audioError");
+  const audio = read("../_components/mock-interview-audio.tsx");
+  assert.ok(audio.includes("consent_external_tts: true"));
+  assert.ok(audio.includes("disabled={!consent || loading}"));
+  assert.ok(audio.includes("URL.revokeObjectURL"));
+  assert.ok(read("../_components/mock-interview-panel.tsx").includes("key={activeTurn.id}"));
+});
