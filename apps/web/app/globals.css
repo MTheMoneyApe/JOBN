@@ -2412,6 +2412,14 @@
     margin: 0;
   }
 
+  .mock-call summary {
+    cursor: pointer;
+  }
+
+  .mock-call > :not(summary) {
+    margin-block-start: 0.75rem;
+  }
+
   .mock-audio audio {
     max-inline-size: 100%;
   }

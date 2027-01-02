@@ -74,6 +74,7 @@ from .local_requirement_client import LocalRequirementClient
 from .matching_repository import MatchingRepository
 from .matching_router import create_matching_router
 from .matching_service import MatchingService
+from .mock_interview_call import MockInterviewCallService
 from .mock_interview_router import create_mock_interview_router
 from .mock_interview_service import MockInterviewService
 from .mock_interview_tts import MockInterviewTtsService
@@ -624,6 +625,10 @@ def create_app(
                 MockInterviewService(get_repository()),
                 fallback_client=build_optional_elevenlabs_client(get_settings()),
                 model_id=get_settings().elevenlabs_model_id,
+            ),
+            lambda: MockInterviewCallService(
+                MockInterviewService(get_repository()),
+                fallback_client=build_optional_vonage_client(get_settings()),
             ),
         )
     )

@@ -17,6 +17,7 @@ import {
 } from "../_lib/mock-interview";
 import { useI18n } from "./app-preferences-provider";
 import { MockInterviewAudio } from "./mock-interview-audio";
+import { MockInterviewCall } from "./mock-interview-call";
 
 type ErrorKey = "mock.loadError" | "mock.actionError" | "mock.locked";
 
@@ -108,6 +109,10 @@ export function MockInterviewPanel({
   const [focusTick, setFocusTick] = useState(0);
   const [ttsConfigured, setTtsConfigured] = useState<boolean | null>(null);
   const [ttsConsent, setTtsConsent] = useState(false);
+  const [callConfigured, setCallConfigured] = useState<boolean | null>(null);
+  const [callOpen, setCallOpen] = useState(false);
+  // Held in memory only, for the length of one practice session.
+  const [callPhone, setCallPhone] = useState("");
   const sessionId = session?.id ?? null;
 
   const base = `/api/v1/applications/${encodeURIComponent(applicationId)}/mock-interviews`;
@@ -146,8 +151,13 @@ export function MockInterviewPanel({
 
   useEffect(() => {
     setTtsConsent(false);
+    setCallOpen(false);
+    setCallPhone("");
     if (!sessionId) return;
     let active = true;
+    request<{ configured: boolean }>(`/api/v1/mock-interviews/call-status${scope}`)
+      .then((status) => active && setCallConfigured(status.configured === true))
+      .catch(() => active && setCallConfigured(null));
     request<{ configured: boolean }>(`/api/v1/mock-interviews/tts-status${scope}`)
       .then((status) => active && setTtsConfigured(status.configured === true))
       .catch(() => active && setTtsConfigured(null));
@@ -296,6 +306,20 @@ export function MockInterviewPanel({
                   configured={ttsConfigured}
                   consent={ttsConsent}
                   onConsentChange={setTtsConsent}
+                />
+              ) : null}
+              {open && !reviewedTurn && callConfigured !== null ? (
+                <MockInterviewCall
+                  key={`call-${activeTurn.id}`}
+                  token={token}
+                  profileId={profileId}
+                  sessionId={session.id}
+                  turnIndex={activeTurn.turn_index}
+                  configured={callConfigured}
+                  open={callOpen}
+                  phone={callPhone}
+                  onOpenChange={setCallOpen}
+                  onPhoneChange={setCallPhone}
                 />
               ) : null}
               {reviewedTurn ? (

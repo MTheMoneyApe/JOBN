@@ -38,11 +38,14 @@ from .voice_briefing import BriefingKind, BriefingLanguage, VoiceBriefing
 from .voice_delivery import (
     MAX_PHONE_BRIEFING_CHARS,
     VoiceDeliveryValidationError,
+    VonageTalkAction,
     VonageTalkLanguage,
     build_vonage_talk_ncco,
     e164_to_vonage_wire_number,
     normalize_vonage_virtual_number,
 )
+
+MAX_INTERVIEW_CALL_CHARS = 600
 
 VONAGE_VOICE_API_URL = "https://api.nexmo.com/v1/calls"
 TRUSTED_VONAGE_HOSTS = frozenset({"api.nexmo.com"})
@@ -377,6 +380,52 @@ class VonageVoiceClient:
         except VoiceDeliveryValidationError as exc:
             raise VonageValidationError(str(exc), code=exc.code) from None
 
+        call_uuid, provider_status, conversation_uuid = await self._create_call(to_wire, ncco)
+        return VonageCallResult(
+            call_uuid=call_uuid,
+            provider_status=provider_status,
+            direction="outbound",
+            conversation_uuid=conversation_uuid,
+            kind=briefing.kind,
+            language=briefing.language,
+            vonage_language=ncco[0].language,
+            character_count=len(ncco[0].text),
+        )
+
+    async def place_interview_question_call(
+        self,
+        question: str,
+        *,
+        language: str,
+        to_number: str,
+        explicit_user_authorization: bool = False,
+    ) -> str:
+        """Place one outbound `talk` call that reads a mock interview question."""
+        if explicit_user_authorization is not True:
+            raise VonageAuthorizationError(
+                "Explicit user authorization is required before placing a Vonage call.",
+                code="explicit_authorization_required",
+            )
+        if (
+            not isinstance(question, str)
+            or len(question) > MAX_INTERVIEW_CALL_CHARS
+            or language not in ("en", "es")
+        ):
+            raise VonageValidationError(
+                "Interview question is not valid for a phone call.",
+                code="invalid_transcript",
+            )
+        try:
+            to_wire = e164_to_vonage_wire_number(to_number)
+            ncco = build_vonage_talk_ncco(question, language)  # type: ignore[arg-type]
+        except VoiceDeliveryValidationError as exc:
+            raise VonageValidationError(str(exc), code=exc.code) from None
+        call_uuid, _, _ = await self._create_call(to_wire, ncco)
+        return call_uuid
+
+    async def _create_call(
+        self, to_wire: str, ncco: list[VonageTalkAction]
+    ) -> tuple[str, str, str | None]:
         if not self.is_configured or not self._virtual_number_wire:
             raise VonageConfigurationError(
                 "Vonage voice delivery is not configured.",
@@ -526,13 +575,4 @@ class VonageVoiceClient:
             else None
         )
 
-        return VonageCallResult(
-            call_uuid=raw_uuid,
-            provider_status=provider_status,
-            direction="outbound",
-            conversation_uuid=conversation_uuid,
-            kind=briefing.kind,
-            language=briefing.language,
-            vonage_language=ncco[0].language,
-            character_count=len(ncco[0].text),
-        )
+        return raw_uuid, provider_status, conversation_uuid

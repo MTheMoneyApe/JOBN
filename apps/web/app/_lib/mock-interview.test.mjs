@@ -44,3 +44,21 @@ test("mock interview audio is consent-gated and released", async () => {
   assert.ok(audio.includes("URL.revokeObjectURL"));
   assert.ok(read("../_components/mock-interview-panel.tsx").includes("key={activeTurn.id}"));
 });
+
+test("mock interview calls validate the number and keep it in memory", async () => {
+  const { isE164, mockCallError, mockCallPath } = await import("./mock-interview.ts");
+  assert.equal(isE164("+34600111222"), true);
+  for (const bad of ["34600111222", "+034600111222", "+34 600", "+34600111222\n"]) {
+    assert.equal(isE164(bad), false);
+  }
+  assert.equal(mockCallPath("a/b", 1), "/api/v1/mock-interviews/a%2Fb/turns/1/call");
+  assert.equal(mockCallError(423), "mock.locked");
+  assert.equal(mockCallError(400), "mock.callInvalidPhone");
+  assert.equal(mockCallError(409), "mock.callBusy");
+  assert.equal(mockCallError(503), "mock.callUnavailable");
+  assert.equal(mockCallError(502), "mock.callError");
+  const call = read("../_components/mock-interview-call.tsx");
+  assert.ok(call.includes("consent_external_call: true"));
+  assert.ok(call.includes('autoComplete="off"'));
+  assert.equal(/localStorage|sessionStorage|indexedDB/.test(call), false);
+});
