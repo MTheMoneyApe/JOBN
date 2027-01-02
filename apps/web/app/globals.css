@@ -2372,3 +2372,61 @@
     margin-block: 1rem 0;
   }
 }
+
+@layer components {
+  .mock-interview {
+    display: grid;
+    gap: 1rem;
+    min-inline-size: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .mock-interview h3,
+  .mock-interview h4,
+  .mock-interview p,
+  .mock-interview ul,
+  .mock-interview dl,
+  .mock-interview dd {
+    margin: 0;
+  }
+
+  .mock-interview form {
+    display: grid;
+    gap: 0.75rem;
+  }
+
+  .mock-interview form button {
+    justify-self: start;
+  }
+
+  .mock-question {
+    font-size: 1.1rem;
+    font-weight: 600;
+  }
+
+  .mock-scores {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
+    gap: 0.75rem;
+  }
+
+  .mock-scores div {
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 0.6rem 0.8rem;
+  }
+
+  .mock-scores dt {
+    color: var(--muted);
+    font-size: 0.85rem;
+  }
+
+  .mock-scores dd {
+    font-size: 1.25rem;
+    font-weight: 700;
+  }
+
+  .mock-answer {
+    white-space: pre-wrap;
+  }
+}

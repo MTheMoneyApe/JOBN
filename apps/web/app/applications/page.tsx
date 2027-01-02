@@ -5,6 +5,7 @@ import { FormEvent, useEffect, useState } from "react";
 
 import { useI18n } from "../_components/app-preferences-provider";
 import { BurstQueuePanel } from "../_components/burst-queue-panel";
+import { MockInterviewPanel } from "../_components/mock-interview-panel";
 import { VoiceBriefingPanel } from "../_components/voice-briefing-panel";
 import {
   ApplicationTrackingPanel,
@@ -2516,6 +2517,13 @@ export default function ApplicationsPage() {
                 </div>
               )}
             </section>
+
+            <MockInterviewPanel
+              key={selectedApp.id}
+              token={token}
+              profileId={selectedApp.profile_id}
+              applicationId={selectedApp.id}
+            />
 
             <details className="settings-advanced" data-optional-voice="true">
               <summary>

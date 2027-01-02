@@ -1,0 +1,33 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+
+import { canSubmitAnswer, turnScore, upsertSession } from "./mock-interview.ts";
+
+const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
+
+test("mock interview answers must be non-empty and bounded", () => {
+  assert.equal(canSubmitAnswer("   "), false);
+  assert.equal(canSubmitAnswer("ok"), true);
+  assert.equal(canSubmitAnswer("x".repeat(6001)), false);
+});
+
+test("mock interview history upserts sessions", () => {
+  const a = { id: "a", current_index: 0 };
+  const b = { id: "b", current_index: 0 };
+  assert.deepEqual(upsertSession([a], b), [b, a]);
+  assert.deepEqual(upsertSession([b, a], { id: "a", current_index: 1 })[1].current_index, 1);
+  assert.equal(turnScore({ score_evidence: 70 }, "evidence"), 70);
+});
+
+test("simulator sits beside the voice panel inside /applications", () => {
+  const page = read("../applications/page.tsx");
+  const mock = page.indexOf("<MockInterviewPanel");
+  const voice = page.indexOf('data-optional-voice="true"');
+  assert.ok(mock > page.indexOf('id="application-detail-heading"') && mock < voice);
+  assert.ok(page.includes("<VoiceBriefingPanel"));
+  const panel = read("../_components/mock-interview-panel.tsx");
+  assert.ok(panel.includes("profile_id"));
+  assert.equal(/dangerouslySetInnerHTML|localStorage/.test(panel), false);
+  assert.ok(read("./i18n.ts").includes("Iniciar simulacro local (sin API keys)"));
+});
