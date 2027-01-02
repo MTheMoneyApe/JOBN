@@ -82,7 +82,14 @@
       <label for="application-select">Paquete aprobado</label>
       <select id="application-select"></select>
       <button id="inspect-form" type="button">Inspeccionar campos visibles</button>
+      <p id="captcha-notice" class="captcha-notice" role="alert" hidden></p>
+      <div class="row">
+        <button id="bulk-fill" type="button" disabled>Rellenar campos Auto (0)</button>
+      </div>
       <div id="assist-fields"></div>
+      <div class="row">
+        <button id="mark-submitted" type="button" disabled>Marcar como enviada (Ya envié)</button>
+      </div>
     </section>
 
     <p id="feedback" role="status"></p>

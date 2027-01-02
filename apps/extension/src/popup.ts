@@ -1,3 +1,13 @@
+import {
+  bulkButtonLabel,
+  bulkConfirmPrompt,
+  bulkSummary,
+  canBulkFill,
+  planBulkFill,
+  type BulkPlan,
+  type BulkResult,
+} from "./lib/bulk-fill.ts";
+import { captchaNotice, type CaptchaStatus, type CaptchaType } from "./lib/captcha.ts";
 import { extractJobFromSnapshot, type PageSnapshot } from "./lib/extract.ts";
 import {
   decideFill,
@@ -8,6 +18,8 @@ import {
   type RawFormControl,
 } from "./lib/forms.ts";
 import { DEFAULT_API_BASE, normalizeLoopbackApiBase } from "./lib/loopback.ts";
+import { canMarkSubmitted, confirmAndMarkSubmitted } from "./lib/mark-submitted.ts";
+import { apiErrorMessage, reasonMessage } from "./lib/messages.ts";
 import { toPlainText } from "./lib/sanitize.ts";
 import { POLICY_LABELS, type FillPolicy } from "./lib/sensitive.ts";
 
@@ -15,7 +27,14 @@ interface ApiResult {
   ok: boolean;
   status: number;
   payload?: unknown;
-  error?: { code?: string; message?: string };
+  error?: { code?: string; message?: string } | string;
+}
+
+interface AssistableApplication {
+  id: string;
+  job_title: string;
+  company: string;
+  state: string;
 }
 
 interface AssistField {
@@ -26,6 +45,7 @@ interface AssistField {
   policy?: FillPolicy;
   manual_only: boolean;
   reason: string;
+  reason_code?: string | null;
 }
 
 const statusLine = document.querySelector("#status-line") as HTMLParagraphElement;
@@ -37,6 +57,43 @@ const assistPanel = document.querySelector("#panel-assist") as HTMLElement;
 const capturePanel = document.querySelector("#panel-capture") as HTMLElement;
 const applicationSelect = document.querySelector("#application-select") as HTMLSelectElement;
 const assistFields = document.querySelector("#assist-fields") as HTMLDivElement;
+
+const bulkButton = document.querySelector("#bulk-fill") as HTMLButtonElement;
+const markButton = document.querySelector("#mark-submitted") as HTMLButtonElement;
+const captchaBox = document.querySelector("#captcha-notice") as HTMLParagraphElement;
+
+let applications: AssistableApplication[] = [];
+let bulkPlan: BulkPlan = planBulkFill([]);
+let inspectedApplicationId = "";
+let captcha: CaptchaStatus = { captchaDetected: false, captchaType: null };
+let actionRunning = false;
+
+function selectedApplication(): AssistableApplication | undefined {
+  return applications.find((item) => item.id === applicationSelect.value);
+}
+
+function syncActions(): void {
+  bulkButton.textContent = bulkButtonLabel(bulkPlan.autoCount);
+  bulkButton.disabled = actionRunning || !canBulkFill(bulkPlan, captcha.captchaDetected);
+  markButton.disabled = actionRunning || !canMarkSubmitted(selectedApplication());
+  captchaBox.hidden = !captcha.captchaDetected;
+  captchaBox.textContent = captcha.captchaDetected ? captchaNotice(captcha.captchaType) : "";
+}
+
+function readCaptcha(response: { captchaDetected?: unknown; captchaType?: unknown }): CaptchaStatus {
+  return {
+    captchaDetected: response.captchaDetected === true,
+    captchaType: (response.captchaType as CaptchaType | null | undefined) ?? null,
+  };
+}
+
+function resetInspection(): void {
+  assistFields.replaceChildren();
+  bulkPlan = planBulkFill([]);
+  inspectedApplicationId = "";
+  captcha = readCaptcha({});
+  syncActions();
+}
 
 function setFeedback(message: string): void {
   feedback.textContent = message;
@@ -99,6 +156,9 @@ async function api(path: string, method = "GET", body?: unknown): Promise<ApiRes
 }
 
 function apiError(result: ApiResult): string {
+  if (typeof result.error === "string") {
+    return result.error;
+  }
   if (result.error?.message) {
     return result.error.message;
   }
@@ -111,8 +171,9 @@ function apiError(result: ApiResult): string {
   if (result.status === 423) {
     return "El almacenamiento cifrado está bloqueado. Desbloquea JOBN y pulsa Reintentar.";
   }
-  const payload = result.payload as { detail?: { error?: { message?: string } }; error?: { message?: string } } | undefined;
+  const payload = result.payload as { detail?: { error?: { code?: string; message?: string } }; error?: { code?: string; message?: string } } | undefined;
   return (
+    apiErrorMessage(payload?.error?.code ?? payload?.detail?.error?.code) ||
     payload?.error?.message ||
     payload?.detail?.error?.message ||
     `La API respondió ${result.status}.`
@@ -131,7 +192,12 @@ async function refreshStatus(): Promise<void> {
 }
 
 async function saveConnection(): Promise<void> {
-  const base = normalizeLoopbackApiBase(apiBaseInput.value || DEFAULT_API_BASE);
+  let base: string;
+  try {
+    base = normalizeLoopbackApiBase(apiBaseInput.value || DEFAULT_API_BASE);
+  } catch {
+    throw new Error("La URL debe ser http://127.0.0.1 o http://localhost con un puerto opcional.");
+  }
   await chrome.storage.local.set({ jobnLoopbackBase: base });
   const token = tokenInput.value.trim();
   if (token) {
@@ -184,6 +250,8 @@ async function saveJob(event: Event): Promise<void> {
 async function loadApplications(): Promise<void> {
   const result = await api("/api/v1/extension/applications");
   applicationSelect.replaceChildren();
+  applications = [];
+  resetInspection();
   if (!result.ok) {
     const option = document.createElement("option");
     option.value = "";
@@ -191,7 +259,8 @@ async function loadApplications(): Promise<void> {
     applicationSelect.append(option);
     return;
   }
-  const items = (result.payload as Array<{ id: string; job_title: string; company: string }>) ?? [];
+  const items = (result.payload as AssistableApplication[]) ?? [];
+  applications = items;
   if (items.length === 0) {
     const option = document.createElement("option");
     option.value = "";
@@ -205,6 +274,7 @@ async function loadApplications(): Promise<void> {
     option.textContent = `${item.job_title} · ${item.company}`;
     applicationSelect.append(option);
   }
+  syncActions();
 }
 
 function renderAssistFields(fields: AssistField[], inspected: InspectedField[]): void {
@@ -223,7 +293,8 @@ function renderAssistFields(fields: AssistField[], inspected: InspectedField[]):
     card.append(title, badge);
     const reason = document.createElement("p");
     reason.className = "field-reason";
-    reason.textContent = field.reason;
+    const reasonText = reasonMessage(field.reason_code, field.reason);
+    reason.textContent = reasonText;
     card.append(reason);
     const fill = document.createElement("button");
     fill.type = "button";
@@ -231,7 +302,7 @@ function renderAssistFields(fields: AssistField[], inspected: InspectedField[]):
     if (!decision.canFill) {
       if (decision.policy === "never_auto" || field.manual_only) {
         reason.className = "field-reason manual";
-        reason.textContent = `Solo manual: ${field.reason}`;
+        reason.textContent = `Solo manual: ${reasonText}`;
       }
       fill.disabled = true;
       fill.title = "Responde este campo tú en el formulario.";
@@ -274,7 +345,10 @@ function renderAssistFields(fields: AssistField[], inspected: InspectedField[]):
           policy: decision.policy,
         });
         if (!response.ok) {
-          throw new Error(String(response.error ?? "No se pudo rellenar el campo."));
+          const message = String(response.error ?? "No se pudo rellenar el campo.");
+          throw new Error(
+            message.startsWith("JOBN never") ? "JOBN nunca pulsa Enviar ni Apply." : message,
+          );
         }
         setFeedback("Campo rellenado. Revisa el formulario y envíalo tú.");
       })().catch((error: unknown) =>
@@ -291,10 +365,13 @@ async function inspectForm(): Promise<void> {
   if (!applicationId) {
     throw new Error("Selecciona un paquete de candidatura aprobado.");
   }
+  resetInspection();
   const inspected = await injectAndSend({ type: "JOBN_INSPECT_FORMS" });
   if (!inspected.ok) {
     throw new Error(String(inspected.error ?? "No se pudieron leer los campos."));
   }
+  captcha = readCaptcha(inspected);
+  syncActions();
   const fields = inspectFormControls((inspected.controls as RawFormControl[]) ?? []);
   const result = await api("/api/v1/extension/form-assist", "POST", {
     application_id: applicationId,
@@ -314,8 +391,80 @@ async function inspectForm(): Promise<void> {
   if (payload.auto_submit) {
     throw new Error("Respuesta insegura: auto_submit no está permitido.");
   }
-  renderAssistFields(payload.fields ?? [], fields);
+  if (applicationSelect.value !== applicationId) {
+    resetInspection();
+    return;
+  }
+  const suggestions = payload.fields ?? [];
+  const byId = new Map(fields.map((field) => [field.field_id, field]));
+  bulkPlan = planBulkFill(
+    suggestions.map((field) => ({ ...field, name: byId.get(field.field_id)?.name ?? null })),
+  );
+  inspectedApplicationId = applicationId;
+  renderAssistFields(suggestions, fields);
+  syncActions();
   setFeedback("Revisa cada campo. Nada se envía automáticamente.");
+}
+
+async function runExclusive(action: () => Promise<void>): Promise<void> {
+  if (actionRunning) {
+    return;
+  }
+  actionRunning = true;
+  syncActions();
+  try {
+    await action();
+  } finally {
+    actionRunning = false;
+    syncActions();
+  }
+}
+
+async function bulkFill(): Promise<void> {
+  const plan = bulkPlan;
+  if (
+    !canBulkFill(plan, captcha.captchaDetected) ||
+    inspectedApplicationId !== applicationSelect.value ||
+    !window.confirm(bulkConfirmPrompt(plan.autoCount))
+  ) {
+    return;
+  }
+  const result = (await injectAndSend({
+    type: "JOBN_BULK_FILL",
+    entries: plan.entries,
+    confirmed: true,
+  })) as unknown as BulkResult;
+  if (result.captchaDetected) {
+    captcha = readCaptcha(result);
+    setFeedback(
+      `Relleno en bloque en pausa por un CAPTCHA. Campos Auto rellenados: ${result.filled.length}.`,
+    );
+    return;
+  }
+  if (!result.ok) {
+    throw new Error(result.error ?? "No se pudieron rellenar los campos.");
+  }
+  setFeedback(bulkSummary(result, plan));
+}
+
+async function markSubmitted(): Promise<void> {
+  const application = selectedApplication();
+  const result = await confirmAndMarkSubmitted(
+    application,
+    (prompt) => window.confirm(prompt),
+    async (message) => (await chrome.runtime.sendMessage(message)) as ApiResult,
+  );
+  if (!result || !application) {
+    setFeedback("No se marcó la candidatura como enviada.");
+    return;
+  }
+  if (!result.ok) {
+    throw new Error(apiError(result));
+  }
+  await loadApplications();
+  setFeedback(
+    `Candidatura marcada como enviada: ${application.job_title} · ${application.company}. Ya cuenta en tu cupo diario de JOBN.`,
+  );
 }
 
 function showTab(which: "capture" | "assist"): void {
@@ -356,6 +505,17 @@ document.querySelector("#inspect-form")?.addEventListener("click", () => {
     setFeedback(error instanceof Error ? error.message : "No se pudo inspeccionar el formulario."),
   );
 });
+bulkButton.addEventListener("click", () => {
+  runExclusive(bulkFill).catch((error: unknown) =>
+    setFeedback(error instanceof Error ? error.message : "No se pudieron rellenar los campos."),
+  );
+});
+markButton.addEventListener("click", () => {
+  runExclusive(markSubmitted).catch((error: unknown) =>
+    setFeedback(error instanceof Error ? error.message : "No se pudo marcar la candidatura."),
+  );
+});
+applicationSelect.addEventListener("change", resetInspection);
 document.querySelector("#tab-capture")?.addEventListener("click", () => showTab("capture"));
 document.querySelector("#tab-assist")?.addEventListener("click", () => showTab("assist"));
 

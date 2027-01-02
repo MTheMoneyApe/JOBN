@@ -56,6 +56,8 @@ const contentBundle = [
   "lib/no-submit.js",
   "lib/extract.js",
   "lib/forms.js",
+  "lib/captcha.js",
+  "lib/bulk-fill.js",
   "content.js",
 ]
   .map((relative) => stripModuleSyntax(fs.readFileSync(path.join(dist, relative), "utf8")))

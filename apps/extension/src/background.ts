@@ -1,3 +1,4 @@
+import { markSubmittedRequest, type MarkSubmittedMessage } from "./lib/mark-submitted.ts";
 import { DEFAULT_API_BASE, normalizeLoopbackApiBase } from "./lib/loopback.ts";
 
 const CONFIG_KEY = "jobnLoopbackBase";
@@ -19,7 +20,7 @@ interface InjectRequest {
   tabId: number;
 }
 
-type BackgroundMessage = ApiRequest | StatusRequest | InjectRequest | { type: string };
+type BackgroundMessage = ApiRequest | StatusRequest | InjectRequest | MarkSubmittedMessage | { type: string };
 
 async function getConfig(): Promise<{ base: string; token: string | null }> {
   const local = await chrome.storage.local.get([CONFIG_KEY]);
@@ -93,7 +94,7 @@ async function injectContentScript(tabId: number): Promise<{ ok: boolean; error?
 
 async function apiCall(path: string, method: string, body: unknown): Promise<unknown> {
   if (!path.startsWith("/")) {
-    throw new Error("API path must be relative.");
+    throw new Error("La ruta de la API debe ser relativa.");
   }
   const { base, token: stored } = await getConfig();
   const token = await ensureToken(base, stored);
@@ -144,7 +145,7 @@ async function connectionStatus(): Promise<unknown> {
       locked: null,
       session: false,
       base: DEFAULT_API_BASE,
-      message: error instanceof Error ? error.message : "Invalid loopback URL",
+      message: error instanceof Error ? error.message : "URL local no válida.",
     };
   }
   try {
@@ -155,7 +156,7 @@ async function connectionStatus(): Promise<unknown> {
         locked: null,
         session: false,
         base,
-        message: "JOBN local API did not return a healthy loopback response.",
+        message: "La API local de JOBN no respondió correctamente.",
       };
     }
   } catch {
@@ -219,18 +220,22 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       const api = request as ApiRequest;
       return apiCall(api.path, api.method ?? "GET", api.body);
     }
+    if (request.type === "JOBN_MARK_SUBMITTED") {
+      const call = markSubmittedRequest(request as MarkSubmittedMessage);
+      return apiCall(call.path, call.method, call.body);
+    }
     if (request.type === "JOBN_INJECT") {
       const inject = request as InjectRequest;
       return injectContentScript(inject.tabId);
     }
-    return { ok: false, error: "Unknown background request" };
+    return { ok: false, error: "Solicitud desconocida." };
   };
   run()
     .then((result) => sendResponse(result))
     .catch((error: unknown) =>
       sendResponse({
         ok: false,
-        error: error instanceof Error ? error.message : "Background request failed",
+        error: error instanceof Error ? error.message : "No se pudo completar la solicitud.",
       }),
     );
   return true;

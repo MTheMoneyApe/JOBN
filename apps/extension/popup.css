@@ -127,3 +127,13 @@ button:disabled {
 .field-reason {
   margin-top: 6px;
 }
+
+.captcha-notice {
+  margin-top: 10px;
+  border: 2px solid #b7791f;
+  border-radius: 6px;
+  background: #fdeec8;
+  color: #5c3d00;
+  padding: 8px;
+  font-weight: 600;
+}
