@@ -85,6 +85,8 @@ from .models import (
 from .ollama import OllamaClient
 from .ollama_runtime import OllamaRuntimeService
 from .ollama_runtime_router import create_ollama_runtime_router
+from .quest_router import create_quest_router
+from .quest_service import QuestService
 from .repository import DuplicateResumeError, NotFoundError, Repository
 from .resume_parser import ResumeValidationError, parse_resume
 from .storage import EncryptedStorage, StorageLockedError
@@ -499,6 +501,9 @@ def create_app(
             get_repository(),
         )
 
+    def get_quest_service() -> QuestService:
+        return QuestService(get_storage(), get_repository())
+
     def get_discovery() -> DiscoveryService:
         return discovery if use_module_globals else local_discovery
 
@@ -602,6 +607,7 @@ def create_app(
             get_job_repository, get_extension_assist, require_storage
         )
     )
+    fastapi_app.include_router(create_quest_router(get_quest_service, require_storage))
     fastapi_app.include_router(create_voice_router(local_voice_briefing_service, require_storage))
     fastapi_app.include_router(
         create_voice_delivery_router(local_voice_delivery_service, require_storage)

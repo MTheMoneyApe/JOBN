@@ -15,9 +15,54 @@ import {
   type ResumeFact,
 } from "../_lib/facts-vault";
 import { bootstrapLocalSession, localFetch } from "../_lib/local-api";
+import { type MessageKey } from "../_lib/i18n";
 import { unlockStorage } from "../_lib/storage-security";
 import { useI18n } from "./app-preferences-provider";
 import { StorageUnlockPanel } from "./storage-unlock-panel";
+
+type CheckboxPolicy = "auto_fill" | "ask_first" | "never_auto";
+
+type CheckboxRule = {
+  id: string;
+  profile_id: string;
+  field_pattern: string;
+  policy: CheckboxPolicy;
+  default_value: boolean | null;
+  updated_at: string;
+};
+
+type DailyQuest = {
+  id: string;
+  profile_id: string;
+  quest_date: string;
+  quest_type: string;
+  prompt_i18n_key: string;
+  payload: Record<string, string>;
+  status: "pending" | "completed" | "skipped";
+  xp_reward: number;
+  completed_at: string | null;
+};
+
+type QuestsToday = {
+  quest_date: string;
+  quests: DailyQuest[];
+  xp_total: number;
+  streak_days: number;
+};
+
+function questPromptKey(questType: string): MessageKey {
+  if (questType === "confirm_pending_facts") return "profile.quest.confirm_pending_facts";
+  if (questType === "checkbox_pref") return "profile.quest.checkbox_pref";
+  if (questType === "salary_bounds") return "profile.quest.salary_bounds";
+  if (questType === "availability_notice") return "profile.quest.availability_notice";
+  return "profile.quest.evidence_metric";
+}
+
+function policyLabelKey(policy: CheckboxPolicy): MessageKey {
+  if (policy === "auto_fill") return "profile.checkboxPolicyAuto";
+  if (policy === "never_auto") return "profile.checkboxPolicyNever";
+  return "profile.checkboxPolicyAsk";
+}
 
 type WorkExperience = {
   employer: string;
@@ -172,6 +217,10 @@ export function ProfileEditorPanel() {
   const [editingFactId, setEditingFactId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState<Record<string, string>>({});
   const [preferences, setPreferences] = useState<Preferences | null>(null);
+  const [checkboxRules, setCheckboxRules] = useState<CheckboxRule[]>([]);
+  const [questsToday, setQuestsToday] = useState<QuestsToday | null>(null);
+  const [questAnswers, setQuestAnswers] = useState<Record<string, string>>({});
+  const [questPolicies, setQuestPolicies] = useState<Record<string, CheckboxPolicy>>({});
   const [openJobCount, setOpenJobCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -210,32 +259,45 @@ export function ProfileEditorPanel() {
 
   const loadProfileDetails = useCallback(
     async (profileId: string, sessionOverride?: string) => {
-      const [loadedResumes, loadedPreferences, loadedJobs, loadedFacts] = await Promise.all([
-        request<Resume[]>(
-          `/api/v1/profiles/${profileId}/resumes`,
-          {},
-          sessionOverride,
-        ),
-        request<Preferences>(
-          `/api/v1/profiles/${profileId}/preferences`,
-          {},
-          sessionOverride,
-        ),
-        request<OpenJobSummary[]>(
-          "/api/v1/jobs?status=open",
-          {},
-          sessionOverride,
-        ),
-        request<ResumeFact[]>(
-          `/api/v1/profiles/${profileId}/facts`,
-          {},
-          sessionOverride,
-        ),
-      ]);
+      const [loadedResumes, loadedPreferences, loadedJobs, loadedFacts, loadedRules, loadedQuests] =
+        await Promise.all([
+          request<Resume[]>(
+            `/api/v1/profiles/${profileId}/resumes`,
+            {},
+            sessionOverride,
+          ),
+          request<Preferences>(
+            `/api/v1/profiles/${profileId}/preferences`,
+            {},
+            sessionOverride,
+          ),
+          request<OpenJobSummary[]>(
+            "/api/v1/jobs?status=open",
+            {},
+            sessionOverride,
+          ),
+          request<ResumeFact[]>(
+            `/api/v1/profiles/${profileId}/facts`,
+            {},
+            sessionOverride,
+          ),
+          request<CheckboxRule[]>(
+            `/api/v1/profiles/${profileId}/checkbox-rules`,
+            {},
+            sessionOverride,
+          ),
+          request<QuestsToday>(
+            `/api/v1/profiles/${profileId}/quests/today`,
+            {},
+            sessionOverride,
+          ),
+        ]);
       setResumes(loadedResumes);
       setPreferences(loadedPreferences);
       setOpenJobCount(Array.isArray(loadedJobs) ? loadedJobs.length : 0);
       setFacts(Array.isArray(loadedFacts) ? loadedFacts : []);
+      setCheckboxRules(Array.isArray(loadedRules) ? loadedRules : []);
+      setQuestsToday(loadedQuests);
     },
     [request],
   );
@@ -251,6 +313,8 @@ export function ProfileEditorPanel() {
         setWorkExperience([]);
         setResumes([]);
         setFacts([]);
+        setCheckboxRules([]);
+        setQuestsToday(null);
         setPreferences(null);
         setOpenJobCount(0);
         return;
@@ -269,6 +333,8 @@ export function ProfileEditorPanel() {
         setWorkExperience([]);
         setResumes([]);
         setFacts([]);
+        setCheckboxRules([]);
+        setQuestsToday(null);
         setPreferences(null);
         setOpenJobCount(0);
       }
@@ -593,6 +659,67 @@ export function ProfileEditorPanel() {
     });
   }
 
+  async function completeQuest(quest: DailyQuest) {
+    if (!profile) return;
+    await run(async () => {
+      const body =
+        quest.quest_type === "checkbox_pref"
+          ? {
+              policy: questPolicies[quest.id] ?? "ask_first",
+              confirm_auto_fill: (questPolicies[quest.id] ?? "ask_first") === "auto_fill",
+            }
+          : {
+              answer: questAnswers[quest.id] ?? "",
+              fact_id: quest.payload.fact_id,
+            };
+      const updated = await request<QuestsToday>(
+        `/api/v1/profiles/${profile.id}/quests/${quest.id}/complete`,
+        { method: "POST", body: JSON.stringify(body) },
+      );
+      setQuestsToday(updated);
+      const [loadedFacts, loadedRules] = await Promise.all([
+        request<ResumeFact[]>(`/api/v1/profiles/${profile.id}/facts`),
+        request<CheckboxRule[]>(`/api/v1/profiles/${profile.id}/checkbox-rules`),
+      ]);
+      setFacts(loadedFacts);
+      setCheckboxRules(loadedRules);
+      setNotice(t("profile.noticeQuestCompleted"));
+    });
+  }
+
+  async function skipQuest(quest: DailyQuest) {
+    if (!profile) return;
+    await run(async () => {
+      const updated = await request<QuestsToday>(
+        `/api/v1/profiles/${profile.id}/quests/${quest.id}/skip`,
+        { method: "POST" },
+      );
+      setQuestsToday(updated);
+      setNotice(t("profile.noticeQuestSkipped"));
+    });
+  }
+
+  async function saveCheckboxRule(rule: CheckboxRule, policy: CheckboxPolicy) {
+    if (!profile) return;
+    await run(async () => {
+      const updated = await request<CheckboxRule>(
+        `/api/v1/profiles/${profile.id}/checkbox-rules/${rule.field_pattern}`,
+        {
+          method: "PUT",
+          body: JSON.stringify({
+            policy,
+            default_value: rule.default_value,
+            confirm_auto_fill: policy === "auto_fill",
+          }),
+        },
+      );
+      setCheckboxRules((current) =>
+        current.map((item) => (item.id === updated.id ? updated : item)),
+      );
+      setNotice(t("profile.noticeCheckboxSaved"));
+    });
+  }
+
   async function exportProfile() {
     if (!profile) return;
     await run(async () => {
@@ -621,6 +748,8 @@ export function ProfileEditorPanel() {
       setProfile(null);
       setResumes([]);
       setFacts([]);
+      setCheckboxRules([]);
+      setQuestsToday(null);
       setPreferences(null);
       setNotice(t("profile.noticeDeleted"));
     });
@@ -1301,6 +1430,104 @@ export function ProfileEditorPanel() {
                 {t("profile.factsManualAdd")}
               </button>
             </form>
+          </section>
+
+          <section className="panel" aria-labelledby="profile-quests-heading">
+            <h2 id="profile-quests-heading">{t("profile.questsHeading")}</h2>
+            <p>{t("profile.questsIntro")}</p>
+            <p>
+              {t("profile.questsStreak", { count: questsToday?.streak_days ?? 0 })}
+              {" · "}
+              {t("profile.questsXp", { count: questsToday?.xp_total ?? 0 })}
+            </p>
+            {(questsToday?.quests ?? []).filter((quest) => quest.status === "pending").length ===
+            0 ? (
+              <p>{t("profile.questsEmpty")}</p>
+            ) : (
+              <ul>
+                {(questsToday?.quests ?? [])
+                  .filter((quest) => quest.status === "pending")
+                  .map((quest) => (
+                    <li className="fact" key={quest.id}>
+                      <p>{t(questPromptKey(quest.quest_type))}</p>
+                      {quest.quest_type === "checkbox_pref" ? (
+                        <label>
+                          {quest.payload.field_pattern}{" "}
+                          <select
+                            value={questPolicies[quest.id] ?? "ask_first"}
+                            onChange={(event) =>
+                              setQuestPolicies((current) => ({
+                                ...current,
+                                [quest.id]: event.target.value as CheckboxPolicy,
+                              }))
+                            }
+                          >
+                            <option value="ask_first">{t("profile.checkboxPolicyAsk")}</option>
+                            <option value="never_auto">{t("profile.checkboxPolicyNever")}</option>
+                            <option value="auto_fill">{t("profile.checkboxPolicyAuto")}</option>
+                          </select>
+                        </label>
+                      ) : (
+                        <label>
+                          {t("profile.questsAnswerLabel")}
+                          <input
+                            value={questAnswers[quest.id] ?? ""}
+                            onChange={(event) =>
+                              setQuestAnswers((current) => ({
+                                ...current,
+                                [quest.id]: event.target.value,
+                              }))
+                            }
+                            maxLength={2000}
+                          />
+                        </label>
+                      )}
+                      <div className="actions">
+                        <button
+                          type="button"
+                          onClick={() => void completeQuest(quest)}
+                          disabled={busy}
+                        >
+                          {t("profile.questsComplete")}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void skipQuest(quest)}
+                          disabled={busy}
+                        >
+                          {t("profile.questsSkip")}
+                        </button>
+                      </div>
+                    </li>
+                  ))}
+              </ul>
+            )}
+            <h3>{t("profile.checkboxHeading")}</h3>
+            <p>{t("profile.checkboxIntro")}</p>
+            <ul>
+              {checkboxRules.map((rule) => (
+                <li className="item" key={rule.id}>
+                  <span>
+                    {rule.field_pattern}{" "}
+                    <span className="badge">{t(policyLabelKey(rule.policy))}</span>
+                  </span>
+                  <label>
+                    {t("profile.checkboxSave")}
+                    <select
+                      value={rule.policy}
+                      onChange={(event) =>
+                        void saveCheckboxRule(rule, event.target.value as CheckboxPolicy)
+                      }
+                      disabled={busy}
+                    >
+                      <option value="auto_fill">{t("profile.checkboxPolicyAuto")}</option>
+                      <option value="ask_first">{t("profile.checkboxPolicyAsk")}</option>
+                      <option value="never_auto">{t("profile.checkboxPolicyNever")}</option>
+                    </select>
+                  </label>
+                </li>
+              ))}
+            </ul>
           </section>
 
           <section className="panel" aria-labelledby="profile-privacy-heading">
