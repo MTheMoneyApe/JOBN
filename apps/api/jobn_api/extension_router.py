@@ -5,8 +5,11 @@ from collections.abc import Callable
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 
 from .application_repository import ApplicationNotFoundError
+from .application_router import _map_domain_exception
 from .extension_models import (
     AssistableApplicationSummary,
+    ExtensionMarkSubmittedRequest,
+    ExtensionMarkSubmittedResponse,
     FormAssistRequest,
     FormAssistResponse,
 )
@@ -115,5 +118,28 @@ def create_extension_router(
                 "storage_locked",
                 "Encrypted storage is locked.",
             ) from exc
+
+    @router.post(
+        "/extension/applications/{application_id}/mark-submitted",
+        response_model=ExtensionMarkSubmittedResponse,
+    )
+    def mark_submitted(
+        application_id: str,
+        request: ExtensionMarkSubmittedRequest,
+        response: Response,
+    ) -> ExtensionMarkSubmittedResponse:
+        response.headers["Cache-Control"] = "no-store"
+        if request.confirmed_by_user is not True:
+            raise _http_error(
+                status.HTTP_422_UNPROCESSABLE_CONTENT,
+                "explicit_confirmation_required",
+                "Explicit user confirmation is required to record manual external submission.",
+            )
+        try:
+            return get_assist_service().mark_submitted(
+                application_id, confirmed_by_user=request.confirmed_by_user
+            )
+        except Exception as exc:
+            raise _map_domain_exception(exc) from exc
 
     return router

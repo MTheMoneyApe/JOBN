@@ -1,5 +1,6 @@
 """DTOs for the MISSION-12 browser extension HITL form-assist API."""
 
+from datetime import datetime
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -38,6 +39,21 @@ class AssistableApplicationSummary(BaseModel):
     submission_mode: SubmissionMode = SubmissionMode.manual_only
 
 
+ReasonCode = Literal[
+    "profile_field",
+    "confirmed_fact",
+    "package_answer",
+    "checkbox_rule_auto",
+    "checkbox_rule_ask_first",
+    "checkbox_rule_manual",
+    "sensitive_field_manual",
+    "sensitive_negative_question",
+    "sensitive_mixed_question",
+    "no_answer_available",
+    "skipped_control",
+]
+
+
 class FormAssistFieldSuggestion(BaseModel):
     field_id: str
     label: str
@@ -51,6 +67,7 @@ class FormAssistFieldSuggestion(BaseModel):
     source: Literal["application", "profile", "confirmed_fact", "checkbox_rule"] | None = None
     manual_only: bool
     reason: str
+    reason_code: ReasonCode | None = None
 
     @model_validator(mode="after")
     def _enforce_policy_bounds(self):
@@ -61,6 +78,8 @@ class FormAssistFieldSuggestion(BaseModel):
             self.manual_only or self.sensitivity != QuestionSensitivity.standard
         ):
             self.policy = "ask_first"
+            if self.reason_code == "checkbox_rule_auto":
+                self.reason_code = "checkbox_rule_ask_first"
         return self
 
 
@@ -71,3 +90,19 @@ class FormAssistResponse(BaseModel):
     auto_submit: Literal[False] = False
     human_boundary_notice: str
     fields: list[FormAssistFieldSuggestion]
+
+
+class ExtensionMarkSubmittedRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    confirmed_by_user: bool = Field(default=False, strict=True)
+
+
+class ExtensionMarkSubmittedResponse(BaseModel):
+    """Minimal receipt: the extension never receives the full package."""
+
+    id: str
+    profile_id: str
+    state: ApplicationState
+    submission_mode: Literal[SubmissionMode.manual_only] = SubmissionMode.manual_only
+    submitted_at: datetime | None = None
