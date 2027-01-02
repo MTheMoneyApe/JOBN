@@ -4,13 +4,17 @@
  * never clicks Apply/Submit, never logs in, never solves CAPTCHA.
  */
 
+import { runBulkFill, type BulkEntry } from "./lib/bulk-fill.ts";
+import { CAPTCHA_SCOPE, detectCaptcha, isCaptchaControl } from "./lib/captcha.ts";
 import { fillChoice, isChoiceType } from "./lib/forms.ts";
+import { assertNoSubmit } from "./lib/no-submit.ts";
 import { resolveFillPolicy } from "./lib/sensitive.ts";
 
 type ContentRequest =
   | { type: "JOBN_PING" }
   | { type: "JOBN_EXTRACT_JOB" }
   | { type: "JOBN_INSPECT_FORMS" }
+  | { type: "JOBN_BULK_FILL"; entries: BulkEntry[]; confirmed: boolean }
   | { type: "JOBN_FILL_FIELD"; fieldId: string; value: string; confirmed: boolean; policy?: string };
 
 function visible(element: Element): boolean {
@@ -130,6 +134,54 @@ function fieldLabelFor(element: HTMLElement): string {
   return group && group !== own.trim() ? `${group} ${own}` : own;
 }
 
+type FormControl = HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
+
+const HIGHLIGHT_MS = 15_000;
+const activeHighlights = new Map<HTMLElement, () => void>();
+
+function isCaptchaElement(element: Element): boolean {
+  return (
+    isCaptchaControl(element.getAttribute("name"), element.id) ||
+    element.closest(CAPTCHA_SCOPE) !== null
+  );
+}
+
+function findField(fieldId: string): FormControl | null {
+  const element = document.querySelector<FormControl>(
+    `[data-jobn-field="${CSS.escape(fieldId)}"]`,
+  );
+  return element && !isCaptchaElement(element) ? element : null;
+}
+
+function choiceGroup(input: HTMLInputElement): HTMLInputElement[] {
+  return input.type.toLowerCase() === "radio" && input.name
+    ? Array.from(document.querySelectorAll<HTMLInputElement>('input[type="radio"]')).filter(
+        (option) => option.name === input.name && option.form === input.form,
+      )
+    : [input];
+}
+
+function highlightField(element: FormControl): void {
+  const target =
+    ((element as HTMLInputElement).type === "radio" &&
+      element.closest<HTMLElement>("fieldset, [role='radiogroup']")) ||
+    element;
+  activeHighlights.get(target)?.();
+  const { outline, outlineOffset } = target.style;
+  target.style.outline = "2px solid rgba(214, 150, 20, 0.75)";
+  target.style.outlineOffset = "2px";
+  const clear = () => {
+    window.clearTimeout(timer);
+    target.style.outline = outline;
+    target.style.outlineOffset = outlineOffset;
+    target.removeEventListener("input", clear);
+    activeHighlights.delete(target);
+  };
+  const timer = window.setTimeout(clear, HIGHLIGHT_MS);
+  target.addEventListener("input", clear);
+  activeHighlights.set(target, clear);
+}
+
 function collectControls() {
   const elements = Array.from(
     document.querySelectorAll("input, textarea, select"),
@@ -138,6 +190,9 @@ function collectControls() {
   const controls = [];
   for (const [index, element] of elements.entries()) {
     const input = element as HTMLInputElement;
+    if (isCaptchaElement(element)) {
+      continue;
+    }
     const type = (input.type || "").toLowerCase();
     const fieldId = element.getAttribute("data-jobn-field") || `jobn-${index}`;
     element.setAttribute("data-jobn-field", fieldId);
@@ -169,18 +224,14 @@ function fillField(
   policy?: string,
 ): { ok: boolean; error?: string } {
   if (policy === "never_auto") {
-    return { ok: false, error: "This field is blocked and must be answered manually." };
+    return { ok: false, error: "Este campo está bloqueado y debes responderlo tú." };
   }
   if (!confirmed) {
-    return { ok: false, error: "Fill requires explicit user confirmation." };
+    return { ok: false, error: "Rellenar requiere tu confirmación explícita." };
   }
-  const element = document.querySelector(`[data-jobn-field="${CSS.escape(fieldId)}"]`) as
-    | HTMLInputElement
-    | HTMLTextAreaElement
-    | HTMLSelectElement
-    | null;
+  const element = findField(fieldId);
   if (!element) {
-    return { ok: false, error: "Field is no longer on the page." };
+    return { ok: false, error: "El campo ya no está disponible en la página." };
   }
   const tag = element.tagName.toLowerCase();
   const type = ((element as HTMLInputElement).type || "").toLowerCase();
@@ -193,20 +244,14 @@ function fillField(
     type === "hidden" ||
     /\b(submit|apply)\b/i.test(text)
   ) {
-    return { ok: false, error: "JOBN never fills passwords or clicks Submit/Apply." };
+    return { ok: false, error: "JOBN nunca rellena contraseñas ni pulsa Enviar o Apply." };
   }
   if (policy === "auto_fill" && resolveFillPolicy(policy, text, element.name) !== "auto_fill") {
-    return { ok: false, error: "Sensitive fields cannot be filled automatically." };
+    return { ok: false, error: "Los campos sensibles no se pueden rellenar automáticamente." };
   }
   if (tag === "input" && isChoiceType(type)) {
     const input = element as HTMLInputElement;
-    const group =
-      type === "radio" && input.name
-        ? Array.from(document.querySelectorAll<HTMLInputElement>('input[type="radio"]')).filter(
-            (option) => option.name === input.name && option.form === input.form,
-          )
-        : [input];
-    return fillChoice(input, value, group, labelFor);
+    return fillChoice(input, value, choiceGroup(input), labelFor);
   }
   if (tag === "select") {
     const select = element as HTMLSelectElement;
@@ -214,7 +259,7 @@ function fillField(
       (option) => option.textContent?.trim() === value || option.value === value,
     );
     if (!match) {
-      return { ok: false, error: "No matching option. Copy the value and choose it yourself." };
+      return { ok: false, error: "Ninguna opción coincide. Copia el valor y elígela tú." };
     }
     select.value = match.value;
   } else {
@@ -223,6 +268,37 @@ function fillField(
   element.dispatchEvent(new Event("input", { bubbles: true }));
   element.dispatchEvent(new Event("change", { bubbles: true }));
   return { ok: true };
+}
+
+function bulkFill(entries: BulkEntry[], confirmed: boolean) {
+  return runBulkFill<FormControl>(entries, confirmed, {
+    detect: () => detectCaptcha(document),
+    find: findField,
+    describe: (element) => ({
+      tag: element.tagName,
+      type: element.type,
+      text: fieldLabelFor(element),
+      name: element.name,
+      id: element.id,
+    }),
+    fill: (element, fieldId, value) => {
+      const input = element as HTMLInputElement;
+      assertNoSubmit({ tag: element.tagName, type: element.type, name: element.name, id: element.id });
+      if (element.disabled || input.readOnly || !visible(element)) {
+        return { ok: false };
+      }
+      // Never overwrite something the user already entered.
+      const type = (element.type || "").toLowerCase();
+      const occupied = isChoiceType(type)
+        ? choiceGroup(input).some((option) => option.checked)
+        : element.tagName.toLowerCase() !== "select" && element.value.trim() !== "";
+      if (occupied) {
+        return { ok: false };
+      }
+      return fillField(fieldId, value, true, "auto_fill");
+    },
+    highlight: highlightField,
+  });
 }
 
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
@@ -237,18 +313,27 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       return;
     }
     if (request.type === "JOBN_INSPECT_FORMS") {
-      sendResponse({ ok: true, controls: collectControls(), url: location.href });
+      sendResponse({
+        ok: true,
+        controls: collectControls(),
+        url: location.href,
+        ...detectCaptcha(document),
+      });
+      return;
+    }
+    if (request.type === "JOBN_BULK_FILL") {
+      sendResponse(bulkFill(request.entries ?? [], request.confirmed === true));
       return;
     }
     if (request.type === "JOBN_FILL_FIELD") {
       sendResponse(fillField(request.fieldId, request.value, request.confirmed === true, request.policy));
       return;
     }
-    sendResponse({ ok: false, error: "Unknown request" });
+    sendResponse({ ok: false, error: "Solicitud desconocida." });
   } catch (error) {
     sendResponse({
       ok: false,
-      error: error instanceof Error ? error.message : "Content script failed",
+      error: error instanceof Error ? error.message : "No se pudo acceder a la página.",
     });
   }
 });

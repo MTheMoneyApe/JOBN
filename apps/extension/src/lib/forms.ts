@@ -69,7 +69,7 @@ export function canOfferFill(field: InspectedField, suggestedValue: string | nul
 export interface FillDecision {
   policy: FillPolicy;
   canFill: boolean;
-  /** Every fill still needs the user's per-field confirmation. */
+  /** Every fill needs confirmation: per field, or once for a batch of auto_fill fields. */
   requiresConfirmation: boolean;
 }
 
@@ -145,7 +145,7 @@ export interface FillResult {
 function setChecked(control: ChoiceControl, checked: boolean): FillResult {
   assertNoSubmit({ tag: "input", type: control.type, name: control.name, id: control.id });
   if (control.disabled) {
-    return { ok: false, error: "This control is disabled." };
+    return { ok: false, error: "Este control está deshabilitado." };
   }
   control.checked = checked;
   control.dispatchEvent(new Event("input", { bubbles: true }));
@@ -163,7 +163,7 @@ export function fillChoice<T extends ChoiceControl>(
   const choice = parseChoice(value);
   if (control.type.toLowerCase() === "checkbox") {
     if (choice === null) {
-      return { ok: false, error: "This checkbox needs a yes or no value." };
+      return { ok: false, error: "Esta casilla necesita un valor de sí o no." };
     }
     return setChecked(control, choice);
   }
@@ -179,7 +179,7 @@ export function fillChoice<T extends ChoiceControl>(
     );
   }
   if (matches.length !== 1) {
-    return { ok: false, error: "No matching option. Choose it yourself." };
+    return { ok: false, error: "Ninguna opción coincide. Elígela tú." };
   }
   return setChecked(matches[0]!, true);
 }

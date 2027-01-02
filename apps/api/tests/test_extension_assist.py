@@ -1,4 +1,6 @@
 from fastapi.testclient import TestClient
+from test_application_storage import _create_doc
+from test_burst_queue import _job
 
 from jobn_api import main
 from jobn_api.application_models import (
@@ -14,6 +16,10 @@ from jobn_api.application_models import (
     SubmissionMode,
 )
 from jobn_api.application_repository import ApplicationRepository
+from jobn_api.config import Settings
+from jobn_api.document_evidence import collect_candidate_evidence, collect_job_requirements
+from jobn_api.document_models import DocumentType
+from jobn_api.document_repository import DocumentRepository
 from jobn_api.extension_models import FormAssistRequest, InspectedFormField
 from jobn_api.extension_service import ExtensionAssistService
 from jobn_api.job_models import JobResponse
@@ -424,3 +430,113 @@ def test_form_assist_route_returns_policy(tmp_path, monkeypatch):
     assert body["auto_submit"] is False
     assert body["fields"][0]["suggested_value"] == "grace@example.com"
     assert body["fields"][1]["policy"] == "ask_first"
+
+
+def test_form_assist_returns_reason_codes(tmp_path):
+    service, repository, quests, profile_id = _real_service(tmp_path)
+    service.application_service.packet = _packet().model_copy(
+        update={"profile_id": profile_id}
+    )
+    fact = repository.create_fact(
+        profile_id, FactCreate(fact_type="certification", value={"text": "CKA"})
+    )
+    repository.set_fact_state(fact.id, ReviewState.confirmed)
+    for pattern, policy, value in (
+        ("job_alerts", "auto_fill", True),
+        ("talent_pool", "ask_first", False),
+        ("newsletter", "never_auto", True),
+        ("visa_sponsorship", "ask_first", False),
+    ):
+        quests.put_checkbox_rule(
+            profile_id, pattern, CheckboxRuleUpdate(policy=policy, default_value=value)
+        )
+
+    cases = [
+        ("Full name", "text", "package_answer"),
+        ("Email", "email", "profile_field"),
+        ("Certifications", "text", "confirmed_fact"),
+        ("Send me job alerts", "checkbox", "checkbox_rule_auto"),
+        ("Join our talent pool", "checkbox", "checkbox_rule_ask_first"),
+        ("Do you require visa sponsorship?", "radio", "checkbox_rule_ask_first"),
+        ("Subscribe to newsletter", "checkbox", "checkbox_rule_manual"),
+        ("What are your salary expectations?", "text", "sensitive_field_manual"),
+        ("Are you willing to relocate?", "checkbox", "sensitive_field_manual"),
+        ("I am unable to relocate", "checkbox", "sensitive_negative_question"),
+        ("Visa and relocation", "checkbox", "sensitive_mixed_question"),
+        ("Favourite colour", "text", "no_answer_available"),
+        ("Open source contributor", "checkbox", "no_answer_available"),
+        ("Resume upload", "file", "skipped_control"),
+    ]
+    fields = _assist(service, *((label, kind, None) for label, kind, _ in cases))
+    assert [(f.label, f.reason_code) for f in fields] == [
+        (label, code) for label, _, code in cases
+    ]
+    assert all(f.reason for f in fields)
+
+
+def test_extension_mark_submitted_requires_confirmation_and_updates_quota(tmp_path):
+    app = main.create_app(Settings(data_dir=tmp_path))
+    with TestClient(app) as client:
+        client.headers["X-JOBN-Session"] = client.get("/api/session").json()["token"]
+        storage = app.state.storage
+        profile_id = Repository(storage).create_profile(
+            ProfileCreate(name="Grace Hopper", email="grace@example.com")
+        ).id
+        _job(storage, profile_id, "job-1", 90)
+        evidence = collect_candidate_evidence(storage, profile_id)
+        resume_id = _create_doc(
+            DocumentRepository(storage),
+            profile_id=profile_id,
+            job_id="job-1",
+            match_id=None,
+            document_type=DocumentType.resume,
+            profile_hash=evidence.source_profile_hash,
+            job_hash=collect_job_requirements(storage, "job-1", evidence).source_job_hash,
+            plain_text="Engineer",
+        )
+        base = f"/api/v1/profiles/{profile_id}"
+        created = client.post(
+            f"{base}/jobs/job-1/applications", json={"resume_document_id": resume_id}
+        )
+        assert created.status_code == 201
+        app_id = created.json()["id"]
+        url = f"/api/v1/extension/applications/{app_id}/mark-submitted"
+        confirmed = {"confirmed_by_user": True}
+
+        assert client.post(url, json=confirmed).status_code == 409
+        assert client.post(f"/api/v1/applications/{app_id}/prepare-review").status_code == 200
+        approved = client.post(
+            f"/api/v1/applications/{app_id}/approve", json={"explicit_confirmation": True}
+        )
+        assert approved.status_code == 200
+
+        for body in ({}, {"confirmed_by_user": False}, {"confirmed_by_user": "true"},
+                     {"confirmed_by_user": 1}, {**confirmed, "state": "submitted"}):
+            assert client.post(url, json=body).status_code == 422
+        assert client.get(f"{base}/burst-queue").json()["submitted_today"] == 0
+        assert client.get(f"/api/v1/applications/{app_id}").json()["state"] == "approved"
+
+        missing = "/api/v1/extension/applications/missing/mark-submitted"
+        assert client.post(missing, json=confirmed).status_code == 404
+
+        response = client.post(url, json=confirmed)
+        assert response.status_code == 200
+        assert response.headers["cache-control"] == "no-store"
+        body = response.json()
+        assert body["state"] == "submitted"
+        assert body["submission_mode"] == "manual_only"
+        assert body["submitted_at"]
+        queue = client.get(f"{base}/burst-queue").json()
+        assert (queue["submitted_today"], queue["remaining_today"], queue["items"]) == (1, 19, [])
+        assert client.post(url, json=confirmed).status_code == 409
+
+
+def test_extension_mark_submitted_requires_session_and_unlocked_storage(tmp_path, monkeypatch):
+    storage = configure(tmp_path, monkeypatch)
+    url = "/api/v1/extension/applications/any/mark-submitted"
+    with TestClient(main.app) as client:
+        assert client.post(url, json={"confirmed_by_user": True}).status_code == 401
+        headers = {"X-JOBN-Session": client.get("/api/session").json()["token"]}
+        storage.lock()
+        response = client.post(url, headers=headers, json={"confirmed_by_user": True})
+        assert response.status_code == 423

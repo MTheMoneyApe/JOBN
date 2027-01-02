@@ -1,4 +1,4 @@
-"""Read-only HITL form-assist suggestions from approved packages, profile, and rules."""
+"""HITL form-assist suggestions and user-confirmed submission records."""
 
 from __future__ import annotations
 
@@ -17,10 +17,12 @@ from .application_service import ApplicationService
 from .application_validation import classify_question_sensitivity
 from .extension_models import (
     AssistableApplicationSummary,
+    ExtensionMarkSubmittedResponse,
     FormAssistFieldSuggestion,
     FormAssistRequest,
     FormAssistResponse,
     InspectedFormField,
+    ReasonCode,
 )
 from .job_capture import validate_capture_url
 from .job_repository import JobRepository
@@ -266,6 +268,24 @@ def _fact_value(context: _AssistContext, label: str, name: str) -> str | None:
     return ", ".join(values) or None
 
 
+_SOURCE_CODES: dict[str, ReasonCode] = {
+    "application": "package_answer",
+    "profile": "profile_field",
+    "confirmed_fact": "confirmed_fact",
+}
+
+
+def _with_reason_code(item: FormAssistFieldSuggestion) -> FormAssistFieldSuggestion:
+    if item.reason_code is not None:
+        return item
+    code: ReasonCode = "no_answer_available"
+    if item.source == "checkbox_rule":
+        code = "checkbox_rule_auto" if item.policy == "auto_fill" else "checkbox_rule_ask_first"
+    elif item.source is not None:
+        code = _SOURCE_CODES[item.source]
+    return item.model_copy(update={"reason_code": code})
+
+
 class ExtensionAssistService:
     def __init__(
         self,
@@ -303,6 +323,20 @@ class ExtensionAssistService:
                 )
         return summaries
 
+    def mark_submitted(
+        self, application_id: str, *, confirmed_by_user: bool
+    ) -> ExtensionMarkSubmittedResponse:
+        """Record a submission the user says they made; delegates every M06 check."""
+        packet = self.application_service.mark_submitted_manually(
+            application_id, explicit_confirmation=confirmed_by_user
+        )
+        return ExtensionMarkSubmittedResponse(
+            id=packet.id,
+            profile_id=packet.profile_id,
+            state=packet.state,
+            submitted_at=packet.submitted_at,
+        )
+
     def suggest_fields(self, request: FormAssistRequest) -> FormAssistResponse:
         packet = self.application_service.get_application(request.application_id)
         if packet.state not in ASSISTABLE_STATES:
@@ -313,7 +347,8 @@ class ExtensionAssistService:
             validate_capture_url(request.page_url, field_name="page_url")
         context = self._load_context(packet.profile_id)
         suggestions = [
-            self._suggest_for_field(packet, item, context) for item in request.fields
+            _with_reason_code(self._suggest_for_field(packet, item, context))
+            for item in request.fields
         ]
         return FormAssistResponse(
             application_id=packet.id,
@@ -387,6 +422,7 @@ class ExtensionAssistService:
             return blocked(
                 "Your checkbox rule keeps this field manual. Answer it yourself.",
                 policy="never_auto",
+                reason_code="checkbox_rule_manual",
                 sensitivity=base.sensitivity
                 if base.sensitivity != QuestionSensitivity.standard or not sensitive
                 else QuestionSensitivity.manual_only,
@@ -412,6 +448,7 @@ class ExtensionAssistService:
                     else "Sensitive or consequential question. Answer it yourself; "
                     "JOBN will not copy or fill this field.",
                     policy="never_auto",
+                    reason_code="sensitive_field_manual",
                     sensitivity=sensitivity,
                 )
             # Only an answer the user stored on this exact built-in rule may be offered.
@@ -425,9 +462,15 @@ class ExtensionAssistService:
                     source="checkbox_rule",
                     reason="Saved answer from your checkbox rule. Confirm it before filling.",
                 )
+            code: ReasonCode = "sensitive_field_manual"
+            if _AMBIGUOUS_WORDING.search(text):
+                code = "sensitive_negative_question"
+            elif len(_builtin_rules(text)) > 1:
+                code = "sensitive_mixed_question"
             return blocked(
                 "Sensitive question. Answer it yourself; JOBN will not fill this field.",
                 policy="ask_first",
+                reason_code=code,
                 sensitivity=sensitivity,
             )
 
@@ -495,6 +538,7 @@ class ExtensionAssistService:
                 action="manual_only",
                 suggested_value=None,
                 manual_only=True,
+                reason_code="skipped_control",
                 reason="This control is skipped. JOBN never fills passwords, files, or submit buttons.",
             ), False)
 
