@@ -2399,6 +2399,15 @@
     justify-self: start;
   }
 
+  .mock-audio {
+    display: grid;
+    gap: 0.75rem;
+  }
+
+  .mock-audio audio {
+    max-inline-size: 100%;
+  }
+
   .mock-question {
     font-size: 1.1rem;
     font-weight: 600;

@@ -16,6 +16,7 @@ import {
   type MockTurn,
 } from "../_lib/mock-interview";
 import { useI18n } from "./app-preferences-provider";
+import { MockInterviewAudio } from "./mock-interview-audio";
 
 type ErrorKey = "mock.loadError" | "mock.actionError" | "mock.locked";
 
@@ -105,6 +106,9 @@ export function MockInterviewPanel({
   const [error, setError] = useState<ErrorKey | null>(null);
   const stage = useRef<HTMLHeadingElement>(null);
   const [focusTick, setFocusTick] = useState(0);
+  const [ttsConfigured, setTtsConfigured] = useState<boolean | null>(null);
+  const [ttsConsent, setTtsConsent] = useState(false);
+  const sessionId = session?.id ?? null;
 
   const base = `/api/v1/applications/${encodeURIComponent(applicationId)}/mock-interviews`;
   const scope = `?profile_id=${encodeURIComponent(profileId)}`;
@@ -139,6 +143,18 @@ export function MockInterviewPanel({
   useEffect(() => {
     if (open && history === null) void load();
   }, [open, history, load]);
+
+  useEffect(() => {
+    setTtsConsent(false);
+    if (!sessionId) return;
+    let active = true;
+    request<{ configured: boolean }>(`/api/v1/mock-interviews/tts-status${scope}`)
+      .then((status) => active && setTtsConfigured(status.configured === true))
+      .catch(() => active && setTtsConfigured(null));
+    return () => {
+      active = false;
+    };
+  }, [sessionId, scope, request]);
 
   useEffect(() => {
     if (focusTick > 0) stage.current?.focus();
@@ -270,6 +286,18 @@ export function MockInterviewPanel({
               <p className="mock-question" lang={session.locale}>
                 {activeTurn.question_text}
               </p>
+              {open && !reviewedTurn && ttsConfigured !== null ? (
+                <MockInterviewAudio
+                  key={activeTurn.id}
+                  token={token}
+                  profileId={profileId}
+                  sessionId={session.id}
+                  turnIndex={activeTurn.turn_index}
+                  configured={ttsConfigured}
+                  consent={ttsConsent}
+                  onConsentChange={setTtsConsent}
+                />
+              ) : null}
               {reviewedTurn ? (
                 <section className="mock-interview" aria-label={t("mock.evaluation")}>
                   <Evaluation turn={reviewedTurn} />

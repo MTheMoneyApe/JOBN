@@ -62,3 +62,14 @@ export function upsertSession(
 export function turnScore(turn: MockTurn, dimension: MockDimension): number {
   return turn[`score_${dimension}`] ?? 0;
 }
+
+export type MockAudioError = "mock.locked" | "mock.audioUnavailable" | "mock.audioError";
+
+export function mockAudioPath(sessionId: string, turnIndex: number): string {
+  return `/api/v1/mock-interviews/${encodeURIComponent(sessionId)}/turns/${turnIndex}/audio`;
+}
+
+export function mockAudioError(status: number): MockAudioError {
+  if (status === 423) return "mock.locked";
+  return status === 503 ? "mock.audioUnavailable" : "mock.audioError";
+}

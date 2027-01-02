@@ -1,6 +1,7 @@
 """Routes for the local deterministic mock interview simulator."""
 
 from collections.abc import Callable
+from contextlib import contextmanager
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
@@ -13,6 +14,12 @@ from .mock_interview_service import (
     MockSession,
     MockSessionSummary,
 )
+from .mock_interview_tts import (
+    MockAudioRequest,
+    MockInterviewTtsError,
+    MockInterviewTtsService,
+    MockTtsStatus,
+)
 
 ProfileScope = Annotated[str | None, Query(min_length=1, max_length=128)]
 
@@ -21,9 +28,22 @@ def _no_store(response: Response) -> None:
     response.headers["Cache-Control"] = "no-store"
 
 
+@contextmanager
+def _tts_errors():
+    try:
+        yield
+    except MockInterviewTtsError as exc:
+        raise HTTPException(
+            exc.status_code,
+            detail={"error": {"code": exc.code, "message": str(exc)}},
+            headers={"Cache-Control": "no-store"},
+        ) from None
+
+
 def create_mock_interview_router(
     get_service: Callable[[], MockInterviewService],
     require_storage: Callable[..., None],
+    get_tts_service: Callable[[], MockInterviewTtsService] | None = None,
 ) -> APIRouter:
     router = APIRouter(
         prefix="/api/v1", dependencies=[Depends(require_storage), Depends(_no_store)]
@@ -43,6 +63,33 @@ def create_mock_interview_router(
     )
     def list_mock_interviews(application_id: str, profile_id: ProfileScope = None):
         return get_service().list_for_application(application_id, profile_id)
+
+    def tts() -> MockInterviewTtsService:
+        return get_tts_service() if get_tts_service else MockInterviewTtsService(get_service())
+
+    # Declared before the session route so it is not read as a session ID.
+    @router.get("/mock-interviews/tts-status", response_model=MockTtsStatus)
+    def get_mock_tts_status(profile_id: ProfileScope = None):
+        return tts().status(profile_id)
+
+    @router.post(
+        "/mock-interviews/{session_id}/turns/{turn_index}/audio",
+        response_class=Response,
+        responses={200: {"content": {"audio/mpeg": {}}}},
+    )
+    async def synthesize_mock_turn_audio(
+        session_id: str,
+        turn_index: int,
+        request: MockAudioRequest | None = None,
+        profile_id: ProfileScope = None,
+    ):
+        with _tts_errors():
+            audio = await tts().synthesize(
+                session_id, turn_index, request or MockAudioRequest(), profile_id
+            )
+        return Response(
+            content=audio, media_type="audio/mpeg", headers={"Cache-Control": "no-store"}
+        )
 
     @router.get("/mock-interviews/{session_id}", response_model=MockSession)
     def get_mock_interview(session_id: str, profile_id: ProfileScope = None):

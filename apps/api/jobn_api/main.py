@@ -76,6 +76,7 @@ from .matching_router import create_matching_router
 from .matching_service import MatchingService
 from .mock_interview_router import create_mock_interview_router
 from .mock_interview_service import MockInterviewService
+from .mock_interview_tts import MockInterviewTtsService
 from .models import (
     ExtractRequest,
     FactCreate,
@@ -617,7 +618,13 @@ def create_app(
     )
     fastapi_app.include_router(
         create_mock_interview_router(
-            lambda: MockInterviewService(get_repository()), require_storage
+            lambda: MockInterviewService(get_repository()),
+            require_storage,
+            lambda: MockInterviewTtsService(
+                MockInterviewService(get_repository()),
+                fallback_client=build_optional_elevenlabs_client(get_settings()),
+                model_id=get_settings().elevenlabs_model_id,
+            ),
         )
     )
     fastapi_app.include_router(create_voice_router(local_voice_briefing_service, require_storage))
