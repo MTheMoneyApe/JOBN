@@ -5,11 +5,11 @@
 - Project: JOBN
 - Repository: MTheMoneyApe/JOBN
 - Last updated: 2027-01-02
-- Current mission: PR-A+B Desktop ↔ MV3 extension alignment on `fix/desktop-extension-alignment` (PR against `develop`; no new features; `main` untouched)
-- Current branch: `fix/desktop-extension-alignment`
-- Current implementation commit: `7911df3fd14c5aed9ff86ed1492e8e3af00be711`
-- Context version: 34
-- Previous context version: 33
+- Current mission: PR-C facts vault UI on `feat/profile-facts-vault-ui` (PR against `develop`; no new tables; `main` untouched)
+- Current branch: `feat/profile-facts-vault-ui`
+- Current implementation commit: pending commit on `feat/profile-facts-vault-ui`
+- Context version: 35
+- Previous context version: 34
 - Last updated by: Grok
 - Model/agent: Grok 4.7
 
@@ -32,6 +32,7 @@ Local-first AI career agent for conventional employment, Web3 and freelance work
 - IMPLEMENTED (MISSION-20.5 Pre-Certification Polish on `cursor/m20-5-pre-cert-polish-129b`, branched from `develop` `2c9cf86`; `CLOUD_PASS`, `WINDOWS_LOCAL_PENDING`): `scripts/verify-wsl2-local.sh` defaults `EXPECTED_BRANCH` to `develop` and exits non-zero on `OVERALL VERDICT: BLOCKED`; packaged Desktop keeps Tauri `app_local_data_dir()` (`%LOCALAPPDATA%\com.jobn.desktop` on Windows) and exposes the resolved active `data_dir` in `/api/status`, Dashboard, and `/settings`; `/settings` adds an opt-in Browser Extension Pairing card with the live loopback URL and a masked session token revealed only on explicit click. Tokens stay in memory / `chrome.storage.session` and are never written to `localStorage` or `chrome.storage.local`. Report: `docs/MISSION-20.5-PRE-CERTIFICATION-POLISH-REPORT.md`.
 - IMPLEMENTED (WSL2 frontend production start on `cursor/fix-wsl2-frontend-start-653f`, branched from `develop` `4567d7be`): `apps/web` now has a loopback `start` script that serves the standalone Next.js build on `127.0.0.1:3000`, copies `.next/static` into the standalone output, and keeps `JOBN_DESKTOP_EXPORT=1` static export unchanged. `scripts/verify-wsl2-local.sh` uses that start path and fails immediately if the frontend process exits.
 - IMPLEMENTED (PR-A+B Desktop ↔ MV3 alignment on `fix/desktop-extension-alignment`, branched from `develop` `474bd1dd`): MV3 inject/send retries until the content script answers; fill errors surface in the popup; capture success points to `/jobs` and affinity calculation; Desktop sidecar-closed and locked-storage messages tell the user to recopy the ephemeral URL and token from Settings; desktop CORS grants Private Network Access only to `chrome-extension://[a-p]{32}` origins; Settings pairing explains the ephemeral Desktop port and copies URL+token in one step after reveal; `/jobs` shows a browser-captured provenance badge; `/applications` copy matches form-assist (`manual_only` submit); CI static export audits `profile/index.html` as the 10th route. No new tables, migrations, payments, or auto-submit.
+- IMPLEMENTED (PR-C facts vault UI on `feat/profile-facts-vault-ui`, branched from `develop` `6e8741d`): onboarding and `/profile` call existing `POST /api/v1/resumes/{id}/extract`, `GET/POST /api/v1/profiles/{id}/facts`, and `PATCH/confirm/reject /api/v1/facts/{id}`. `/profile` lists `resume_facts` by review state, confirms or rejects in one click, edits back to pending, and re-extracts with locked-vault / missing-CV errors. Only confirmed facts are described as usable in Matches and Documents. No new routes, tables, or migrations.
 - IMPLEMENTED: encrypted M03 job repository, Greenhouse/Lever/Ashby/Superteam/Firecrawl adapters, bounded sync orchestration, authenticated discovery API and accessible Jobs workspace.
 - IMPLEMENTED: deterministic explainable M04 matching core, SQLCipher embedding/match persistence, loopback-only local-model clients, authenticated API routes and the `/matches` workspace.
 - IMPLEMENTED: encrypted M05 ATS document persistence (`0005`), deterministic evidence-backed resume & cover-letter generation/validation core, approval-gated in-memory UTF-8 TXT & single-column ATS-friendly DOCX export, optional loopback-only local Qwen (`qwen3:1.7b`) wording assistance sharing M04's `LOCAL_MODEL_LOCK` with automatic deterministic fallback, authenticated M05 FastAPI router registered in `main.py`, `/matches` document-preparation link, and `/documents` workspace. M15 extends this surface with local ATS PDF export, in-UI editing plus evidence revalidation, and confirmed deletion.
@@ -307,7 +308,7 @@ curl http://127.0.0.1:11434/api/ps
 
 ## Current Mission Boundary
 
-PR-A+B Desktop ↔ MV3 alignment is implemented on `fix/desktop-extension-alignment` from `develop` `474bd1dd`, with a PR against `develop`. Scope is limited to pairing, CORS/PNA, popup retry/status, `/jobs` provenance, `/applications` form-assist copy, and CI route audit. Physical Windows 11 unpacked-extension pairing against the packaged sidecar remains `PENDING_LOCAL_VERIFICATION`. `main` remains untouched.
+PR-C facts vault UI is implemented on `feat/profile-facts-vault-ui` from `develop` `6e8741d`, with a PR against `develop`. Scope is limited to connecting existing `/api/v1/facts*` endpoints in onboarding and `/profile`. `daily_quests` and `checkbox_rules` remain out of scope. `main` remains untouched.
 
 ## Public Product Positioning
 

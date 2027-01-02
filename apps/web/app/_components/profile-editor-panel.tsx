@@ -3,6 +3,17 @@
 import Link from "next/link";
 import { FormEvent, useCallback, useEffect, useState } from "react";
 
+import {
+  classifyFactsError,
+  factStateLabelKey,
+  filterFacts,
+  formatFactValue,
+  pickResumeForExtraction,
+  valueDraftFromFact,
+  valueFromDraft,
+  type FactFilter,
+  type ResumeFact,
+} from "../_lib/facts-vault";
 import { bootstrapLocalSession, localFetch } from "../_lib/local-api";
 import { unlockStorage } from "../_lib/storage-security";
 import { useI18n } from "./app-preferences-provider";
@@ -156,6 +167,10 @@ export function ProfileEditorPanel() {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [workExperience, setWorkExperience] = useState<WorkExperience[]>([]);
   const [resumes, setResumes] = useState<Resume[]>([]);
+  const [facts, setFacts] = useState<ResumeFact[]>([]);
+  const [factFilter, setFactFilter] = useState<FactFilter>("all");
+  const [editingFactId, setEditingFactId] = useState<string | null>(null);
+  const [editDraft, setEditDraft] = useState<Record<string, string>>({});
   const [preferences, setPreferences] = useState<Preferences | null>(null);
   const [openJobCount, setOpenJobCount] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -195,7 +210,7 @@ export function ProfileEditorPanel() {
 
   const loadProfileDetails = useCallback(
     async (profileId: string, sessionOverride?: string) => {
-      const [loadedResumes, loadedPreferences, loadedJobs] = await Promise.all([
+      const [loadedResumes, loadedPreferences, loadedJobs, loadedFacts] = await Promise.all([
         request<Resume[]>(
           `/api/v1/profiles/${profileId}/resumes`,
           {},
@@ -211,10 +226,16 @@ export function ProfileEditorPanel() {
           {},
           sessionOverride,
         ),
+        request<ResumeFact[]>(
+          `/api/v1/profiles/${profileId}/facts`,
+          {},
+          sessionOverride,
+        ),
       ]);
       setResumes(loadedResumes);
       setPreferences(loadedPreferences);
       setOpenJobCount(Array.isArray(loadedJobs) ? loadedJobs.length : 0);
+      setFacts(Array.isArray(loadedFacts) ? loadedFacts : []);
     },
     [request],
   );
@@ -229,6 +250,7 @@ export function ProfileEditorPanel() {
         setProfile(null);
         setWorkExperience([]);
         setResumes([]);
+        setFacts([]);
         setPreferences(null);
         setOpenJobCount(0);
         return;
@@ -246,6 +268,7 @@ export function ProfileEditorPanel() {
         setProfile(null);
         setWorkExperience([]);
         setResumes([]);
+        setFacts([]);
         setPreferences(null);
         setOpenJobCount(0);
       }
@@ -437,13 +460,136 @@ export function ProfileEditorPanel() {
     await run(async () => {
       const body = new FormData();
       body.set("document", file);
-      await request<Resume>(`/api/v1/profiles/${profile.id}/resumes/import`, {
+      const imported = await request<Resume>(`/api/v1/profiles/${profile.id}/resumes/import`, {
         method: "POST",
         body,
       });
+      let noticeKey: "profile.noticeResumeImported" | "profile.noticeResumeImportedExtracted" | "profile.noticeResumeImportedNoFacts" =
+        "profile.noticeResumeImported";
+      if (imported.extractable) {
+        try {
+          await request(`/api/v1/resumes/${imported.id}/extract`, {
+            method: "POST",
+            body: JSON.stringify({ use_ai: false }),
+          });
+          noticeKey = "profile.noticeResumeImportedExtracted";
+        } catch (reason) {
+          await loadProfileDetails(profile.id);
+          formElement.reset();
+          throw reason instanceof Error
+            ? new Error(factsErrorMessage(reason.message))
+            : new Error(t("profile.factsExtractError"));
+        }
+      } else {
+        noticeKey = "profile.noticeResumeImportedNoFacts";
+      }
       await loadProfileDetails(profile.id);
       formElement.reset();
-      setNotice(t("profile.noticeResumeImported"));
+      setNotice(t(noticeKey));
+    });
+  }
+
+  function factsErrorMessage(message: string): string {
+    const kind = classifyFactsError(message);
+    if (kind === "locked") return t("profile.factsLocked");
+    if (kind === "unextractable") return t("profile.factsNoExtractable");
+    return message || t("profile.factsExtractError");
+  }
+
+  async function reextractFacts() {
+    if (!profile) return;
+    const resume = pickResumeForExtraction(resumes);
+    if (!resume) {
+      setError(resumes.length === 0 ? t("profile.factsNoResume") : t("profile.factsNoExtractable"));
+      return;
+    }
+    await run(async () => {
+      try {
+        const extracted = await request<ResumeFact[]>(`/api/v1/resumes/${resume.id}/extract`, {
+          method: "POST",
+          body: JSON.stringify({ use_ai: false }),
+        });
+        await loadProfileDetails(profile.id);
+        setNotice(
+          t("profile.noticeFactsExtracted", {
+            count: Array.isArray(extracted) ? extracted.length : 0,
+          }),
+        );
+      } catch (reason) {
+        throw reason instanceof Error
+          ? new Error(factsErrorMessage(reason.message))
+          : new Error(t("profile.factsExtractError"));
+      }
+    });
+  }
+
+  async function confirmFact(fact: ResumeFact) {
+    if (!profile) return;
+    await run(async () => {
+      const updated = await request<ResumeFact>(`/api/v1/facts/${fact.id}/confirm`, {
+        method: "POST",
+      });
+      setFacts((current) => current.map((item) => (item.id === updated.id ? updated : item)));
+      setNotice(t("profile.noticeFactConfirmed"));
+    });
+  }
+
+  async function rejectFact(fact: ResumeFact) {
+    if (!profile) return;
+    await run(async () => {
+      const updated = await request<ResumeFact>(`/api/v1/facts/${fact.id}/reject`, {
+        method: "POST",
+      });
+      setFacts((current) => current.map((item) => (item.id === updated.id ? updated : item)));
+      setNotice(t("profile.noticeFactRejected"));
+    });
+  }
+
+  async function returnFactToPending(fact: ResumeFact) {
+    if (!profile) return;
+    await run(async () => {
+      const updated = await request<ResumeFact>(`/api/v1/facts/${fact.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ value: fact.value }),
+      });
+      setFacts((current) => current.map((item) => (item.id === updated.id ? updated : item)));
+      setEditingFactId(null);
+      setNotice(t("profile.noticeFactUpdated"));
+    });
+  }
+
+  async function saveFactEdit(fact: ResumeFact) {
+    if (!profile) return;
+    await run(async () => {
+      const updated = await request<ResumeFact>(`/api/v1/facts/${fact.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ value: valueFromDraft(editDraft) }),
+      });
+      setFacts((current) => current.map((item) => (item.id === updated.id ? updated : item)));
+      setEditingFactId(null);
+      setNotice(t("profile.noticeFactUpdated"));
+    });
+  }
+
+  async function addManualFact(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!profile) return;
+    const formElement = event.currentTarget;
+    const form = new FormData(formElement);
+    const factType = String(form.get("fact_type") ?? "").trim();
+    const factValue = String(form.get("fact_value") ?? "").trim();
+    if (!factType || !factValue) return;
+    await run(async () => {
+      const created = await request<ResumeFact>(`/api/v1/profiles/${profile.id}/facts`, {
+        method: "POST",
+        body: JSON.stringify({
+          fact_type: factType,
+          value: { text: factValue },
+        }),
+      });
+      setFacts((current) => [...current, created]);
+      formElement.reset();
+      setNotice(t("profile.noticeFactCreated"));
     });
   }
 
@@ -474,6 +620,7 @@ export function ProfileEditorPanel() {
       });
       setProfile(null);
       setResumes([]);
+      setFacts([]);
       setPreferences(null);
       setNotice(t("profile.noticeDeleted"));
     });
@@ -991,6 +1138,167 @@ export function ProfileEditorPanel() {
               </div>
               <button type="submit" disabled={busy}>
                 {t("profile.importResume")}
+              </button>
+            </form>
+          </section>
+
+          <section className="panel" aria-labelledby="profile-facts-heading">
+            <h2 id="profile-facts-heading">{t("profile.factsHeading")}</h2>
+            <p>{t("profile.factsIntro")}</p>
+            <p className="privacy-note">{t("profile.factsConfirmedOnly")}</p>
+            <p>{t("profile.factsCount", { count: facts.length })}</p>
+            <div className="actions">
+              <button type="button" onClick={() => void reextractFacts()} disabled={busy}>
+                {t("profile.factsReextract")}
+              </button>
+            </div>
+            <fieldset>
+              <legend>{t("profile.factsFilterLegend")}</legend>
+              <div className="checks">
+                {(
+                  [
+                    ["all", "profile.factsFilterAll"],
+                    ["pending", "profile.factsFilterPending"],
+                    ["confirmed", "profile.factsFilterConfirmed"],
+                    ["rejected", "profile.factsFilterRejected"],
+                  ] as const
+                ).map(([value, labelKey]) => (
+                  <label key={value}>
+                    <input
+                      type="radio"
+                      name="fact-filter"
+                      value={value}
+                      checked={factFilter === value}
+                      onChange={() => setFactFilter(value)}
+                    />{" "}
+                    {t(labelKey)}
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+            {facts.length === 0 ? (
+              <p className="empty">{t("profile.factsEmpty")}</p>
+            ) : filterFacts(facts, factFilter).length === 0 ? (
+              <p className="empty">{t("profile.factsEmptyFiltered")}</p>
+            ) : (
+              <div className="item-list">
+                {filterFacts(facts, factFilter).map((fact) => (
+                  <article className="fact" key={fact.id}>
+                    <header>
+                      <h3>
+                        {t("profile.factsTypeLabel")}: {fact.fact_type}
+                      </h3>
+                      <span
+                        className={
+                          fact.review_state === "confirmed"
+                            ? "badge confirmed"
+                            : fact.review_state === "rejected"
+                              ? "badge rejected"
+                              : "badge"
+                        }
+                      >
+                        {t(factStateLabelKey(fact.review_state))}
+                      </span>
+                    </header>
+                    <p className="fact-value">
+                      {t("profile.factsValueLabel")}: {formatFactValue(fact.value)}
+                    </p>
+                    {fact.source_excerpt ? (
+                      <p className="meta">
+                        {t("profile.factsExcerptLabel")}: {fact.source_excerpt}
+                      </p>
+                    ) : null}
+                    {editingFactId === fact.id ? (
+                      <div className="fact-edit">
+                        {Object.keys(editDraft).map((key) => (
+                          <div className="field" key={key}>
+                            <label htmlFor={`fact-edit-${fact.id}-${key}`}>{key}</label>
+                            <input
+                              id={`fact-edit-${fact.id}-${key}`}
+                              value={editDraft[key] ?? ""}
+                              onChange={(event) =>
+                                setEditDraft((current) => ({
+                                  ...current,
+                                  [key]: event.target.value,
+                                }))
+                              }
+                            />
+                          </div>
+                        ))}
+                        <div className="actions">
+                          <button
+                            className="primary"
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void saveFactEdit(fact)}
+                          >
+                            {t("profile.factsSaveEdit")}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => setEditingFactId(null)}
+                          >
+                            {t("profile.factsCancelEdit")}
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="actions">
+                        <button
+                          className="primary"
+                          type="button"
+                          disabled={busy || fact.review_state === "confirmed"}
+                          onClick={() => void confirmFact(fact)}
+                        >
+                          {t("profile.factsConfirm")}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy || fact.review_state === "rejected"}
+                          onClick={() => void rejectFact(fact)}
+                        >
+                          {t("profile.factsReject")}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => {
+                            setEditingFactId(fact.id);
+                            setEditDraft(valueDraftFromFact(fact.value));
+                          }}
+                        >
+                          {t("profile.factsEdit")}
+                        </button>
+                        {fact.review_state !== "pending" ? (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void returnFactToPending(fact)}
+                          >
+                            {t("profile.factsReturnPending")}
+                          </button>
+                        ) : null}
+                      </div>
+                    )}
+                  </article>
+                ))}
+              </div>
+            )}
+            <form onSubmit={addManualFact}>
+              <h3>{t("profile.factsManualHeading")}</h3>
+              <div className="field-grid">
+                <div className="field">
+                  <label htmlFor="profile-fact-type">{t("profile.factsManualType")}</label>
+                  <input id="profile-fact-type" name="fact_type" required maxLength={100} />
+                </div>
+                <div className="field">
+                  <label htmlFor="profile-fact-value">{t("profile.factsManualValue")}</label>
+                  <input id="profile-fact-value" name="fact_value" required maxLength={2000} />
+                </div>
+              </div>
+              <button type="submit" disabled={busy}>
+                {t("profile.factsManualAdd")}
               </button>
             </form>
           </section>

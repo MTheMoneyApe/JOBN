@@ -8,6 +8,7 @@ import { useI18n } from "./_components/app-preferences-provider";
 import { StorageUnlockPanel } from "./_components/storage-unlock-panel";
 import { bootstrapLocalSession, localFetch } from "./_lib/local-api";
 import { formatDisplayName, formatDisplayRole } from "./_lib/display-format";
+import { classifyFactsError } from "./_lib/facts-vault";
 
 type WorkExperience = {
   employer: string;
@@ -262,6 +263,7 @@ export default function Home() {
   const [step, setStep] = useState(0);
   const [draft, setDraft] = useState<EditableDraft | null>(null);
   const [pendingResume, setPendingResume] = useState<File | null>(null);
+  const [extractedFactCount, setExtractedFactCount] = useState(0);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
@@ -477,15 +479,39 @@ export default function Home() {
         );
       }
 
+      let extractedCount = 0;
+      let extractFailed = false;
+      if (importedResume?.extractable) {
+        try {
+          const extracted = await request<unknown[]>(
+            `/api/v1/resumes/${importedResume.id}/extract`,
+            { method: "POST", body: JSON.stringify({ use_ai: false }) },
+          );
+          extractedCount = Array.isArray(extracted) ? extracted.length : 0;
+        } catch (reason) {
+          extractFailed = true;
+          if (reason instanceof Error && classifyFactsError(reason.message) === "locked") {
+            throw reason;
+          }
+        }
+      }
+
+      setExtractedFactCount(extractedCount);
       setProfile(created);
       setResumes(importedResume ? [importedResume] : []);
       setPreferences(await request<Preferences>(`/api/v1/profiles/${created.id}/preferences`));
       goTo(2);
-      setNotice(
-        importedResume
-          ? t("onboarding.noticeProfileWithCv")
-          : t("onboarding.noticeProfileManual"),
-      );
+      if (!importedResume) {
+        setNotice(t("onboarding.noticeProfileManual"));
+      } else if (!importedResume.extractable) {
+        setNotice(t("onboarding.noticeResumeNotExtractable"));
+      } else if (extractFailed) {
+        setNotice(t("onboarding.noticeFactsExtractFailed"));
+      } else if (extractedCount > 0) {
+        setNotice(t("onboarding.noticeProfileWithCvFacts", { count: extractedCount }));
+      } else {
+        setNotice(t("onboarding.noticeProfileWithCv"));
+      }
     });
   }
 
@@ -1072,6 +1098,11 @@ export default function Home() {
                   {t("onboarding.step3Title")}
                 </h2>
                 <p>{t("onboarding.step3Body")}</p>
+                {extractedFactCount > 0 ? (
+                  <p>
+                    <Link href="/profile">{t("onboarding.factsReviewCta")}</Link>
+                  </p>
+                ) : null}
                 <form key={preferences ? JSON.stringify(preferences) : "step3-prefs"} onSubmit={savePreferences}>
                   <div className="field">
                     <label htmlFor="desired-roles">{t("profile.prefRoles")}</label>
