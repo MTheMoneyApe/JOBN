@@ -4,11 +4,14 @@
  * never clicks Apply/Submit, never logs in, never solves CAPTCHA.
  */
 
+import { fillChoice, isChoiceType } from "./lib/forms.ts";
+import { resolveFillPolicy } from "./lib/sensitive.ts";
+
 type ContentRequest =
   | { type: "JOBN_PING" }
   | { type: "JOBN_EXTRACT_JOB" }
   | { type: "JOBN_INSPECT_FORMS" }
-  | { type: "JOBN_FILL_FIELD"; fieldId: string; value: string; confirmed: boolean };
+  | { type: "JOBN_FILL_FIELD"; fieldId: string; value: string; confirmed: boolean; policy?: string };
 
 function visible(element: Element): boolean {
   const style = window.getComputedStyle(element);
@@ -89,27 +92,85 @@ function labelFor(element: HTMLElement): string {
   );
 }
 
+function groupLabelFor(element: HTMLElement): string {
+  const group = element.closest("fieldset, [role='radiogroup'], [role='group']");
+  if (!group) {
+    return "";
+  }
+  const legend = group.querySelector("legend")?.textContent?.trim();
+  if (legend) {
+    return legend;
+  }
+  const labelledBy = group.getAttribute("aria-labelledby");
+  if (labelledBy) {
+    const text = labelledBy
+      .split(/\s+/)
+      .map((id) => document.getElementById(id)?.textContent ?? "")
+      .join(" ")
+      .trim();
+    if (text) {
+      return text;
+    }
+  }
+  return group.getAttribute("aria-label")?.trim() ?? "";
+}
+
+function fieldLabelFor(element: HTMLElement): string {
+  const input = element as HTMLInputElement;
+  const type = (input.type || "").toLowerCase();
+  const own = labelFor(element);
+  if (!isChoiceType(type)) {
+    return own;
+  }
+  const group = groupLabelFor(element);
+  if (type === "radio") {
+    return group || input.name || own;
+  }
+  // Keep the group question so a bare "Yes" checkbox is still classified correctly.
+  return group && group !== own.trim() ? `${group} ${own}` : own;
+}
+
 function collectControls() {
   const elements = Array.from(
     document.querySelectorAll("input, textarea, select"),
   ) as HTMLElement[];
-  return elements.map((element, index) => {
+  const radioGroups = new Set<string>();
+  const controls = [];
+  for (const [index, element] of elements.entries()) {
     const input = element as HTMLInputElement;
+    const type = (input.type || "").toLowerCase();
     const fieldId = element.getAttribute("data-jobn-field") || `jobn-${index}`;
     element.setAttribute("data-jobn-field", fieldId);
-    return {
+    const isVisible = visible(element);
+    if (type === "radio" && input.name && isVisible) {
+      const key = input.name;
+      if (radioGroups.has(key)) {
+        continue;
+      }
+      radioGroups.add(key);
+    }
+    controls.push({
       fieldId,
       tag: element.tagName.toLowerCase(),
-      type: (input.type || "").toLowerCase(),
+      type,
       name: input.name || "",
       id: element.id || "",
-      label: labelFor(element),
-      visible: visible(element),
-    };
-  });
+      label: fieldLabelFor(element),
+      visible: isVisible,
+    });
+  }
+  return controls;
 }
 
-function fillField(fieldId: string, value: string, confirmed: boolean): { ok: boolean; error?: string } {
+function fillField(
+  fieldId: string,
+  value: string,
+  confirmed: boolean,
+  policy?: string,
+): { ok: boolean; error?: string } {
+  if (policy === "never_auto") {
+    return { ok: false, error: "This field is blocked and must be answered manually." };
+  }
   if (!confirmed) {
     return { ok: false, error: "Fill requires explicit user confirmation." };
   }
@@ -123,7 +184,7 @@ function fillField(fieldId: string, value: string, confirmed: boolean): { ok: bo
   }
   const tag = element.tagName.toLowerCase();
   const type = ((element as HTMLInputElement).type || "").toLowerCase();
-  const text = `${labelFor(element)} ${element.textContent ?? ""}`;
+  const text = `${fieldLabelFor(element)} ${element.textContent ?? ""}`;
   if (
     type === "submit" ||
     type === "button" ||
@@ -133,6 +194,19 @@ function fillField(fieldId: string, value: string, confirmed: boolean): { ok: bo
     /\b(submit|apply)\b/i.test(text)
   ) {
     return { ok: false, error: "JOBN never fills passwords or clicks Submit/Apply." };
+  }
+  if (policy === "auto_fill" && resolveFillPolicy(policy, text, element.name) !== "auto_fill") {
+    return { ok: false, error: "Sensitive fields cannot be filled automatically." };
+  }
+  if (tag === "input" && isChoiceType(type)) {
+    const input = element as HTMLInputElement;
+    const group =
+      type === "radio" && input.name
+        ? Array.from(document.querySelectorAll<HTMLInputElement>('input[type="radio"]')).filter(
+            (option) => option.name === input.name && option.form === input.form,
+          )
+        : [input];
+    return fillChoice(input, value, group, labelFor);
   }
   if (tag === "select") {
     const select = element as HTMLSelectElement;
@@ -167,7 +241,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       return;
     }
     if (request.type === "JOBN_FILL_FIELD") {
-      sendResponse(fillField(request.fieldId, request.value, request.confirmed === true));
+      sendResponse(fillField(request.fieldId, request.value, request.confirmed === true, request.policy));
       return;
     }
     sendResponse({ ok: false, error: "Unknown request" });

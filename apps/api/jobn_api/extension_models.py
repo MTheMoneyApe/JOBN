@@ -1,6 +1,8 @@
 """DTOs for the MISSION-12 browser extension HITL form-assist API."""
 
-from pydantic import BaseModel, ConfigDict, Field
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .application_models import ApplicationState, QuestionSensitivity, SubmissionMode
 
@@ -44,14 +46,28 @@ class FormAssistFieldSuggestion(BaseModel):
     sensitivity: QuestionSensitivity
     action: str
     suggested_value: str | None = None
+    policy: Literal["auto_fill", "ask_first", "never_auto"] = "ask_first"
+    rule_pattern: str | None = None
+    source: Literal["application", "profile", "confirmed_fact", "checkbox_rule"] | None = None
     manual_only: bool
     reason: str
+
+    @model_validator(mode="after")
+    def _enforce_policy_bounds(self):
+        if self.policy == "never_auto":
+            self.suggested_value = None
+            self.source = None
+        elif self.policy == "auto_fill" and (
+            self.manual_only or self.sensitivity != QuestionSensitivity.standard
+        ):
+            self.policy = "ask_first"
+        return self
 
 
 class FormAssistResponse(BaseModel):
     application_id: str
     state: ApplicationState
-    submission_mode: SubmissionMode = SubmissionMode.manual_only
-    auto_submit: bool = False
+    submission_mode: Literal[SubmissionMode.manual_only] = SubmissionMode.manual_only
+    auto_submit: Literal[False] = False
     human_boundary_notice: str
     fields: list[FormAssistFieldSuggestion]

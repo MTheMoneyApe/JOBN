@@ -87,3 +87,43 @@ button {
 #feedback {
   min-height: 1.2em;
 }
+
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.policy {
+  display: inline-block;
+  border-radius: 999px;
+  padding: 1px 8px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.policy-auto_fill {
+  background: #d9f2e1;
+  color: #145c2e;
+}
+
+.policy-ask_first {
+  background: #fdeec8;
+  color: #6e4a00;
+}
+
+.policy-never_auto {
+  background: #f9dcd8;
+  color: #8a1f11;
+}
+
+.policy-legend {
+  list-style: none;
+  margin: 0 0 8px;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+}
+
+.field-reason {
+  margin-top: 6px;
+}

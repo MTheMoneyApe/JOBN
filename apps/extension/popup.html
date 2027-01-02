@@ -72,9 +72,13 @@
     <section id="panel-assist" hidden aria-labelledby="assist-title">
       <h2 id="assist-title">Asistencia de formulario</h2>
       <p>
-        JOBN nunca pulsa Enviar ni Apply. Las preguntas sensibles (visado, salario, legales) quedan
-        solo manuales.
+        JOBN nunca pulsa Enviar ni Apply. Las preguntas sensibles nunca se rellenan en modo Auto.
       </p>
+      <ul id="policy-legend" class="policy-legend" aria-label="Semáforo de rellenado">
+        <li><span class="policy policy-auto_fill">Auto</span> regla tuya confirmada</li>
+        <li><span class="policy policy-ask_first">Preguntar primero</span> revisas el valor antes</li>
+        <li><span class="policy policy-never_auto">Manual / Bloqueado</span> lo respondes tú</li>
+      </ul>
       <label for="application-select">Paquete aprobado</label>
       <select id="application-select"></select>
       <button id="inspect-form" type="button">Inspeccionar campos visibles</button>

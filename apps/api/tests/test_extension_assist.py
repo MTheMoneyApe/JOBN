@@ -18,6 +18,8 @@ from jobn_api.extension_models import FormAssistRequest, InspectedFormField
 from jobn_api.extension_service import ExtensionAssistService
 from jobn_api.job_models import JobResponse
 from jobn_api.job_repository import JobRepository
+from jobn_api.models import FactCreate, ProfileCreate, ReviewState
+from jobn_api.quest_service import CheckboxRuleUpdate, QuestService
 from jobn_api.repository import Repository
 from jobn_api.storage import EncryptedStorage
 
@@ -258,3 +260,167 @@ def test_cors_allows_chrome_extension_origin_and_rejects_pages(tmp_path, monkeyp
         )
         assert blocked.status_code == 400
         assert "access-control-allow-origin" not in blocked.headers
+
+
+def _real_service(tmp_path, **profile_fields):
+    storage = EncryptedStorage(tmp_path)
+    storage.unlock()
+    repository = Repository(storage)
+    profile = repository.create_profile(
+        ProfileCreate(name="Grace Hopper", email="grace@example.com", **profile_fields)
+    )
+    packet = _packet().model_copy(update={"profile_id": profile.id, "questions": []})
+    service = ExtensionAssistService(
+        _FakeApplications(packet),  # type: ignore[arg-type]
+        _FakeJobs(),  # type: ignore[arg-type]
+        repository,
+    )
+    return service, repository, QuestService(storage, repository), profile.id
+
+
+def _assist(service, *fields):
+    result = service.suggest_fields(
+        FormAssistRequest(
+            application_id="app-1",
+            fields=[
+                InspectedFormField(field_id=str(i), label=label, input_type=kind, name=name)
+                for i, (label, kind, name) in enumerate(fields)
+            ],
+        )
+    )
+    assert result.auto_submit is False
+    assert result.submission_mode == SubmissionMode.manual_only
+    return result.fields
+
+
+def test_form_assist_suggests_basic_profile_fields(tmp_path):
+    service, *_ = _real_service(
+        tmp_path,
+        phone="+34 600 000 000",
+        location="Madrid, Spain",
+        portfolio="https://grace.example.com/",
+        professional_links=["https://www.linkedin.com/in/grace"],
+    )
+    fields = _assist(
+        service,
+        ("Full name", "text", None),
+        ("Email address", "email", None),
+        ("Current location", "text", None),
+        ("Phone", "tel", None),
+        ("LinkedIn profile", "url", None),
+        ("Portfolio", "url", None),
+        ("Company name", "text", None),
+        ("Reference email", "email", None),
+    )
+    assert [f.suggested_value for f in fields] == [
+        "Grace Hopper",
+        "grace@example.com",
+        "Madrid, Spain",
+        "+34 600 000 000",
+        "https://www.linkedin.com/in/grace",
+        "https://grace.example.com/",
+        None,
+        None,
+    ]
+    assert all(f.source == "profile" for f in fields[:6])
+
+
+def test_form_assist_uses_only_confirmed_facts_of_the_same_profile(tmp_path):
+    service, repository, _, profile_id = _real_service(tmp_path)
+    other = repository.create_profile(ProfileCreate(name="Other", email="o@example.com"))
+
+    def fact(owner, kind, text, state):
+        created = repository.create_fact(owner, FactCreate(fact_type=kind, value={"text": text}))
+        repository.set_fact_state(created.id, state)
+
+    fact(profile_id, "certification", "CKA", ReviewState.confirmed)
+    fact(profile_id, "certification", "Pending cert", ReviewState.pending)
+    fact(profile_id, "headline", "Pending headline", ReviewState.pending)
+    fact(profile_id, "education", "Rejected degree", ReviewState.rejected)
+    fact(other.id, "certification", "Foreign cert", ReviewState.confirmed)
+    fact(profile_id, "salary_bounds", "50000", ReviewState.confirmed)
+
+    fields = _assist(
+        service,
+        ("Certifications", "text", None),
+        ("Headline", "text", None),
+        ("Education", "text", None),
+        ("Salary bounds", "text", None),
+    )
+    assert [f.suggested_value for f in fields] == ["CKA", None, None, None]
+    assert fields[0].source == "confirmed_fact"
+    assert fields[3].policy == "never_auto"
+
+
+def test_form_assist_default_checkbox_rules_are_never_auto_fill(tmp_path):
+    service, *_ = _real_service(tmp_path)
+    visa, legal, work, relocation = _assist(
+        service,
+        ("Will you require visa sponsorship?", "radio", None),
+        ("I agree to the terms and conditions", "checkbox", None),
+        ("Yes", "checkbox", "work_auth"),
+        ("Are you willing to relocate?", "checkbox", None),
+    )
+    assert (visa.rule_pattern, visa.policy) == ("visa_sponsorship", "ask_first")
+    assert (legal.rule_pattern, legal.policy) == ("legal_declaration", "never_auto")
+    assert (work.rule_pattern, work.policy) == ("work_auth", "ask_first")
+    assert (relocation.rule_pattern, relocation.policy) == ("relocation", "ask_first")
+    assert all(f.suggested_value is None for f in (visa, legal, work, relocation))
+
+
+def test_form_assist_resolves_policies_from_checkbox_rules(tmp_path):
+    service, _, quests, profile_id = _real_service(tmp_path)
+
+    def rule(pattern, policy, value=None, confirm=False):
+        quests.put_checkbox_rule(
+            profile_id,
+            pattern,
+            CheckboxRuleUpdate(policy=policy, default_value=value, confirm_auto_fill=confirm),
+        )
+
+    rule("job_alerts", "auto_fill", True)
+    rule("talent_pool", "ask_first", False)
+    rule("newsletter", "never_auto", True)
+    rule("visa_sponsorship", "auto_fill", False, confirm=True)
+    rule("relocation", "ask_first", True)
+
+    auto, ask, never, unknown, visa, negated = _assist(
+        service,
+        ("Send me job alerts", "checkbox", "job_alerts"),
+        ("Join our talent pool", "checkbox", None),
+        ("Subscribe to newsletter", "checkbox", None),
+        ("Open source contributor", "checkbox", None),
+        ("Do you require visa sponsorship?", "radio", None),
+        ("I am unable to relocate", "checkbox", None),
+    )
+    assert (auto.policy, auto.suggested_value) == ("auto_fill", "true")
+    assert (ask.policy, ask.suggested_value) == ("ask_first", "false")
+    assert (never.policy, never.suggested_value, never.manual_only) == ("never_auto", None, True)
+    assert (unknown.policy, unknown.suggested_value) == ("ask_first", None)
+    assert (visa.policy, visa.suggested_value) == ("ask_first", "false")
+    assert negated.suggested_value is None
+
+
+def test_form_assist_route_returns_policy(tmp_path, monkeypatch):
+    configure(tmp_path, monkeypatch)
+    with TestClient(main.app) as client:
+        profile = main.repository.create_profile(
+            ProfileCreate(name="Grace Hopper", email="grace@example.com")
+        )
+        packet = _packet().model_copy(update={"profile_id": profile.id})
+        monkeypatch.setattr(main.application_service, "get_application", lambda _id: packet)
+        token = client.get("/api/session").json()["token"]
+        body = client.post(
+            "/api/v1/extension/form-assist",
+            headers={"X-JOBN-Session": token},
+            json={
+                "application_id": "app-1",
+                "fields": [
+                    {"field_id": "a", "label": "Email", "input_type": "email"},
+                    {"field_id": "b", "label": "Visa sponsorship", "input_type": "checkbox"},
+                ],
+            },
+        ).json()
+    assert body["auto_submit"] is False
+    assert body["fields"][0]["suggested_value"] == "grace@example.com"
+    assert body["fields"][1]["policy"] == "ask_first"

@@ -36,3 +36,23 @@ export function classifyFieldSensitivity(label: string): Sensitivity {
 export function isManualOnlyForAssist(label: string): boolean {
   return classifyFieldSensitivity(label) !== "standard";
 }
+
+export type FillPolicy = "auto_fill" | "ask_first" | "never_auto";
+
+export const POLICY_LABELS: Record<FillPolicy, string> = {
+  auto_fill: "Auto",
+  ask_first: "Preguntar primero",
+  never_auto: "Manual / Bloqueado",
+};
+
+/** Unknown or missing policies fall back to ask_first; sensitive fields are never auto_fill. */
+export function resolveFillPolicy(policy: unknown, label: string, name?: string | null): FillPolicy {
+  if (policy === "never_auto") {
+    return "never_auto";
+  }
+  if (policy !== "auto_fill") {
+    return "ask_first";
+  }
+  const text = `${label} ${(name ?? "").replace(/[_-]+/g, " ")}`;
+  return isManualOnlyForAssist(text) ? "ask_first" : "auto_fill";
+}
