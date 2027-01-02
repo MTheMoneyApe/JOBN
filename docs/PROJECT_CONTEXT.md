@@ -7,7 +7,7 @@
 - Last updated: 2027-01-02
 - Current mission: PR-D checkbox rules and daily quests on `feat/quests-and-checkbox-rules` (PR against `develop`; Alembic `0013`; `main` untouched)
 - Current branch: `feat/quests-and-checkbox-rules`
-- Current implementation commit: pending
+- Current implementation commit: `fe30c4405d1c7d2eafc1213fdca92fad3fa430a7`
 - Context version: 36
 - Previous context version: 35
 - Last updated by: Grok
