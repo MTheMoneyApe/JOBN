@@ -7,7 +7,7 @@
 - Last updated: 2027-01-02
 - Current mission: PR-C facts vault UI on `feat/profile-facts-vault-ui` (PR against `develop`; no new tables; `main` untouched)
 - Current branch: `feat/profile-facts-vault-ui`
-- Current implementation commit: pending commit on `feat/profile-facts-vault-ui`
+- Current implementation commit: `b456d8487390d4a95554e95625cb5dde8e755feb`
 - Context version: 35
 - Previous context version: 34
 - Last updated by: Grok
