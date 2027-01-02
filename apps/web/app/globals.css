@@ -2404,6 +2404,14 @@
     gap: 0.75rem;
   }
 
+  .mock-audio .checks {
+    align-items: center;
+  }
+
+  .mock-audio .checks input {
+    margin: 0;
+  }
+
   .mock-audio audio {
     max-inline-size: 100%;
   }
