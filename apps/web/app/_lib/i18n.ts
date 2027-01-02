@@ -552,6 +552,30 @@ const ES_MESSAGES = {
     "Currículum guardado y hechos extraídos. Revísalos en la bóveda.",
   "profile.noticeResumeImportedNoFacts":
     "Currículum guardado. No se extrajeron hechos porque el archivo no tiene texto extraíble.",
+  "profile.questsHeading": "Misiones diarias y reglas de casillas",
+  "profile.questsIntro":
+    "Completa hasta tres misiones locales al día. Las respuestas confirmadas se guardan en tu bóveda de hechos.",
+  "profile.questsStreak": "Racha: {count} día(s)",
+  "profile.questsXp": "XP total: {count}",
+  "profile.questsEmpty": "No hay misiones pendientes para hoy.",
+  "profile.questsAnswerLabel": "Tu respuesta",
+  "profile.questsComplete": "Completar",
+  "profile.questsSkip": "Saltar",
+  "profile.quest.confirm_pending_facts": "Confirma un hecho pendiente de tu bóveda.",
+  "profile.quest.checkbox_pref": "Elige cómo tratar una casilla sensible del formulario.",
+  "profile.quest.salary_bounds": "Indica tu salario mínimo aceptable.",
+  "profile.quest.availability_notice": "Indica tu disponibilidad o preaviso.",
+  "profile.quest.evidence_metric": "Añade una métrica verificable de tu experiencia.",
+  "profile.checkboxHeading": "Reglas de casillas",
+  "profile.checkboxIntro":
+    "Las casillas sensibles empiezan en Preguntar primero o Nunca auto. Auto solo se activa si lo confirmas.",
+  "profile.checkboxPolicyAuto": "Auto",
+  "profile.checkboxPolicyAsk": "Preguntar primero",
+  "profile.checkboxPolicyNever": "Nunca auto",
+  "profile.checkboxSave": "Guardar regla",
+  "profile.noticeQuestCompleted": "Misión completada. Se actualizaron XP y racha.",
+  "profile.noticeQuestSkipped": "Misión saltada.",
+  "profile.noticeCheckboxSaved": "Regla de casilla guardada.",
 
   // Documents (/documents)
   "docs.kicker": "Documentos ATS con evidencia",
@@ -1680,6 +1704,30 @@ const EN_MESSAGES: Record<MessageKey, string> = {
     "Resume saved and facts extracted. Review them in the vault.",
   "profile.noticeResumeImportedNoFacts":
     "Resume saved. No facts were extracted because the file has no extractable text.",
+  "profile.questsHeading": "Daily quests and checkbox rules",
+  "profile.questsIntro":
+    "Complete up to three local quests each day. Confirmed answers are stored in your facts vault.",
+  "profile.questsStreak": "Streak: {count} day(s)",
+  "profile.questsXp": "Total XP: {count}",
+  "profile.questsEmpty": "There are no pending quests for today.",
+  "profile.questsAnswerLabel": "Your answer",
+  "profile.questsComplete": "Complete",
+  "profile.questsSkip": "Skip",
+  "profile.quest.confirm_pending_facts": "Confirm a pending fact from your vault.",
+  "profile.quest.checkbox_pref": "Choose how a sensitive form checkbox should be handled.",
+  "profile.quest.salary_bounds": "Enter your minimum acceptable salary.",
+  "profile.quest.availability_notice": "Enter your availability or notice period.",
+  "profile.quest.evidence_metric": "Add a verifiable metric from your experience.",
+  "profile.checkboxHeading": "Checkbox rules",
+  "profile.checkboxIntro":
+    "Sensitive checkboxes start as Ask first or Never auto. Auto turns on only after you confirm it.",
+  "profile.checkboxPolicyAuto": "Auto",
+  "profile.checkboxPolicyAsk": "Ask first",
+  "profile.checkboxPolicyNever": "Never auto",
+  "profile.checkboxSave": "Save rule",
+  "profile.noticeQuestCompleted": "Quest completed. XP and streak were updated.",
+  "profile.noticeQuestSkipped": "Quest skipped.",
+  "profile.noticeCheckboxSaved": "Checkbox rule saved.",
 
   // Documents (/documents)
   "docs.kicker": "Evidence-backed ATS documents",
