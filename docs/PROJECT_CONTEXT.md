@@ -5,11 +5,11 @@
 - Project: JOBN
 - Repository: MTheMoneyApe/JOBN
 - Last updated: 2027-01-02
-- Current mission: PR-I optional ElevenLabs audio for mock interviews on `feat/interview-simulator-elevenlabs-tts` (PR against `develop`; no new migrations; `main` untouched)
-- Current branch: `feat/interview-simulator-elevenlabs-tts`
-- Current implementation commit: `ff495890e9af16504f2e660c3d9ec88324a6a75f`
-- Context version: 41
-- Previous context version: 40
+- Current mission: PR-J optional Vonage calls for mock interviews on `feat/interview-simulator-vonage-call` (PR against `develop`; no new migrations; `main` untouched)
+- Current branch: `feat/interview-simulator-vonage-call`
+- Current implementation commit: `aec6365b9fc0e127b923ae2df139c0e336ac1c83`
+- Context version: 42
+- Previous context version: 41
 - Last updated by: Grok
 - Model/agent: Grok 4.7
 
@@ -37,6 +37,7 @@ Local-first AI career agent for conventional employment, Web3 and freelance work
 - IMPLEMENTED (PR-E form-assist semaphore on `feat/extension-checkbox-semaphore`, branched from `develop` `5424bae`): `POST /api/v1/extension/form-assist` adds suggestions from basic profile fields and confirmed `resume_facts`, and returns `policy`, `rule_pattern`, and `source` per field from `checkbox_rules`. `auto_fill` requires a non-sensitive `auto_fill` rule and a confirmed value; sensitive fields are capped at `ask_first` and only offer a value the user stored on that rule. The MV3 extension sets `.checked` for checkboxes and radio groups, shows the semaphore, blocks `never_auto`, and keeps per-field confirmation. `no-submit.ts`, `manual_only`, and loopback-only permissions are unchanged.
 - IMPLEMENTED (PR-F burst queue and rule controls on `feat/burst-queue-and-rules-ui`, branched from `develop` `bc28d6c`): `/profile` saves and clears checkbox `default_value` and adds custom rules; sensitive rules are capped at `ask_first` in the UI. Alembic `0014` adds `burst_queue_settings`. `GET/PUT /api/v1/profiles/{id}/burst-settings` and read-only `GET /api/v1/profiles/{id}/burst-queue` rank the latest match per job (default `score >= 75`), excluding excluded companies, closed jobs, blocked matches, and submitted or withdrawn applications. The daily quota (default 20) counts `submitted` applications per UTC day. `/applications` shows the queue and reuses the existing create/open flow; queue actions are disabled once the quota is reached. Submission stays `manual_only`.
 - IMPLEMENTED (PR-G assisted bulk fill on `feat/extension-assisted-burst-fill`, branched from `develop` `495d93c`): form-assist suggestions carry `reason_code`, shown in Spanish by the popup. `POST /api/v1/extension/applications/{id}/mark-submitted` requires `confirmed_by_user: true` and reuses `ApplicationService.mark_submitted_manually`, so the burst quota updates. After one confirmation the extension fills only `auto_fill` fields that are still empty and temporarily outlines `ask_first` fields. A pending reCAPTCHA, hCaptcha, Turnstile, or `[data-sitekey]` widget pauses bulk fill until the user solves it and re-inspects; detection is read-only. `no-submit.ts`, `manifest.json`, `auto_submit = false`, and `manual_only` are unchanged.
+- IMPLEMENTED (PR-J mock interview calls on `feat/interview-simulator-vonage-call`, branched from `develop` `2dafc1c`): `GET /api/v1/mock-interviews/call-status` and `POST /api/v1/mock-interviews/{id}/turns/{index}/call` (`mock_interview_call.py`) place one outbound inline `talk` call with the current question (at most 600 chars) only with `consent_external_call: true`. Answers stay in the app. The E.164 destination is never stored or logged. Profile `application_id`, private key and virtual number win over the global `JOBN_VONAGE_ENABLED` client; `vonage-call-setup.tsx` collects them on `/communications`. `VonageVoiceClient.place_interview_question_call` shares the existing transport. Verified with mocked transport; live calls are PENDING_LOCAL_VERIFICATION.
 - IMPLEMENTED (PR-I mock interview audio on `feat/interview-simulator-elevenlabs-tts`, branched from `develop` `53450c8`): `GET /api/v1/mock-interviews/tts-status` and `POST /api/v1/mock-interviews/{id}/turns/{index}/audio` (`mock_interview_tts.py`) speak one sanitized question (at most 600 chars) only with `consent_external_tts: true`. The profile's `comms_provider_configs` key wins over the global `JOBN_ELEVENLABS_ENABLED` client. `ElevenLabsClient.synthesize_interview_question` shares the existing transport. Audio is returned as `audio/mpeg` and never stored. `mock-interview-audio.tsx` adds consent and playback to the simulator. Verified with mocked transport; live synthesis is PENDING_LOCAL_VERIFICATION.
 - IMPLEMENTED (PR-H mock interviews on `feat/local-interview-simulator`, branched from `develop` `7391a31`): Alembic `0015` adds `mock_interview_sessions` and `mock_interview_turns`. `mock_interview_engine.py` deterministically builds 5–6 ES/EN questions from the job, its match gaps, the profile, and confirmed facts, then scores clarity, evidence, and alignment and writes a weighted summary. Routes: `GET/POST /api/v1/applications/{id}/mock-interviews`, `GET /api/v1/mock-interviews/{id}`, `POST /api/v1/mock-interviews/{id}/turns/{index}/answer`, each accepting an optional `profile_id` scope that the UI always sends. The panel sits beside the voice panel in `/applications`.
 - IMPLEMENTED: encrypted M03 job repository, Greenhouse/Lever/Ashby/Superteam/Firecrawl adapters, bounded sync orchestration, authenticated discovery API and accessible Jobs workspace.
@@ -314,7 +315,7 @@ curl http://127.0.0.1:11434/api/ps
 
 ## Current Mission Boundary
 
-PR-I is implemented on `feat/interview-simulator-elevenlabs-tts` from `develop` `53450c8`, with a PR against `develop`. Scope is optional ElevenLabs audio for mock interview questions. Interactive Vonage calls (PR-J) are deferred. `apps/extension`, payments, and licensing remain out of scope. `main` remains untouched.
+PR-J is implemented on `feat/interview-simulator-vonage-call` from `develop` `2dafc1c`, with a PR against `develop`. Scope is one-way Vonage `talk` calls for mock interview questions, with no webhooks, tunnels, recording or speech input. `apps/extension`, payments, and licensing remain out of scope. `main` remains untouched.
 
 ## Public Product Positioning
 
