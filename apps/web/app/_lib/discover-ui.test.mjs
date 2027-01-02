@@ -23,6 +23,8 @@ test("Discover page supports natural search, category filters, MATCH badges, and
   assert.equal(jobsPage.includes('id: "freelance"'), true);
   assert.equal(jobsPage.includes('id: "web3"'), true);
   assert.equal(jobsPage.includes('t("discover.matchBadge"'), true);
+  assert.equal(jobsPage.includes('provenance_state === "browser_user_captured"'), true);
+  assert.equal(jobsPage.includes('t("matches.provenanceBrowser")'), true);
   assert.equal(jobsPage.includes("formatJobDescription("), true);
   assert.equal(jobsPage.includes("formatDisplayRole("), true);
   assert.equal(jobsPage.includes("dangerouslySetInnerHTML"), false);

@@ -122,7 +122,7 @@ def test_desktop_mode_rejects_untrusted_origin_and_dns_rebinding_host(tmp_path):
             assert good_origin.status_code == 200
             assert good_origin.headers.get("access-control-allow-origin") == tauri_origin
 
-        # Private network access header is NOT granted in desktop mode
+        # Private network access header is NOT granted to Tauri in desktop mode
         preflight = client.options(
             "/api/v1/storage/status",
             headers={
@@ -132,6 +132,18 @@ def test_desktop_mode_rejects_untrusted_origin_and_dns_rebinding_host(tmp_path):
             },
         )
         assert preflight.headers.get("access-control-allow-private-network") is None
+
+        extension_preflight = client.options(
+            "/api/v1/storage/status",
+            headers={
+                "Origin": extension_origin,
+                "Access-Control-Request-Method": "GET",
+                "Access-Control-Request-Private-Network": "true",
+            },
+        )
+        assert extension_preflight.status_code == 200
+        assert extension_preflight.headers.get("access-control-allow-origin") == extension_origin
+        assert extension_preflight.headers.get("access-control-allow-private-network") == "true"
 
         # DNS rebinding Host headers rejected with 400 (including testserver)
         assert (

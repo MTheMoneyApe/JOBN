@@ -30,6 +30,10 @@ test("settings page has an opt-in browser extension pairing card", () => {
   assert.equal(settingsPage.includes("127.0.0.1"), true);
   assert.equal(settingsPage.includes("/api/session"), true);
   assert.equal(settingsPage.includes("loopback"), true);
+  assert.equal(settingsPage.includes("puerto"), true);
+  assert.equal(settingsPage.includes("efímero"), true);
+  assert.equal(settingsPage.includes("Copiar URL y token"), true);
+  assert.equal(settingsPage.includes("Copy URL and token"), true);
 });
 
 test("settings pairing never persists or logs the session token", () => {
